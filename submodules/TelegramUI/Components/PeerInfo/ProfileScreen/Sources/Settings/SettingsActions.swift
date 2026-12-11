@@ -36,6 +36,7 @@ enum SettingsDestination {
     case chatFolders
     case notificationsAndSounds
     case privacyAndSecurity
+    case tghubGhostMode
     case passwordSetup
     case dataAndStorage
     case appearance
@@ -168,6 +169,8 @@ extension SettingsScreen {
             if let settings = self.currentData?.globalSettings {
                 self.trimPush(notificationsAndSoundsController(context: context, exceptionsList: settings.notificationExceptions))
             }
+        case .tghubGhostMode:
+            self.trimPush(tghubGhostModeController(context: context))
         case .privacyAndSecurity:
             if let settings = self.currentData?.globalSettings {
                 let _ = (combineLatest(self.blockedPeers.get(), self.hasTwoStepAuth.get())

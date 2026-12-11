@@ -1290,6 +1290,8 @@ public class Account {
     private var peerInputActivityManager: PeerInputActivityManager!
     private var localInputActivityManager: PeerInputActivityManager!
     private var accountPresenceManager: AccountPresenceManager!
+    /// TGHub Ghost Mode (TGHub/TGHubGhostMode.swift).
+    public private(set) var tghubGhostMode: TGHubGhostModeContext!
     private var notificationAutolockReportManager: NotificationAutolockReportManager!
     fileprivate let managedContactsDisposable = MetaDisposable()
     fileprivate let managedStickerPacksDisposable = MetaDisposable()
@@ -1368,6 +1370,7 @@ public class Account {
         network.closeWhenAccountRecordIsRemoved(accountManager: accountManager, id: id)
         
         self.networkStatsContext = NetworkStatsContext(postbox: postbox)
+        self.tghubGhostMode = TGHubGhostModeContext(postbox: postbox)
         
         self.peerInputActivityManager = PeerInputActivityManager()
         

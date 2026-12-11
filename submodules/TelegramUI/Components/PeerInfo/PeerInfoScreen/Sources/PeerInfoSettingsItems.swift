@@ -15,6 +15,7 @@ import PeerNameColorItem
 import WalletContext
 import NewsFeedSupport
 import PeerInfoData
+import SettingsUI
 
 enum SettingsSection: Int, CaseIterable {
     case edit
@@ -272,6 +273,10 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     }))
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_PrivacySettings, icon: PresentationResourcesSettings.security, action: {
         interaction.openSettings(.privacyAndSecurity)
+    }))
+    // TGHub: Ghost Mode
+    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 100, text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).ghostMode, icon: tghubGhostModeSettingsIcon, action: {
+        interaction.openSettings(.tghubGhostMode)
     }))
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 2, text: presentationData.strings.Settings_ChatSettings, icon: PresentationResourcesSettings.dataAndStorage, action: {
         interaction.openSettings(.dataAndStorage)

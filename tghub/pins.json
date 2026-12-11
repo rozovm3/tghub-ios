@@ -1,0 +1,93 @@
+{
+  "bazel_sha256": "dd466352a3e4d3581b8898740ee1ff208866ccbe25f8d367c5dcb950219587e6",
+  "bazel_version": "9.2.0",
+  "file_sha256": {
+    ".gitmodules": "4d3924d8a2dc9b7577991362e01e33e5fb76020b25e1accfe2a9ffb1a5f85e9e",
+    "MODULE.bazel": "1e9247e4b1ebeb2af5a832de8ee2383058bafaf1eff756bb30cdd18c07cdc8b5",
+    "MODULE.bazel.lock": "5aa73d0a2453115ac8dd7355e2e8947bea0a004a122b077b9c21afa27af98654",
+    "submodules/TgVoipWebrtc/tgcalls/tools/go_sfu/go.sum": "b4068e1dc9fa68f3ed086a2c1168474cac69164e351c558c54508374bd4930d2",
+    "third-party/mtproto-engine/Cargo.Bazel.lock": "14bad5d7c5df8aad8d2dce10a7aea6da292ec7a75e09033d9cd00e163ee230bc",
+    "third-party/wallet-engine/Bindgen.Cargo.Bazel.lock": "82fbc58a2835eab913bb4e9053a98d56d615be800b7ac0fc8580496f3cdce6cd",
+    "third-party/wallet-engine/Cargo.Bazel.lock": "dbc74ea26c9e3687afe25614888af1c555f3741b2b3527aefa706fa847503fd7",
+    "versions.json": "b5fa076808adf607f12ef6caa719e3be4b99a3ce6239563d082487781f82c904"
+  },
+  "gitlinks": {
+    "build-system/bazel-rules/apple_support": {
+      "commit": "872de7149cfbcaaf854c7867e98b6d4798ba0d27",
+      "url": "https://github.com/bazelbuild/apple_support.git"
+    },
+    "build-system/bazel-rules/rules_apple": {
+      "commit": "485016eb5b0948cc17307064e7977a6d68e94046",
+      "url": "https://github.com/ali-fareed/rules_apple.git"
+    },
+    "build-system/bazel-rules/rules_swift": {
+      "commit": "dd10a2497a691237eb9716586acee1a9c4fe3e59",
+      "url": "https://github.com/bazelbuild/rules_swift.git"
+    },
+    "build-system/bazel-rules/rules_xcodeproj": {
+      "commit": "f6a54168d19f917d0630e7d4efa8f2f9fa0ddc36",
+      "url": "https://github.com/MobileNativeFoundation/rules_xcodeproj.git"
+    },
+    "submodules/TgVoipWebrtc/tgcalls": {
+      "commit": "9437d612ae67620d25ae5cbd96c91ed0f831ed5a",
+      "url": "https://github.com/TelegramMessenger/tgcalls.git"
+    },
+    "submodules/tlottie/tlottie": {
+      "commit": "92df98dc209bc39b1e567ec74a8c86a0af5239de",
+      "url": "https://github.com/dkaraush/tlottie.git"
+    },
+    "third-party/dav1d/dav1d": {
+      "commit": "330e20672e85f9de1678dccd6957845898ef57a1",
+      "url": "https://github.com/ali-fareed/dav1d.git"
+    },
+    "third-party/libvpx/libvpx": {
+      "commit": "83cecfe89e44e098c894674009aae53742143978",
+      "url": "https://github.com/webmproject/libvpx.git"
+    },
+    "third-party/mtproto-engine": {
+      "commit": "39ca2bc4f531202babfa572d5012ff7b37075c48",
+      "url": "https://github.com/TelegramMessenger/mtproto-engine.git"
+    },
+    "third-party/td/td": {
+      "commit": "e894536b2f46caad93f997448d2daff9431b19dd",
+      "url": "https://github.com/tdlib/td"
+    },
+    "third-party/tinyasr/tinyasr": {
+      "commit": "58acbfdfd73e31523f4d9ec80b9aae3c0e582f49",
+      "url": "https://github.com/dkaraush/tinyasr.git"
+    },
+    "third-party/tinylid/tinylid": {
+      "commit": "dc720ee2289ff0cbf5959a888294be1b928ac072",
+      "url": "https://github.com/dkaraush/tinylid.git"
+    },
+    "third-party/wallet-engine/wallet-engine": {
+      "commit": "88df18f89229e1dd6da624ada8fef66906211830",
+      "url": "https://github.com/i582/wallet-engine.git"
+    },
+    "third-party/webrtc/webrtc": {
+      "commit": "f52456fd658c01de0551d23a44ebfffe0f35c128",
+      "url": "https://github.com/ali-fareed/webrtc.git"
+    }
+  },
+  "go_darwin_arm64_sha256": "b70f8b3c5b4ccb0ad4ffa5ee91cd38075df20fdbd953a1daedd47f50fbcff47a",
+  "known_archive_sha256": {
+    "cmake-4.1.2-macos-universal.tar.gz": "3be85f5b999e327b1ac7d804cbc9acd767059e9f603c42ec2765f6ab68fbd367",
+    "go1.24.2.darwin-arm64.tar.gz": "b70f8b3c5b4ccb0ad4ffa5ee91cd38075df20fdbd953a1daedd47f50fbcff47a",
+    "lean-4.34.1-darwin_aarch64.tar.zst": "65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866",
+    "meson-1.6.0.tar.gz": "999b65f21c03541cf11365489c1fad22e2418bb0c3d50ca61139f2eec09d5496",
+    "ninja-mac.zip": "89a287444b5b3e98f88a945afa50ce937b8ffd1dcc59c555ad9b1baf855298c9",
+    "v24.12.23.zip": "c5cd6a605ff20350c7faa19d8eeb599df6117ea4aabd16ac58a7eb5ba82df4e7",
+    "wasi-sdk-33.0-arm64-linux.tar.gz": "4f98ee738c7abb45c81a94d1461fc53cc569d1cd01498951c8184d841a027844",
+    "wasi-sdk-33.0-arm64-macos.tar.gz": "85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78"
+  },
+  "lockfile_version": 28,
+  "macos_major": "27",
+  "registry_files": 226,
+  "simulator_sdk": "27.1",
+  "telegram_commit": "4334a025cfdfcbf10ed5d98d5f07914797e7c19f",
+  "telegram_tag": "release-13.5",
+  "telegram_tag_object": "f49e97d95b4e5bc4c083559b0fadda40caad666a",
+  "telegram_url": "https://github.com/TelegramMessenger/Telegram-iOS.git",
+  "xcode_build": "27A9275",
+  "xcode_version": "27.1"
+}

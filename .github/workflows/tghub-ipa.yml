@@ -1,0 +1,152 @@
+name: TGHub IPA
+
+# Builds Telegram-iOS 13.5 for arm64 devices twice in parallel: "clean" (the official commit
+# pinned in tghub/pins.json) and "tghub" (this branch: the official commit plus our commits).
+# Each IPA is signed ad hoc for AltStore, encrypted with IPA_PASSWORD (7z, AES-256, encrypted
+# file names) and uploaded as a short-lived artifact: the repository is public and the IPA
+# contains api_id/api_hash. Decrypting on Windows: INSTALL-WINDOWS.md in rozovm3/tghub.
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "debug (faster build) or release (faster app)"
+        type: choice
+        options: [debug, release]
+        default: debug
+      variants:
+        description: "Which IPAs to build"
+        type: choice
+        options: [both, tghub, clean]
+        default: both
+  push:
+    branches: [tghub]
+    paths-ignore:
+      - "**.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tghub-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: ${{ matrix.variant }} IPA (${{ inputs.configuration || 'debug' }})
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(inputs.variants == 'clean' && '["clean"]' || inputs.variants == 'tghub' && '["tghub"]' || '["clean","tghub"]') }}
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      TGHUB_VARIANT: ${{ matrix.variant }}
+      TGHUB_CONFIG: ${{ inputs.configuration || 'debug' }}
+      TGHUB_BUNDLE_ID: ${{ vars.TGHUB_BUNDLE_ID || 'io.github.rozovm3.tghub' }}
+      TGHUB_BUILD_NUMBER: ${{ github.run_number }}
+      TGHUB_WORK: ${{ github.workspace }}/../tghub-work
+      TGHUB_DISK_CACHE: ${{ github.workspace }}/../tghub-cache/disk
+      TGHUB_REPO_CACHE: ${{ github.workspace }}/../tghub-cache/repo
+      # Bump to start every cache from scratch.
+      CACHE_GENERATION: v1
+    steps:
+      - name: Check secrets are set
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          IPA_PASSWORD: ${{ secrets.IPA_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$TG_API_ID" ] || missing="$missing TG_API_ID"
+          [ -n "$TG_API_HASH" ] || missing="$missing TG_API_HASH"
+          [ -n "$IPA_PASSWORD" ] || missing="$missing IPA_PASSWORD"
+          if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing"; exit 1; fi
+
+      # Only the build scripts: tghub/build.py fetches the sources itself and checks them.
+      - name: Check out the build scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: tghub
+
+      - name: Cache key
+        id: key
+        run: |
+          pins=tghub/pins.json
+          commit=$(python3 -c "import json;print(json.load(open('$pins'))['telegram_commit'])")
+          xcode=$(python3 -c "import json;print(json.load(open('$pins'))['xcode_build'])")
+          echo "key=bazel-$CACHE_GENERATION-$commit-$xcode-$TGHUB_CONFIG" >> "$GITHUB_OUTPUT"
+          mkdir -p "$TGHUB_WORK" "$TGHUB_DISK_CACHE" "$TGHUB_REPO_CACHE"
+          df -h "$GITHUB_WORKSPACE"
+          echo "CPU: $(sysctl -n hw.ncpu), RAM: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # One immutable snapshot per upstream pin, Xcode build and configuration. Only the
+      # clean build saves it; the tghub build reuses every action our commits do not touch.
+      - name: Restore Bazel cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            ${{ env.TGHUB_DISK_CACHE }}
+            ${{ env.TGHUB_REPO_CACHE }}
+
+      - name: Prepare sources and configuration
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: python3 -B tghub/build.py prepare
+
+      - name: Build
+        id: build
+        run: |
+          start=$(date +%s)
+          python3 -B tghub/build.py build
+          echo "- Bazel build: $(( ($(date +%s) - start) / 60 )) min (cache hit: ${{ steps.cache.outputs.cache-hit || 'false' }})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign ad hoc and check the IPA
+        run: python3 -B tghub/build.py package
+
+      - name: Encrypt the IPA
+        env:
+          IPA_PASSWORD: ${{ secrets.IPA_PASSWORD }}
+        run: |
+          if command -v 7zz >/dev/null; then sz=7zz; elif command -v 7z >/dev/null; then sz=7z; else
+            brew install --quiet sevenzip >/dev/null; sz=7zz; fi
+          name="TGHub-13.5-$TGHUB_VARIANT-$TGHUB_CONFIG-${{ github.run_number }}.ipa"
+          mv "$TGHUB_WORK/TGHub.ipa" "$TGHUB_WORK/$name"
+          (cd "$TGHUB_WORK" && "$sz" a -t7z -mx=1 -mhe=on -p"$IPA_PASSWORD" "$name.7z" "$name" >/dev/null)
+          "$sz" t -p"$IPA_PASSWORD" "$TGHUB_WORK/$name.7z" >/dev/null
+          rm -f "$TGHUB_WORK/$name"
+          echo "ARCHIVE=$TGHUB_WORK/$name.7z" >> "$GITHUB_ENV"
+          echo "- Encrypted archive \`$name.7z\`: SHA-256 \`$(shasum -a 256 "$TGHUB_WORK/$name.7z" | cut -d' ' -f1)\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the encrypted IPA
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          path: ${{ env.ARCHIVE }}
+          archive: false
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Measure the Bazel cache
+        id: size
+        if: ${{ !cancelled() && matrix.variant == 'clean' && steps.cache.outputs.cache-hit != 'true' && steps.build.outcome == 'success' }}
+        run: |
+          du -sh "$TGHUB_DISK_CACHE" "$TGHUB_REPO_CACHE" | tee -a "$GITHUB_STEP_SUMMARY"
+          bytes=$(( $(du -sk "$TGHUB_DISK_CACHE" | cut -f1) * 1024 + $(du -sk "$TGHUB_REPO_CACHE" | cut -f1) * 1024 ))
+          # The Actions cache holds 10 GB per repository; leave room for a second generation.
+          if [ "$bytes" -lt 8000000000 ]; then echo "save=true" >> "$GITHUB_OUTPUT"; else
+            echo "- Cache too large to save ($bytes bytes)" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Save Bazel cache
+        if: ${{ !cancelled() && steps.size.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            ${{ env.TGHUB_DISK_CACHE }}
+            ${{ env.TGHUB_REPO_CACHE }}

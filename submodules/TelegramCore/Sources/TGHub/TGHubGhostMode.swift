@@ -18,6 +18,23 @@ public enum TGHubGhostModeKeys {
     }()
 }
 
+/// The options the "Ghost Mode N/N" switch turns on and off together. A locked one (a long press on
+/// it) keeps its value when the switch is used, as in AyuGram.
+public enum TGHubGhostModeOption: String, CaseIterable {
+    case readMessages = "read"
+    case readStories = "stories"
+    case online = "online"
+    case typing = "typing"
+    case offline = "offline"
+}
+
+/// When messages go out without a notification sound.
+public enum TGHubSendWithoutSound: Int32 {
+    case never = 0
+    case inGhostMode = 1
+    case always = 2
+}
+
 public struct TGHubGhostModeSettings: Codable, Equatable {
     /// Automatic read marks and voice/video message listens are not sent.
     public var dontReadMessages: Bool
@@ -27,14 +44,31 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
     public var dontSendOnline: Bool
     /// No "typing…" style status is sent (typing, recording, uploading, choosing a sticker, emoji).
     public var dontSendTyping: Bool
+    /// After a sent message or reaction, which the server takes as being online, "offline" is sent once.
+    public var sendOfflineAfterOnline: Bool
+    /// While reads are held back, sending a message or a reaction to a chat reads that chat.
+    public var readAfterAction: Bool
+    /// While Ghost Mode is on, messages go out as scheduled ones a few seconds ahead.
+    public var useScheduledMessages: Bool
+    public var sendWithoutSound: TGHubSendWithoutSound
+    /// Before a story view would be sent, ask whether to turn "Don't read stories" on.
+    public var suggestGhostModeForStories: Bool
+    /// Options the Ghost Mode switch leaves alone.
+    public var locked: Set<String>
 
     public static let `default` = TGHubGhostModeSettings()
 
-    public init(dontReadMessages: Bool = false, dontReadStories: Bool = false, dontSendOnline: Bool = false, dontSendTyping: Bool = false) {
+    public init(dontReadMessages: Bool = false, dontReadStories: Bool = false, dontSendOnline: Bool = false, dontSendTyping: Bool = false, sendOfflineAfterOnline: Bool = false, readAfterAction: Bool = true, useScheduledMessages: Bool = false, sendWithoutSound: TGHubSendWithoutSound = .never, suggestGhostModeForStories: Bool = false, locked: Set<String> = Set()) {
         self.dontReadMessages = dontReadMessages
         self.dontReadStories = dontReadStories
         self.dontSendOnline = dontSendOnline
         self.dontSendTyping = dontSendTyping
+        self.sendOfflineAfterOnline = sendOfflineAfterOnline
+        self.readAfterAction = readAfterAction
+        self.useScheduledMessages = useScheduledMessages
+        self.sendWithoutSound = sendWithoutSound
+        self.suggestGhostModeForStories = suggestGhostModeForStories
+        self.locked = locked
     }
 
     public init(from decoder: Decoder) throws {
@@ -43,6 +77,12 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         self.dontReadStories = try container.decodeIfPresent(Bool.self, forKey: "stories") ?? false
         self.dontSendOnline = try container.decodeIfPresent(Bool.self, forKey: "online") ?? false
         self.dontSendTyping = try container.decodeIfPresent(Bool.self, forKey: "typing") ?? false
+        self.sendOfflineAfterOnline = try container.decodeIfPresent(Bool.self, forKey: "offline") ?? false
+        self.readAfterAction = try container.decodeIfPresent(Bool.self, forKey: "readAfterAction") ?? true
+        self.useScheduledMessages = try container.decodeIfPresent(Bool.self, forKey: "scheduled") ?? false
+        self.sendWithoutSound = (try container.decodeIfPresent(Int32.self, forKey: "silent")).flatMap(TGHubSendWithoutSound.init(rawValue:)) ?? .never
+        self.suggestGhostModeForStories = try container.decodeIfPresent(Bool.self, forKey: "suggestStories") ?? false
+        self.locked = Set(try container.decodeIfPresent([String].self, forKey: "locked") ?? [])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -51,6 +91,84 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         try container.encode(self.dontReadStories, forKey: "stories")
         try container.encode(self.dontSendOnline, forKey: "online")
         try container.encode(self.dontSendTyping, forKey: "typing")
+        try container.encode(self.sendOfflineAfterOnline, forKey: "offline")
+        try container.encode(self.readAfterAction, forKey: "readAfterAction")
+        try container.encode(self.useScheduledMessages, forKey: "scheduled")
+        try container.encode(self.sendWithoutSound.rawValue, forKey: "silent")
+        try container.encode(self.suggestGhostModeForStories, forKey: "suggestStories")
+        try container.encode(self.locked.sorted(), forKey: "locked")
+    }
+
+    public func value(_ option: TGHubGhostModeOption) -> Bool {
+        switch option {
+        case .readMessages:
+            return self.dontReadMessages
+        case .readStories:
+            return self.dontReadStories
+        case .online:
+            return self.dontSendOnline
+        case .typing:
+            return self.dontSendTyping
+        case .offline:
+            return self.sendOfflineAfterOnline
+        }
+    }
+
+    public func with(_ option: TGHubGhostModeOption, _ value: Bool) -> TGHubGhostModeSettings {
+        var settings = self
+        switch option {
+        case .readMessages:
+            settings.dontReadMessages = value
+        case .readStories:
+            settings.dontReadStories = value
+        case .online:
+            settings.dontSendOnline = value
+        case .typing:
+            settings.dontSendTyping = value
+        case .offline:
+            settings.sendOfflineAfterOnline = value
+        }
+        return settings
+    }
+
+    public func isLocked(_ option: TGHubGhostModeOption) -> Bool {
+        return self.locked.contains(option.rawValue)
+    }
+
+    public func withLocked(_ option: TGHubGhostModeOption, _ value: Bool) -> TGHubGhostModeSettings {
+        var settings = self
+        if value {
+            settings.locked.insert(option.rawValue)
+        } else {
+            settings.locked.remove(option.rawValue)
+        }
+        return settings
+    }
+
+    /// Ghost Mode is on when every option that is not locked is on (and at least one option is).
+    public var isGhostModeActive: Bool {
+        let options = TGHubGhostModeOption.allCases
+        return options.allSatisfy({ self.isLocked($0) || self.value($0) }) && options.contains(where: { self.value($0) })
+    }
+
+    /// What the "Ghost Mode" switch does: every option that is not locked takes the value.
+    public func withGhostMode(_ enabled: Bool) -> TGHubGhostModeSettings {
+        var settings = self
+        for option in TGHubGhostModeOption.allCases where !self.isLocked(option) {
+            settings = settings.with(option, enabled)
+        }
+        return settings
+    }
+
+    public var shouldSendWithoutSound: Bool {
+        switch self.sendWithoutSound {
+        case .never:
+            return false
+        case .inGhostMode:
+            return self.isGhostModeActive
+        case .always:
+            return true
+        }
     }
 
     /// Whether a local "typing"-like activity is hidden. Speaking in a group call never is.
@@ -69,8 +187,15 @@ public final class TGHubGhostModeContext {
     private let loadedPromise = ValuePromise<TGHubGhostModeSettings>(ignoreRepeated: true)
     private var disposable: Disposable?
 
-    init(postbox: Postbox) {
+    let network: Network
+    let accountPeerId: PeerId
+    /// "Go offline automatically"'s pending request (TGHubGhostActions.swift); main queue only.
+    var offlineTimer: SwiftSignalKit.Timer?
+
+    init(postbox: Postbox, network: Network, accountPeerId: PeerId) {
         self.postbox = postbox
+        self.network = network
+        self.accountPeerId = accountPeerId
 
         let currentValue = self.currentValue
         let loadedPromise = self.loadedPromise
@@ -82,6 +207,7 @@ public final class TGHubGhostModeContext {
 
     deinit {
         self.disposable?.dispose()
+        self.offlineTimer?.invalidate()
     }
 
     /// The settings now. Before they are read, once right after the account starts, all off.
@@ -143,6 +269,23 @@ public struct TGHubStrings {
     public var dontSendTyping: String { return self.pick("Не отправлять «печатает»", "Don't send typing status") }
     public var ghostModeFooter: String { return self.pick("Настройки этого аккаунта. Чтобы прочитать сообщения вручную, нажмите на сообщение и выберите «Прочитать»: будут прочитаны оно и всё, что выше. Секретные чаты читаются как обычно.", "Settings of this account. To mark messages as read, press a message and choose Read: it and everything above it is marked read. Secret chats are read as usual.") }
     public var readMessage: String { return self.pick("Прочитать", "Read") }
+    public var sendOfflineAfterOnline: String { return self.pick("Автоматический «офлайн»", "Go offline automatically") }
+    public var lockHint: String { return self.pick("Зажмите любую опцию, чтобы зафиксировать её значение: переключатель «Режим призрака» её не меняет. «Автоматический «офлайн»» отправляет «не в сети» сразу после ваших сообщений и реакций и работает вместе с «Не отправлять «онлайн»».", "Press and hold an option to lock its value: the Ghost Mode switch leaves it alone. \"Go offline automatically\" sends \"offline\" right after your messages and reactions and works together with \"Don't send online status\".") }
+    public var readAfterAction: String { return self.pick("Читать при действиях", "Read on interaction") }
+    public var readAfterActionFooter: String { return self.pick("Чат читается, когда вы отправляете в него сообщение или реакцию. Действует, пока включено «Не читать сообщения».", "A chat is marked read when you send a message or a reaction to it. Works while \"Don't read messages\" is on.") }
+    public var useScheduledMessages: String { return self.pick("Использовать отложку", "Use scheduled messages") }
+    public var useScheduledMessagesFooter: String { return self.pick("Пока режим призрака включён, сообщения уходят отложенными на 12 секунд, с файлами дольше: сама отправка не показывает вас «в сети». Не действует в Избранном и секретных чатах.", "While Ghost Mode is on, messages go out scheduled 12 seconds ahead, longer with files, so sending them does not show you online. Not in Saved Messages or secret chats.") }
+    public var sendWithoutSound: String { return self.pick("Отправлять без звука", "Send without sound") }
+    public var sendWithoutSoundNever: String { return self.pick("Никогда", "Never") }
+    public var sendWithoutSoundInGhostMode: String { return self.pick("В режиме призрака", "In Ghost Mode") }
+    public var sendWithoutSoundAlways: String { return self.pick("Всегда", "Always") }
+    public var suggestGhostModeForStories: String { return self.pick("Предлагать призрака для историй", "Suggest Ghost Mode for stories") }
+    public var suggestGhostModeForStoriesFooter: String { return self.pick("Когда вы открываете истории, а «Не читать истории» выключено, спросить, отправлять ли просмотры.", "When you open stories while \"Don't read stories\" is off, ask whether to send the views.") }
+    public var storyPromptText: String { return self.pick("Не отправлять просмотры историй? Авторы не увидят вас среди зрителей. Это включит «Не читать истории».", "Don't send story views? Authors won't see you among the viewers. This turns \"Don't read stories\" on.") }
+    public var storyPromptHide: String { return self.pick("Не отправлять", "Don't send") }
+    public var storyPromptView: String { return self.pick("Смотреть открыто", "View normally") }
+    public var turnGhostModeOn: String { return self.pick("Включить режим призрака", "Turn Ghost Mode on") }
+    public var turnGhostModeOff: String { return self.pick("Выключить режим призрака", "Turn Ghost Mode off") }
     public var appIcon: String { return self.pick("Иконка приложения", "App icon") }
     public var appIconDefault: String { return self.pick("Основная", "Default") }
     public var appIconStreaks: String { return self.pick("Острые полосы", "Speed lines") }

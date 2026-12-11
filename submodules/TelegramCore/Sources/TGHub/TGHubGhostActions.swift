@@ -1,0 +1,154 @@
+import Foundation
+internal import TelegramApi
+import Postbox
+import SwiftSignalKit
+
+// TGHub Ghost Mode v2: what happens around the user's own actions (sending a message, a reaction).
+// Behaviour and tests: docs/spec/ghost-mode.md in the TGHub repository.
+
+/// The delay of a message sent as scheduled: 12 s, and with files 12 s plus about 0.7 s a megabyte (7 s at least)
+/// for the upload. AyuGram's rule.
+private func tghubScheduleDelay(mediaBytes: Int64) -> Int32 {
+    if mediaBytes <= 0 {
+        return 12
+    }
+    let megabytes = Double(mediaBytes) / 1024.0 / 1024.0
+    return 12 + Int32(max(6.0, ceil(megabytes * 0.7))) + 1
+}
+
+private func tghubMediaBytes(_ message: EnqueueMessage) -> Int64? {
+    guard case let .message(_, _, _, mediaReference, _, _, _, _, _, _) = message, let media = mediaReference?.media else {
+        return nil
+    }
+    if let file = media as? TelegramMediaFile {
+        return file.size ?? 0
+    }
+    if let image = media as? TelegramMediaImage {
+        return image.representations.last?.resource.size ?? 0
+    }
+    return 0
+}
+
+/// Applies "Send without sound" and "Use scheduled messages" to messages about to be stored for sending.
+/// Called inside `enqueueMessages`' transaction, for its ordinary messages only (not a bot's ephemeral ones).
+func tghubTransformOutgoingMessages(transaction: Transaction, account: Account, peerId: PeerId, messages: [(Bool, EnqueueMessage)]) -> [(Bool, EnqueueMessage)] {
+    guard let ghostMode = account.tghubGhostMode else {
+        return messages
+    }
+    let settings = ghostMode.current
+    let silent = settings.shouldSendWithoutSound
+    var schedule = settings.useScheduledMessages && settings.isGhostModeActive
+    if peerId.namespace == Namespaces.Peer.SecretChat || peerId == account.peerId {
+        schedule = false
+    }
+    for (_, message) in messages {
+        // Already scheduled, a quick reply, a paid message: left as the user made them.
+        if message.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute || $0 is OutgoingQuickReplyMessageAttribute || $0 is PaidStarsMessageAttribute }) {
+            schedule = false
+        }
+    }
+    if !silent && !schedule {
+        return messages
+    }
+
+    var scheduleTime: Int32?
+    if schedule {
+        var mediaBytes: Int64 = 0
+        for (_, message) in messages {
+            mediaBytes += tghubMediaBytes(message) ?? 0
+        }
+        let hasMedia = messages.contains(where: { tghubMediaBytes($0.1) != nil })
+        scheduleTime = account.network.getApproximateRemoteTimestamp() + tghubScheduleDelay(mediaBytes: hasMedia ? max(1, mediaBytes) : 0)
+    }
+
+    return messages.map { transformedMedia, message in
+        return (transformedMedia, message.withUpdatedAttributes { attributes in
+            var attributes = attributes
+            if silent && peerId.namespace != Namespaces.Peer.SecretChat {
+                if let index = attributes.firstIndex(where: { $0 is NotificationInfoMessageAttribute }), let current = attributes[index] as? NotificationInfoMessageAttribute {
+                    attributes[index] = NotificationInfoMessageAttribute(flags: current.flags.union(.muted))
+                } else {
+                    attributes.append(NotificationInfoMessageAttribute(flags: .muted))
+                }
+            }
+            if let scheduleTime {
+                attributes.append(OutgoingScheduleInfoMessageAttribute(scheduleTime: scheduleTime, repeatPeriod: nil))
+            }
+            return attributes
+        })
+    }
+}
+
+/// "Read on interaction": while reads are held back, a message or a reaction sent to a chat reads it up to its
+/// newest message, as AyuGram does. Secret chats are read as usual anyway.
+func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: PeerId) {
+    guard let ghostMode = account.tghubGhostMode else {
+        return
+    }
+    let settings = ghostMode.current
+    guard settings.dontReadMessages, settings.readAfterAction, ghostMode.hidesAutomaticRead(peerId: peerId) else {
+        return
+    }
+    guard let index = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud) else {
+        return
+    }
+    _internal_applyMaxReadIndexInteractively(transaction: transaction, stateManager: account.stateManager, index: index)
+}
+
+/// After a sent reaction: "Read on interaction" and "Go offline automatically".
+func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
+    guard let ghostMode = account.tghubGhostMode else {
+        return
+    }
+    let peerIds = Set(messageIds.map(\.peerId))
+    let _ = account.postbox.transaction({ transaction -> Void in
+        for peerId in peerIds {
+            tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId)
+        }
+    }).start()
+    ghostMode.sendOfflineAfterAction(delay: 2.0)
+}
+
+/// After messages were stored for sending: "Go offline automatically" once the first of them is delivered.
+func tghubAfterSend(account: Account, peerId: PeerId) {
+    guard let ghostMode = account.tghubGhostMode, ghostMode.current.sendOfflineAfterOnline else {
+        return
+    }
+    let _ = (account.pendingMessageManager.deliveredMessageEvents(peerId: peerId)
+    |> take(1)
+    |> timeout(120.0, queue: Queue.concurrentDefaultQueue(), alternate: .complete())).start(next: { _ in
+        ghostMode.sendOfflineAfterAction(delay: 0.5)
+    })
+}
+
+extension TGHubGhostModeContext {
+    /// "Go offline automatically": a sent message or reaction makes the server show the account online, so
+    /// `account.updateStatus(offline: true)` follows it once. Only while the app itself does not send "online"
+    /// ("Don't send online status" on): otherwise its own 30-second online repeats would fight this. One request
+    /// per burst of actions, never on a timer of its own.
+    func sendOfflineAfterAction(delay: Double) {
+        Queue.mainQueue().async {
+            let settings = self.current
+            guard settings.sendOfflineAfterOnline, settings.dontSendOnline else {
+                return
+            }
+            self.offlineTimer?.invalidate()
+            let timer = SwiftSignalKit.Timer(timeout: delay, repeat: false, completion: { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.offlineTimer = nil
+                let settings = self.current
+                guard settings.sendOfflineAfterOnline, settings.dontSendOnline else {
+                    return
+                }
+                let _ = (self.network.request(Api.functions.account.updateStatus(offline: .boolTrue))
+                |> `catch` { _ -> Signal<Api.Bool, NoError> in
+                    return .complete()
+                }).start()
+            }, queue: Queue.mainQueue())
+            self.offlineTimer = timer
+            timer.start()
+        }
+    }
+}

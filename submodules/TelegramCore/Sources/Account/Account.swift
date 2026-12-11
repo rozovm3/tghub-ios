@@ -1370,7 +1370,7 @@ public class Account {
         network.closeWhenAccountRecordIsRemoved(accountManager: accountManager, id: id)
         
         self.networkStatsContext = NetworkStatsContext(postbox: postbox)
-        self.tghubGhostMode = TGHubGhostModeContext(postbox: postbox)
+        self.tghubGhostMode = TGHubGhostModeContext(postbox: postbox, network: network, accountPeerId: peerId)
         
         self.peerInputActivityManager = PeerInputActivityManager()
         

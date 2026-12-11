@@ -808,6 +808,9 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
             }
 
             if !normalMessages.isEmpty {
+                // TGHub Ghost Mode: "Send without sound", "Use scheduled messages", "Read on interaction".
+                normalMessages = tghubTransformOutgoingMessages(transaction: transaction, account: account, peerId: peerId, messages: normalMessages)
+                tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId)
                 let normalIds = enqueueMessages(transaction: transaction, account: account, peerId: peerId, messages: normalMessages)
                 for i in 0 ..< min(normalIds.count, normalMessageIndices.count) {
                     resultIds[normalMessageIndices[i]] = normalIds[i]
@@ -819,6 +822,9 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
         |> map { resultIds, ephemeralMessageIds -> [MessageId?] in
             for messageId in ephemeralMessageIds {
                 let _ = _internal_sendEphemeralOutgoingMessage(account: account, messageId: messageId).startStandalone()
+            }
+            if resultIds.count > ephemeralMessageIds.count {
+                tghubAfterSend(account: account, peerId: peerId)
             }
             return resultIds
         }

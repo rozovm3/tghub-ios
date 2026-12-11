@@ -22,6 +22,10 @@ public enum UpdateMessageReaction {
 }
 
 public func updateMessageReactionsInteractively(account: Account, messageIds: [MessageId], reactions: [UpdateMessageReaction], isLarge: Bool, storeAsRecentlyUsed: Bool, add: Bool = false) -> Signal<Never, NoError> {
+    if !reactions.isEmpty {
+        // TGHub Ghost Mode: "Read on interaction", "Go offline automatically".
+        tghubAfterReaction(account: account, messageIds: messageIds)
+    }
     return account.postbox.transaction { transaction -> Void in
         guard let chatPeerId = messageIds.first?.peerId else {
             return

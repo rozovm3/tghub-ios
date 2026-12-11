@@ -143,4 +143,7 @@ public struct TGHubStrings {
     public var dontSendTyping: String { return self.pick("Не отправлять «печатает»", "Don't send typing status") }
     public var ghostModeFooter: String { return self.pick("Настройки этого аккаунта. Чтобы прочитать сообщения вручную, нажмите на сообщение и выберите «Прочитать»: будут прочитаны оно и всё, что выше. Секретные чаты читаются как обычно.", "Settings of this account. To mark messages as read, press a message and choose Read: it and everything above it is marked read. Secret chats are read as usual.") }
     public var readMessage: String { return self.pick("Прочитать", "Read") }
+    public var appIcon: String { return self.pick("Иконка приложения", "App icon") }
+    public var appIconDefault: String { return self.pick("Основная", "Default") }
+    public var appIconStreaks: String { return self.pick("Острые полосы", "Speed lines") }
 }

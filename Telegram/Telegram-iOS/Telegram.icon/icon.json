@@ -15,13 +15,7 @@
               "value" : "normal"
             }
           ],
-          "fill-specializations" : [
-            {
-              "appearance" : "dark",
-              "value" : "automatic"
-            }
-          ],
-          "glass" : true,
+          "glass" : false,
           "image-name" : "Plane.svg",
           "name" : "Plane",
           "position-specializations" : [
@@ -51,19 +45,22 @@
             {
               "value" : {
                 "linear-gradient" : [
-                  "display-p3:0.21569,0.68627,0.89020,1.00000",
-                  "srgb:0.11373,0.57647,0.82353,1.00000"
+                  "srgb:0.04314,0.04314,0.04314,1.00000",
+                  "srgb:0.04314,0.04314,0.04314,1.00000"
                 ]
               }
             },
             {
               "appearance" : "dark",
               "value" : {
-                "automatic-gradient" : "srgb:0.00000,0.47843,1.00000,1.00000"
+                "linear-gradient" : [
+                  "srgb:0.04314,0.04314,0.04314,1.00000",
+                  "srgb:0.04314,0.04314,0.04314,1.00000"
+                ]
               }
             }
           ],
-          "glass" : true,
+          "glass" : false,
           "hidden-specializations" : [
             {
               "value" : false
@@ -73,8 +70,8 @@
               "value" : false
             }
           ],
-          "image-name" : "Oval.svg",
-          "name" : "Oval",
+          "image-name" : "Background.svg",
+          "name" : "Background",
           "position-specializations" : [
             {
               "idiom" : "watchOS",
@@ -106,7 +103,7 @@
         "kind" : "layer-color",
         "opacity" : 1
       },
-      "specular" : true,
+      "specular" : false,
       "translucency" : {
         "enabled" : false,
         "value" : 1

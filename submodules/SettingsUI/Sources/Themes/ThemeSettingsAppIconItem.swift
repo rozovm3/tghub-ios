@@ -413,6 +413,10 @@ class ThemeSettingsAppIconItemNode: ListViewItemNode, ItemListItemNode {
                                     name = item.strings.Appearance_AppIconBlack
                                 case "PremiumTurbo":
                                     name = item.strings.Appearance_AppIconTurbo
+                                case "TGHub":
+                                    name = TGHubStrings(languageCode: item.strings.baseLanguageCode).appIconDefault
+                                case "TGHubStreaks":
+                                    name = TGHubStrings(languageCode: item.strings.baseLanguageCode).appIconStreaks
                                 default:
                                     name = icon.name
                             }

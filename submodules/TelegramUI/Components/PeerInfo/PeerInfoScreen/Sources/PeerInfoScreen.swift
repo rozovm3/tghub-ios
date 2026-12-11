@@ -176,7 +176,7 @@ enum PeerInfoSettingsSection {
     case chatFolders
     case notificationsAndSounds
     case privacyAndSecurity
-    case tghubGhostMode
+    case tghub
     case passwordSetup
     case dataAndStorage
     case appearance

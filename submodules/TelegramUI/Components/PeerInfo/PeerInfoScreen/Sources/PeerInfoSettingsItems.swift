@@ -21,6 +21,7 @@ enum SettingsSection: Int, CaseIterable {
     case edit
     case phone
     case accounts
+    case tghub
     case myProfile
     case wallet
     case proxy
@@ -152,6 +153,11 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
             }))
         }
         
+        // TGHub: our settings (Ghost Mode, app icon), the first settings card, as AyuGram's.
+        items[.tghub]!.append(PeerInfoScreenDisclosureItem(id: 0, text: "TGHub", icon: tghubSettingsIcon, action: {
+            interaction.openSettings(.tghub)
+        }))
+        
         items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_MyProfile, icon: PresentationResourcesSettings.myProfile, action: {
             interaction.openSettings(.profile)
         }))
@@ -273,10 +279,6 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     }))
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_PrivacySettings, icon: PresentationResourcesSettings.security, action: {
         interaction.openSettings(.privacyAndSecurity)
-    }))
-    // TGHub: Ghost Mode
-    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 100, text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).ghostMode, icon: tghubGhostModeSettingsIcon, action: {
-        interaction.openSettings(.tghubGhostMode)
     }))
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 2, text: presentationData.strings.Settings_ChatSettings, icon: PresentationResourcesSettings.dataAndStorage, action: {
         interaction.openSettings(.dataAndStorage)

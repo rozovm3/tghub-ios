@@ -53,11 +53,12 @@ public class ItemListExpandableSwitchItem: ListViewItem, ItemListItem {
     let activatedWhileDisabled: () -> Void
     let selectAction: () -> Void
     let subAction: (SubItem) -> Void
+    let subLongAction: ((SubItem) -> Void)?
     public let tag: ItemListItemTag?
     
     public let selectable: Bool = true
     
-    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, value: Bool, isExpanded: Bool, subItems: [SubItem], type: ItemListExpandableSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, selectAction: @escaping () -> Void, subAction: @escaping (SubItem) -> Void, tag: ItemListItemTag? = nil) {
+    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, value: Bool, isExpanded: Bool, subItems: [SubItem], type: ItemListExpandableSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, selectAction: @escaping () -> Void, subAction: @escaping (SubItem) -> Void, subLongAction: ((SubItem) -> Void)? = nil, tag: ItemListItemTag? = nil) {
         self.presentationData = presentationData
         self.systemStyle = systemStyle
         self.icon = icon
@@ -78,6 +79,7 @@ public class ItemListExpandableSwitchItem: ListViewItem, ItemListItem {
         self.activatedWhileDisabled = activatedWhileDisabled
         self.selectAction = selectAction
         self.subAction = subAction
+        self.subLongAction = subLongAction
         self.tag = tag
     }
     
@@ -129,6 +131,8 @@ private final class SubItemNode: HighlightTrackingButtonNode {
     private var theme: PresentationTheme?
     private var item: ItemListExpandableSwitchItem.SubItem?
     private var action: ((ItemListExpandableSwitchItem.SubItem) -> Void)?
+    private var longAction: ((ItemListExpandableSwitchItem.SubItem) -> Void)?
+    private var longPressRecognizer: UILongPressGestureRecognizer?
     
     init() {
         self.textNode = ImmediateTextNode()
@@ -151,11 +155,25 @@ private final class SubItemNode: HighlightTrackingButtonNode {
         action(item)
     }
     
-    func update(presentationData: ItemListPresentationData, item: ItemListExpandableSwitchItem.SubItem, action: @escaping (ItemListExpandableSwitchItem.SubItem) -> Void, size: CGSize, transition: ContainedViewLayoutTransition) {
+    @objc private func longPressed(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, let item = self.item, item.isEnabled, let longAction = self.longAction else {
+            return
+        }
+        longAction(item)
+    }
+    
+    func update(presentationData: ItemListPresentationData, item: ItemListExpandableSwitchItem.SubItem, action: @escaping (ItemListExpandableSwitchItem.SubItem) -> Void, longAction: ((ItemListExpandableSwitchItem.SubItem) -> Void)? = nil, size: CGSize, transition: ContainedViewLayoutTransition) {
         let themeUpdated = self.theme !== presentationData.theme
         
         self.item = item
         self.action = action
+        self.longAction = longAction
+        if longAction != nil && self.longPressRecognizer == nil {
+            let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressed(_:)))
+            self.longPressRecognizer = recognizer
+            self.view.addGestureRecognizer(recognizer)
+        }
+        self.longPressRecognizer?.isEnabled = longAction != nil
         
         let leftInset: CGFloat = 60.0
         let separatorRightInset: CGFloat = 16.0
@@ -625,7 +643,7 @@ public class ItemListExpandableSwitchItemNode: ListViewItemNode, ItemListItemNod
                             strongSelf.subItemContainer.addSubnode(subItemNode)
                         }
                         let subItemFrame = CGRect(origin: nextSubItemPosition, size: subItemSize)
-                        subItemNode.update(presentationData: item.presentationData, item: subItem, action: item.subAction, size: subItemSize, transition: subItemNodeTransition)
+                        subItemNode.update(presentationData: item.presentationData, item: subItem, action: item.subAction, longAction: item.subLongAction, size: subItemSize, transition: subItemNodeTransition)
                         subItemNodeTransition.updateFrame(node: subItemNode, frame: subItemFrame)
                         
                         nextSubItemPosition.y += subItemSize.height

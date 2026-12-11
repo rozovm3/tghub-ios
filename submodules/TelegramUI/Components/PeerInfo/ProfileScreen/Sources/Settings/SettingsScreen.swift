@@ -396,6 +396,10 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
             self?.openSettings(.addAccount)
             f(.dismissWithoutContent)
         })))
+        // TGHub: the quick Ghost Mode switch.
+        if let item = tghubGhostModeContextMenuItem(context: self.context) {
+            items.append(item)
+        }
         items.append(.custom(AccountPeerContextItem(context: self.context, account: self.context.account, peer: primary.1, action: { _, f in
             f(.default)
         }), true))

@@ -8,17 +8,13 @@ import ItemListUI
 import PresentationDataUtils
 import AccountContext
 
-// TGHub: Settings ▸ Ghost Mode, laid out as AyuGram's screen: a "Ghost Mode N/N" switch that turns
-// every option on or off, and its options as check marks under it.
+// TGHub: Settings ▸ TGHub ▸ Ghost Mode, laid out as AyuGram's screen: a "Ghost Mode N/N" switch that turns
+// every option on or off, its options as check marks under it (a long press locks one), then the options that
+// shape what Ghost Mode does around the user's own actions.
 
 public let tghubGhostModeSettingsIcon: UIImage? = renderSettingsIcon(name: "Item List/Icons/LastSeen", backgroundColors: [UIColor(rgb: 0x5e5ce6)])
 
-private enum TGHubGhostModeOption: Int32, CaseIterable {
-    case readMessages
-    case readStories
-    case online
-    case typing
-
+private extension TGHubGhostModeOption {
     func title(_ strings: TGHubStrings) -> String {
         switch self {
         case .readMessages:
@@ -29,35 +25,9 @@ private enum TGHubGhostModeOption: Int32, CaseIterable {
             return strings.dontSendOnline
         case .typing:
             return strings.dontSendTyping
+        case .offline:
+            return strings.sendOfflineAfterOnline
         }
-    }
-
-    func value(_ settings: TGHubGhostModeSettings) -> Bool {
-        switch self {
-        case .readMessages:
-            return settings.dontReadMessages
-        case .readStories:
-            return settings.dontReadStories
-        case .online:
-            return settings.dontSendOnline
-        case .typing:
-            return settings.dontSendTyping
-        }
-    }
-
-    func with(_ value: Bool, _ settings: TGHubGhostModeSettings) -> TGHubGhostModeSettings {
-        var settings = settings
-        switch self {
-        case .readMessages:
-            settings.dontReadMessages = value
-        case .readStories:
-            settings.dontReadStories = value
-        case .online:
-            settings.dontSendOnline = value
-        case .typing:
-            settings.dontSendTyping = value
-        }
-        return settings
     }
 }
 
@@ -73,15 +43,38 @@ private final class TGHubGhostModeControllerArguments {
 
 private enum TGHubGhostModeSection: Int32 {
     case ghostMode
+    case readAfterAction
+    case scheduled
+    case sendWithoutSound
+    case stories
 }
 
 private enum TGHubGhostModeEntry: ItemListNodeEntry {
     case header(String)
-    case ghostMode(title: String, options: [(TGHubGhostModeOption, String, Bool)], isExpanded: Bool)
+    case ghostMode(title: String, isOn: Bool, options: [(TGHubGhostModeOption, String, Bool)], isExpanded: Bool)
     case footer(String)
+    case readAfterAction(String, Bool)
+    case readAfterActionFooter(String)
+    case scheduled(String, Bool)
+    case scheduledFooter(String)
+    case sendWithoutSoundHeader(String)
+    case sendWithoutSound(TGHubSendWithoutSound, String, Bool)
+    case suggestStories(String, Bool)
+    case suggestStoriesFooter(String)
 
     var section: ItemListSectionId {
-        return TGHubGhostModeSection.ghostMode.rawValue
+        switch self {
+        case .header, .ghostMode, .footer:
+            return TGHubGhostModeSection.ghostMode.rawValue
+        case .readAfterAction, .readAfterActionFooter:
+            return TGHubGhostModeSection.readAfterAction.rawValue
+        case .scheduled, .scheduledFooter:
+            return TGHubGhostModeSection.scheduled.rawValue
+        case .sendWithoutSoundHeader, .sendWithoutSound:
+            return TGHubGhostModeSection.sendWithoutSound.rawValue
+        case .suggestStories, .suggestStoriesFooter:
+            return TGHubGhostModeSection.stories.rawValue
+        }
     }
 
     var stableId: Int32 {
@@ -92,6 +85,22 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             return 1
         case .footer:
             return 2
+        case .readAfterAction:
+            return 3
+        case .readAfterActionFooter:
+            return 4
+        case .scheduled:
+            return 5
+        case .scheduledFooter:
+            return 6
+        case .sendWithoutSoundHeader:
+            return 7
+        case let .sendWithoutSound(value, _, _):
+            return 8 + value.rawValue
+        case .suggestStories:
+            return 20
+        case .suggestStoriesFooter:
+            return 21
         }
     }
 
@@ -102,13 +111,53 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
                 return true
             }
             return false
-        case let .ghostMode(title, options, isExpanded):
-            if case let .ghostMode(rhsTitle, rhsOptions, rhsIsExpanded) = rhs, title == rhsTitle, isExpanded == rhsIsExpanded, options.count == rhsOptions.count {
+        case let .ghostMode(title, isOn, options, isExpanded):
+            if case let .ghostMode(rhsTitle, rhsIsOn, rhsOptions, rhsIsExpanded) = rhs, title == rhsTitle, isOn == rhsIsOn, isExpanded == rhsIsExpanded, options.count == rhsOptions.count {
                 return zip(options, rhsOptions).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }
             }
             return false
         case let .footer(text):
             if case .footer(text) = rhs {
+                return true
+            }
+            return false
+        case let .readAfterAction(text, value):
+            if case .readAfterAction(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .readAfterActionFooter(text):
+            if case .readAfterActionFooter(text) = rhs {
+                return true
+            }
+            return false
+        case let .scheduled(text, value):
+            if case .scheduled(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .scheduledFooter(text):
+            if case .scheduledFooter(text) = rhs {
+                return true
+            }
+            return false
+        case let .sendWithoutSoundHeader(text):
+            if case .sendWithoutSoundHeader(text) = rhs {
+                return true
+            }
+            return false
+        case let .sendWithoutSound(option, text, value):
+            if case .sendWithoutSound(option, text, value) = rhs {
+                return true
+            }
+            return false
+        case let .suggestStories(text, value):
+            if case .suggestStories(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .suggestStoriesFooter(text):
+            if case .suggestStoriesFooter(text) = rhs {
                 return true
             }
             return false
@@ -122,42 +171,91 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! TGHubGhostModeControllerArguments
         switch self {
-        case let .header(text):
+        case let .header(text), let .sendWithoutSoundHeader(text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-        case let .ghostMode(title, options, isExpanded):
-            return ItemListExpandableSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: options.contains(where: { $0.2 }), isExpanded: isExpanded, subItems: options.map { entry in
+        case let .ghostMode(title, isOn, options, isExpanded):
+            return ItemListExpandableSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: isOn, isExpanded: isExpanded, subItems: options.map { entry in
                 return ItemListExpandableSwitchItem.SubItem(id: AnyHashable(entry.0.rawValue), title: entry.1, isSelected: entry.2, isEnabled: true)
             }, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.update({ settings in
-                    var settings = settings
-                    for option in TGHubGhostModeOption.allCases {
-                        settings = option.with(value, settings)
-                    }
-                    return settings
+                    return settings.withGhostMode(value)
                 })
             }, selectAction: {
                 arguments.toggleExpanded()
             }, subAction: { item in
-                guard let rawValue = item.id.base as? Int32, let option = TGHubGhostModeOption(rawValue: rawValue) else {
+                guard let rawValue = item.id.base as? String, let option = TGHubGhostModeOption(rawValue: rawValue) else {
                     return
                 }
                 arguments.update({ settings in
-                    return option.with(!option.value(settings), settings)
+                    return settings.with(option, !settings.value(option))
+                })
+            }, subLongAction: { item in
+                guard let rawValue = item.id.base as? String, let option = TGHubGhostModeOption(rawValue: rawValue) else {
+                    return
+                }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                arguments.update({ settings in
+                    return settings.withLocked(option, !settings.isLocked(option))
                 })
             })
-        case let .footer(text):
+        case let .footer(text), let .readAfterActionFooter(text), let .scheduledFooter(text), let .suggestStoriesFooter(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+        case let .readAfterAction(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.readAfterAction = value
+                    return settings
+                })
+            })
+        case let .scheduled(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.useScheduledMessages = value
+                    return settings
+                })
+            })
+        case let .sendWithoutSound(option, text, value):
+            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.sendWithoutSound = option
+                    return settings
+                })
+            })
+        case let .suggestStories(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.suggestGhostModeForStories = value
+                    return settings
+                })
+            })
         }
     }
 }
 
 private func tghubGhostModeEntries(strings: TGHubStrings, settings: TGHubGhostModeSettings, isExpanded: Bool) -> [TGHubGhostModeEntry] {
     var entries: [TGHubGhostModeEntry] = []
-    entries.append(.header(strings.ghostMode))
-    entries.append(.ghostMode(title: strings.ghostMode, options: TGHubGhostModeOption.allCases.map { option in
-        return (option, option.title(strings), option.value(settings))
+    let options = TGHubGhostModeOption.allCases
+    let enabledCount = options.filter({ settings.value($0) }).count
+    entries.append(.header(strings.ghostMode.uppercased()))
+    entries.append(.ghostMode(title: "\(strings.ghostMode) \(enabledCount)/\(options.count)", isOn: settings.isGhostModeActive, options: options.map { option in
+        let title = settings.isLocked(option) ? "\(option.title(strings)) 🔒" : option.title(strings)
+        return (option, title, settings.value(option))
     }, isExpanded: isExpanded))
-    entries.append(.footer(strings.ghostModeFooter))
+    entries.append(.footer(strings.lockHint + "\n\n" + strings.ghostModeFooter))
+    entries.append(.readAfterAction(strings.readAfterAction, settings.readAfterAction))
+    entries.append(.readAfterActionFooter(strings.readAfterActionFooter))
+    entries.append(.scheduled(strings.useScheduledMessages, settings.useScheduledMessages))
+    entries.append(.scheduledFooter(strings.useScheduledMessagesFooter))
+    entries.append(.sendWithoutSoundHeader(strings.sendWithoutSound.uppercased()))
+    for (option, title) in [(TGHubSendWithoutSound.never, strings.sendWithoutSoundNever), (.inGhostMode, strings.sendWithoutSoundInGhostMode), (.always, strings.sendWithoutSoundAlways)] {
+        entries.append(.sendWithoutSound(option, title, settings.sendWithoutSound == option))
+    }
+    entries.append(.suggestStories(strings.suggestGhostModeForStories, settings.suggestGhostModeForStories))
+    entries.append(.suggestStoriesFooter(strings.suggestGhostModeForStoriesFooter))
     return entries
 }
 

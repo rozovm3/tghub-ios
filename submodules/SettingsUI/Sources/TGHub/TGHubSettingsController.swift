@@ -8,6 +8,7 @@ import ItemListUI
 import PresentationDataUtils
 import AccountContext
 import AppBundle
+import ContextUI
 
 // TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode, the app icon.
 
@@ -137,9 +138,9 @@ public func tghubSettingsController(context: AccountContext) -> ViewController {
         presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
 
-        let enabled = [settings.dontReadMessages, settings.dontReadStories, settings.dontSendOnline, settings.dontSendTyping]
+        let options = TGHubGhostModeOption.allCases
         var entries: [TGHubSettingsEntry] = []
-        entries.append(.ghostMode(title: strings.ghostMode, label: "\(enabled.filter { $0 }.count)/\(enabled.count)"))
+        entries.append(.ghostMode(title: strings.ghostMode, label: "\(options.filter({ settings.value($0) }).count)/\(options.count)"))
         if !appIcons.isEmpty {
             entries.append(.appIconHeader(strings.appIcon.uppercased()))
             entries.append(.appIcon(presentationData.theme, presentationData.strings, appIcons, currentAppIconName))
@@ -155,4 +156,23 @@ public func tghubSettingsController(context: AccountContext) -> ViewController {
         controller?.push(c)
     }
     return controller
+}
+
+/// TGHub: "Turn Ghost Mode on/off" for the Settings tab's long-press menu, a quick switch outside the settings
+/// (AyuGram keeps one in its side menu). It does what the "Ghost Mode" switch does: locked options stay.
+public func tghubGhostModeContextMenuItem(context: AccountContext) -> ContextMenuItem? {
+    guard let ghostMode = context.account.tghubGhostMode else {
+        return nil
+    }
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+    let isActive = ghostMode.current.isGhostModeActive
+    return .action(ContextMenuActionItem(text: isActive ? strings.turnGhostModeOff : strings.turnGhostModeOn, icon: { theme in
+        return generateTintedImage(image: UIImage(bundleImageName: isActive ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor)
+    }, action: { _, f in
+        let _ = ghostMode.updateSettings({ settings in
+            return settings.withGhostMode(!isActive)
+        }).start()
+        f(.default)
+    }))
 }

@@ -7400,7 +7400,11 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
             f(.dismissWithoutContent)
         })))
         
-        
+        // TGHub: the quick Ghost Mode switch.
+        if let item = tghubGhostModeContextMenuItem(context: self.context) {
+            items.append(item)
+        }
+
         //let avatarSize = CGSize(width: 28.0, height: 28.0)
         
         items.append(.custom(AccountPeerContextItem(context: self.context, account: self.context.account, peer: primary.1, action: { _, f in

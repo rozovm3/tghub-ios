@@ -491,7 +491,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
     }
 }
 
-func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, messages: [EngineRawMessage], controllerInteraction: ChatControllerInteraction?, selectAll: Bool, interfaceInteraction: ChatPanelInterfaceInteraction?, readStats: MessageReadStats? = nil, messageNode: ChatMessageItemView? = nil) -> Signal<ContextController.Items, NoError> {
+func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, messages: [EngineRawMessage], controllerInteraction: ChatControllerInteraction?, selectAll: Bool, interfaceInteraction: ChatPanelInterfaceInteraction?, readStats: MessageReadStats? = nil, messageNode: ChatMessageItemView? = nil, tghubChatLocationContextHolder: Atomic<ChatLocationContextHolder?>? = nil) -> Signal<ContextController.Items, NoError> {
     guard let interfaceInteraction = interfaceInteraction, let controllerInteraction = controllerInteraction else {
         return .single(ContextController.Items(content: .list([])))
     }
@@ -2164,6 +2164,33 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             actions.append(.action(ContextMenuActionItem(text: "Only you see this message. It will disappear after you log in again.", textLayout: .multiline, textFont: .small, icon: { _ in
                 return nil
             }, action: noAction)))
+        }
+
+        // TGHub Ghost Mode: "Read" moves the read mark to this message (the last one of an album),
+        // on the phone and on the server, while automatic reads are held back.
+        if !isPinnedMessages, let chatPeerId = chatPresentationInterfaceState.chatLocation.peerId, context.account.tghubGhostMode.hidesAutomaticRead(peerId: chatPeerId) {
+            let readIndex = messages.filter({ $0.flags.contains(.Incoming) && $0.id.namespace == Namespaces.Message.Cloud }).map({ $0.index }).max()
+            let chatLocation = chatPresentationInterfaceState.chatLocation
+            var contextHolder: Atomic<ChatLocationContextHolder?>?
+            switch chatLocation {
+            case .peer:
+                contextHolder = tghubChatLocationContextHolder ?? Atomic<ChatLocationContextHolder?>(value: nil)
+            case .replyThread:
+                contextHolder = tghubChatLocationContextHolder
+            case .customChatContents:
+                contextHolder = nil
+            }
+            if let readIndex, let contextHolder {
+                if !actions.isEmpty {
+                    actions.append(.separator)
+                }
+                actions.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: chatPresentationInterfaceState.strings.baseLanguageCode).readMessage, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Read"), color: theme.actionSheet.primaryTextColor)
+                }, action: { _, f in
+                    context.applyMaxReadIndex(for: chatLocation, contextHolder: contextHolder, messageIndex: readIndex)
+                    f(.default)
+                })))
+            }
         }
 
         if !isPinnedMessages, !isReplyThreadHead, data.canSelect {

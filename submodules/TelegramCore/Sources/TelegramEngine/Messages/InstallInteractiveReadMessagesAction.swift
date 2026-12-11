@@ -3,7 +3,7 @@ import Postbox
 internal import TelegramApi
 import SwiftSignalKit
 
-func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, threadId: Int64?) -> Disposable {
+func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, threadId: Int64?, tghubGhostMode: TGHubGhostModeContext? = nil) -> Disposable {
     return postbox.installStoreMessageAction(peerId: peerId, { messages, transaction in
         var consumeMessageIds: [MessageId] = []
         var readReactionOrPollVotesIds: [MessageId] = []
@@ -100,6 +100,12 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
         }
         
         for (_, index) in readMessageIndexByNamespace {
+            // TGHub Ghost Mode: the read mark (the chat's or the topic's) stays where it is; shown
+            // notifications are dismissed. Mentions and reactions above are still consumed.
+            if let tghubGhostMode, tghubGhostMode.hidesAutomaticRead(peerId: peerId) {
+                stateManager.notifyAppliedIncomingReadMessages([index.id])
+                continue
+            }
             if let threadId {
                 var newCountIsZero = false
                 if var data = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) {

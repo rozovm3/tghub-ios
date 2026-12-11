@@ -448,6 +448,8 @@ private final class StoryContainerScreenComponent: Component {
                 
         private let interactionGuide = ComponentView<Empty>()
         private var isDisplayingInteractionGuide: Bool = false
+        // TGHub Ghost Mode: "Suggest Ghost Mode for stories".
+        private let tghubStoryViewPrompt = TGHubStoryViewPrompt()
         private var displayInteractionGuideDisposable: Disposable?
         
         private var previousSeekTime: Double?
@@ -1662,6 +1664,9 @@ private final class StoryContainerScreenComponent: Component {
             if self.isDisplayingInteractionGuide {
                 isProgressPaused = true
             }
+            if self.tghubStoryViewPrompt.isAsking {
+                isProgressPaused = true
+            }
             
             var contentDerivedBottomInset: CGFloat = environment.safeInsets.bottom
             
@@ -1925,6 +1930,20 @@ private final class StoryContainerScreenComponent: Component {
                                 },
                                 markAsSeen: { [weak self] id in
                                     guard let self, let component = self.component else {
+                                        return
+                                    }
+                                    if self.tghubStoryViewPrompt.holds(id: id, context: component.context, present: { [weak self] c in
+                                        self?.environment?.controller()?.present(c, in: .window(.root))
+                                    }, markAsSeen: { [weak self] ids in
+                                        guard let self, let component = self.component else {
+                                            return
+                                        }
+                                        for id in ids {
+                                            component.content.markAsSeen(id: id)
+                                        }
+                                    }, updated: { [weak self] in
+                                        self?.state?.updated(transition: .immediate)
+                                    }) {
                                         return
                                     }
                                     component.content.markAsSeen(id: id)

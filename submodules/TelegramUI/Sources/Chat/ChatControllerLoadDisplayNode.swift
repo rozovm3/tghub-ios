@@ -5063,11 +5063,15 @@ extension ChatControllerImpl {
                     self.chatUnreadCountDisposable?.dispose()
                     // A chat opened from News returns to the feed: there are no unread chats behind Back.
                     if self.showsUnreadChatsBackBadge {
-                        self.chatUnreadCountDisposable = (self.context.engine.data.subscribe(
+                        self.chatUnreadCountDisposable = (combineLatest(self.context.engine.data.subscribe(
                             TelegramEngine.EngineData.Item.Messages.PeerUnreadCount(id: peerId),
                             TelegramEngine.EngineData.Item.Messages.TotalReadCounters(),
                             TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: peerId)
-                        )
+                        ), self.context.account.tghubGhostMode.readMarks.hiddenRead)
+                        // TGHub Ghost Mode v1.1: the counts without what "Hide read on my side" hides.
+                        |> map { values, tghubHiddenRead -> (Int, EngineTotalReadCounters, EnginePeer.NotificationSettings) in
+                            return (tghubHiddenRead.unreadCount(peerId: peerId, count: values.0), tghubHiddenRead.totalReadCounters(values.1), values.2)
+                        }
                         |> deliverOnMainQueue).startStrict(next: { [weak self] peerUnreadCount, totalReadCounters, notificationSettings in
                             guard let strongSelf = self else {
                                 return

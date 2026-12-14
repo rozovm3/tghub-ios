@@ -2893,7 +2893,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             if apply {
                 switch strongSelf.chatLocation {
                 case .peer, .replyThread:
-                    if !strongSelf.context.sharedContext.immediateExperimentalUISettings.skipReadHistory && !strongSelf.context.account.isSupportUser && !strongSelf.context.account.tghubHoldsAutomaticRead(messageId: messageIndex.id) {
+                    // TGHub Ghost Mode: a held-back read (v1) marks what was seen, per chat or thread (v1.1).
+                    if !strongSelf.context.sharedContext.immediateExperimentalUISettings.skipReadHistory && !strongSelf.context.account.isSupportUser && !strongSelf.context.account.tghubHoldsAutomaticRead(messageId: messageIndex.id, threadId: strongSelf.chatLocation.threadId) {
                         strongSelf.context.applyMaxReadIndex(for: strongSelf.chatLocation, contextHolder: strongSelf.chatLocationContextHolder, messageIndex: messageIndex)
                     }
                 case .customChatContents:

@@ -732,7 +732,8 @@ private struct NotificationContent: CustomStringConvertible {
 
 private func getCurrentRenderedTotalUnreadCount(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox) -> Signal<(Int32, RenderedTotalUnreadCountType), NoError> {
     let counters = postbox.transaction { transaction -> ChatListTotalUnreadState in
-        return transaction.getTotalUnreadState(groupId: .root)
+        // TGHub Ghost Mode v1.1: the badge without what "Hide read on my side" hides.
+        return tghubVisibleTotalUnreadState(postbox: postbox, transaction: transaction, groupId: .root)
     }
     return combineLatest(
         accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.inAppNotificationSettings])

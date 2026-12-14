@@ -96,14 +96,16 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
             keys.append(.basicPeer(peerId))
         }
         
-        return context.account.postbox.combinedView(keys: keys)
+        return combineLatest(context.account.postbox.combinedView(keys: keys)
         |> filter { view -> Bool in
             // In the transaction that stores a folder user's new secret chat, the totals can already count it while
             // these keys do not observe it yet. The stage above restarts this one with them; this value would be wrong.
             let associatedPeerIds = (view.views[associatedPeerIdsKey] as? EngineRawAssociatedPeerIdsView)?.associatedPeerIds ?? [:]
             return associatedPeerIds == secretChats.associatedPeerIds
-        }
-        |> map { view -> (Int, [(ChatListFilter, Int, Bool)]) in
+        },
+        // TGHub Ghost Mode v1.1: the counters without the chats "Hide read on my side" shows as read.
+        context.account.tghubGhostMode.readMarks.hiddenRead)
+        |> map { view, tghubHiddenRead -> (Int, [(ChatListFilter, Int, Bool)]) in
             guard let unreadCounts = view.views[unreadKey] as? EngineRawUnreadMessageCountsView else {
                 return (0, [])
             }
@@ -124,11 +126,12 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
             for entry in unreadCounts.entries {
                 switch entry {
                 case let .total(_, state):
-                    totalStates[.root] = state
+                    totalStates[.root] = tghubHiddenRead.totalUnreadState(state, groupId: .root)
                 case let .totalInGroup(groupId, state):
-                    totalStates[groupId] = state
+                    totalStates[groupId] = tghubHiddenRead.totalUnreadState(state, groupId: groupId)
                 case let .peer(peerId, state):
-                    if let state = state, state.isUnread {
+                    // TGHub: a chat shown as read is not unread here either.
+                    if let state = state, state.isUnread, !tghubHiddenRead.isFullyHidden(peerId: peerId) {
                         if let peerView = view.views[.basicPeer(peerId)] as? EngineRawBasicPeerView, let peer = peerView.peer {
                             // A secret chat carries neither contact status nor notification settings
                             // of its own; both live on the associated cloud user. ChatListIndexTable

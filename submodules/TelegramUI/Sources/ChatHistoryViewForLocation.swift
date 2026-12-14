@@ -110,6 +110,18 @@ func chatHistoryViewForLocation(
             
                 if requestAroundId {
                     signal = account.viewTracker.aroundMessageHistoryViewForLocation(context.chatLocationInput(for: chatLocation, contextHolder: chatLocationContextHolder), ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, index: .upperBound, anchorIndex: .upperBound, count: count, trackHoles: trackHoles, ignoreRelatedChats: ignoreRelatedChats, fixedCombinedReadStates: preFixedReadState, tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
+                } else if tag == nil, case let .peer(peerId) = chatLocation {
+                    // TGHub Ghost Mode v1.1: while "Hide read on my side" hides some of the unread messages, the
+                    // history opens after the mark (or as a read chat) and draws "Unread messages" from there.
+                    let chatLocationInput = context.chatLocationInput(for: chatLocation, contextHolder: chatLocationContextHolder)
+                    signal = account.tghubGhostMode.readMarks.historyAnchor(peerId: peerId)
+                    |> mapToSignal { tghubAnchor -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> in
+                        if let tghubAnchor {
+                            return account.viewTracker.aroundMessageHistoryViewForLocation(chatLocationInput, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, index: tghubAnchor.index, anchorIndex: tghubAnchor.index, count: count, trackHoles: trackHoles, fixedCombinedReadStates: tghubAnchor.readStates, tag: nil, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, additionalData: additionalData, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
+                        } else {
+                            return account.viewTracker.aroundMessageOfInterestHistoryViewForLocation(chatLocationInput, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, trackHoles: trackHoles, tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, additionalData: additionalData, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
+                        }
+                    }
                 } else {
                     signal = account.viewTracker.aroundMessageOfInterestHistoryViewForLocation(context.chatLocationInput(for: chatLocation, contextHolder: chatLocationContextHolder), ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, trackHoles: trackHoles, tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, additionalData: additionalData, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
                 }

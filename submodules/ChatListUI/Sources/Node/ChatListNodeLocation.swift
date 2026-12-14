@@ -197,6 +197,26 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
     })
 }
 
+/// TGHub Ghost Mode v1.1: `update` with the rows "Hide read on my side" shows as read, again whenever that changes. A
+/// later value is a plain update of the same list, as `chatListNodeViewUpdateWithCommunitySummaries` makes it.
+private func tghubChatListNodeViewUpdateHidingRead(account: Account, update: ChatListNodeViewUpdate) -> Signal<ChatListNodeViewUpdate, NoError> {
+    var isFirst = true
+    return account.tghubGhostMode.readMarks.hiddenRead
+    |> map { hiddenRead -> ChatListNodeViewUpdate in
+        let updatedType: ViewUpdateType
+        let updatedScrollPosition: ChatListNodeViewScrollPosition?
+        if isFirst {
+            isFirst = false
+            updatedType = update.type
+            updatedScrollPosition = update.scrollPosition
+        } else {
+            updatedType = .Generic
+            updatedScrollPosition = nil
+        }
+        return ChatListNodeViewUpdate(list: hiddenRead.chatList(update.list), type: updatedType, scrollPosition: updatedScrollPosition)
+    }
+}
+
 /// The chat list's temporary "Show Unread" mode: the chats of `base` (every chat of the group when nil) that have
 /// something unread, a mention included. A folder's own `excludeRead` cannot express it: a folder's included and pinned
 /// chats bypass its rules (`ChatListFilterPredicate.includes`), so the mode moves them into the `include` closure,
@@ -248,6 +268,10 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
                 return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update)
             }
+            // TGHub Ghost Mode v1.1: rows and the archive row as "Hide read on my side" shows them.
+            |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
+                return tghubChatListNodeViewUpdateHidingRead(account: account, update: update)
+            }
         case let .navigation(index, _):
             guard case let .chatList(index) = index else {
                 return .never()
@@ -266,6 +290,10 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             }
             |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
                 return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update)
+            }
+            // TGHub Ghost Mode v1.1: rows and the archive row as "Hide read on my side" shows them.
+            |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
+                return tghubChatListNodeViewUpdateHidingRead(account: account, update: update)
             }
         case let .scroll(index, sourceIndex, scrollPosition, animated, _):
             guard case let .chatList(index) = index else {
@@ -289,6 +317,10 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             }
             |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
                 return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update)
+            }
+            // TGHub Ghost Mode v1.1: rows and the archive row as "Hide read on my side" shows them.
+            |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
+                return tghubChatListNodeViewUpdateHidingRead(account: account, update: update)
             }
         }
     case let .forum(peerId):

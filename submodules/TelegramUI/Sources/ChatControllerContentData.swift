@@ -2060,12 +2060,16 @@ extension ChatControllerImpl {
                     if case let .peer(peerId) = chatLocation, let peerReadStateData = readStateData[peerId], let notificationSettings = peerReadStateData.notificationSettings {
                         
                         let inAppSettings = context.sharedContext.currentInAppNotificationSettings.with { $0 }
-                        let (count, _) = renderedTotalUnreadCount(inAppSettings: inAppSettings, totalUnreadState: peerReadStateData.totalState ?? ChatListTotalUnreadState(absoluteCounters: [:], filteredCounters: [:]))
+                        // TGHub Ghost Mode v1.1: the counts without what "Hide read on my side" hides.
+                        let tghubHiddenRead = context.account.tghubGhostMode.readMarks.currentHiddenRead
+                        let tghubTotalState = tghubHiddenRead.totalUnreadState(peerReadStateData.totalState ?? ChatListTotalUnreadState(absoluteCounters: [:], filteredCounters: [:]), groupId: .root)
+                        let tghubPeerUnreadCount = tghubHiddenRead.unreadCount(peerId: peerId, count: peerReadStateData.unreadCount)
+                        let (count, _) = renderedTotalUnreadCount(inAppSettings: inAppSettings, totalUnreadState: tghubTotalState)
                         
                         var globalRemainingUnreadChatCount = count
-                        if !notificationSettings.isRemovedFromTotalUnreadCount(default: false) && peerReadStateData.unreadCount > 0 {
+                        if !notificationSettings.isRemovedFromTotalUnreadCount(default: false) && tghubPeerUnreadCount > 0 {
                             if case .messages = inAppSettings.totalUnreadCountDisplayCategory {
-                                globalRemainingUnreadChatCount -= peerReadStateData.unreadCount
+                                globalRemainingUnreadChatCount -= tghubPeerUnreadCount
                             } else {
                                 globalRemainingUnreadChatCount -= 1
                             }

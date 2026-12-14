@@ -825,7 +825,14 @@ public final class AccountContextImpl: AccountContext {
     public func chatLocationUnreadCount(for location: ChatLocation, contextHolder: Atomic<ChatLocationContextHolder?>) -> Signal<Int, NoError> {
         switch location {
         case let .peer(peerId):
-            return self.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.PeerUnreadCount(id: peerId, handleThreads: false))
+            // TGHub Ghost Mode v1.1: the scroll-down button's count without what "Hide read on my side" hides.
+            return combineLatest(
+                self.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.PeerUnreadCount(id: peerId, handleThreads: false)),
+                self.account.tghubGhostMode.readMarks.hiddenRead
+            )
+            |> map { count, tghubHiddenRead -> Int in
+                return tghubHiddenRead.unreadCount(peerId: peerId, count: count)
+            }
         case let .replyThread(data):
             if data.isForumPost {
                 return self.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.ThreadInfo(peerId: data.peerId, threadId: data.threadId))

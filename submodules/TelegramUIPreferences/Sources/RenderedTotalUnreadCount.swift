@@ -21,9 +21,12 @@ public func renderedTotalUnreadCount(accountManager: AccountManager<TelegramAcco
         accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.inAppNotificationSettings]),
         engine.data.subscribe(
             TelegramEngine.EngineData.Item.Messages.TotalReadCounters()
-        )
+        ),
+        // TGHub Ghost Mode v1.1: without what "Hide read on my side" hides (Chats tab, app icon, accounts).
+        engine.account.tghubGhostMode.readMarks.hiddenRead
     )
-    |> map { sharedData, totalReadCounters -> (Int32, RenderedTotalUnreadCountType) in
+    |> map { sharedData, rawTotalReadCounters, tghubHiddenRead -> (Int32, RenderedTotalUnreadCountType) in
+        let totalReadCounters = tghubHiddenRead.totalReadCounters(rawTotalReadCounters)
         let inAppSettings: InAppNotificationSettings
         if let value = sharedData.entries[ApplicationSpecificSharedDataKeys.inAppNotificationSettings]?.get(InAppNotificationSettings.self) {
             inAppSettings = value

@@ -173,7 +173,8 @@ def source(root, variant):
         ours = git(repo, "log", "--reverse", "--format=%h %s", f"{base}..{commit}").splitlines()
         summary(f"- TGHub `{commit[:12]}`: {len(ours)} commits on top of the official commit")
         for line in ours:
-            summary(f"  - `{line[:12].strip()}` {line[12:].strip()}")
+            short, _, subject = line.partition(" ")
+            summary(f"  - `{short}` {subject}")
     run(["git", "-C", repo, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit])
     expected = {path: entry["commit"] for path, entry in PINS["gitlinks"].items()}
     require(gitlinks(repo, commit) == expected, "gitlinks differ from pins.json")

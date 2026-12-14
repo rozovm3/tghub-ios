@@ -62,7 +62,9 @@ def signature_entitlements(stream, offset, size, file_size):
     for index in range(count):
         slot, start = struct.unpack_from(">2I", blob, 12 + index * 8)
         kind, span = struct.unpack_from(">2I", blob, start)
-        require(slot != 0x10000, "CMS signature present: expected ad hoc only")
+        # codesign --sign - leaves an empty CMS wrapper (8 bytes, no certificate) in this slot;
+        # anything longer would be a real signature.
+        require(slot != 0x10000 or (kind == 0xFADE0B01 and span == 8), "CMS signature present: expected ad hoc only")
         if slot == 0:
             require(kind == 0xFADE0C02, "code directory")
             adhoc = bool(struct.unpack_from(">I", blob, start + 12)[0] & 2)

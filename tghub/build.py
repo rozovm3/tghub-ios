@@ -347,7 +347,7 @@ def bazel_arguments(root, repo):
         f"--output_user_root={root / 'bazel-root'}",
         "build", TARGET,
         "--lockfile_mode=error",
-        "--announce_rc", "--verbose_failures", "--color=no", "--curses=no", "--show_timestamps",
+        "--announce_rc", "--keep_going", "--verbose_failures", "--color=no", "--curses=no", "--show_timestamps",
         "--show_progress_rate_limit=30",
         # Make.py common_args
         "--features=swift.use_global_module_cache",

@@ -34,8 +34,9 @@ workflows:
         # build.py fetches this fork's commit itself, as on GitHub Actions.
         GITHUB_SERVER_URL: https://github.com
         GITHUB_REPOSITORY: rozovm3/tghub-ios
-        # No submodules in Codemagic's own clone: build.py fetches every source itself and checks
-        # it, and the fork-relative URL of tgcalls (../tgcalls.git) does not exist under rozovm3.
+        # No nested submodules in Codemagic's own clone (build.py fetches every source itself).
+        # Codemagic still clones the top-level ones; the fork-relative tgcalls URL
+        # (../tgcalls.git) does not exist under rozovm3, so that step shows red but the build goes on.
         CM_RECURSIVE_SUBMODULE_INIT: false
     # Only Bazel's download cache: a personal account caches 3 GB per workflow, too little for
     # the build cache, so every build compiles from scratch.

@@ -107,6 +107,22 @@ def configuration():
 
 # ---------------------------------------------------------------- prepare
 
+def metal_available():
+    probe = subprocess.run(["/usr/bin/xcrun", "--sdk", "iphoneos", "metal", "--version"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return probe.returncode == 0
+
+
+def metal_toolchain():
+    # Since Xcode 26 the Metal compiler is a separate download, and some Mac images (Codemagic's
+    # Xcode 27.1) lack it: the app's .metal shaders then fail to build. Apple's own component.
+    if metal_available():
+        return
+    run(["/usr/bin/xcodebuild", "-downloadComponent", "MetalToolchain"])
+    require(metal_available(), "Metal Toolchain still missing after xcodebuild -downloadComponent")
+    summary("- Metal Toolchain downloaded (xcodebuild -downloadComponent MetalToolchain)")
+
+
 def toolchain(root):
     require(platform.system() == "Darwin" and platform.machine() == "arm64", "needs a macOS arm64 runner")
     xcode = capture(["/usr/bin/xcodebuild", "-version"]).splitlines()
@@ -114,6 +130,7 @@ def toolchain(root):
             f"unexpected Xcode: {xcode}")
     sdk = capture(["/usr/bin/xcrun", "--sdk", "iphoneos", "--show-sdk-version"])
     require(sdk == PINS["xcode_version"], f"unexpected iphoneos SDK {sdk}")
+    metal_toolchain()
     bazel = root / "bazel"
     if not bazel.is_file() or sha256(bazel) != PINS["bazel_sha256"]:
         version = PINS["bazel_version"]

@@ -304,11 +304,35 @@ def allow_device_build_without_profile(repo):
     summary("- rules_apple: device build without a provisioning profile allowed (no profile embedded)")
 
 
+TD_BUILD_SCRIPT = "third-party/td/build-td-bazel.sh"
+TD_BUILD_SCRIPT_SHA256 = "8e4e66dc7c64680fe6a20c61c61dc75bb56e24f78ed465edb82244d17363b58f"
+TD_CMAKE_EDITS = (
+    ('cmake -DTD_GENERATE_SOURCE_FILES=ON ../td\n',
+     'cmake -DCCACHE_FOUND=OFF -DTD_GENERATE_SOURCE_FILES=ON ../td\n'),
+    ('options="$options -DIOS_DEPLOYMENT_TARGET=13.0"\n',
+     'options="$options -DIOS_DEPLOYMENT_TARGET=13.0"\noptions="$options -DCCACHE_FOUND=OFF"\n'),
+)
+
+
+def build_td_without_ccache(repo):
+    # tdlib's CMake looks for ccache outside PATH too (Homebrew on Codemagic's image) and then
+    # calls it by bare name, which bazel's genrule PATH (/bin:/usr/bin:/usr/local/bin) cannot run.
+    path = repo / TD_BUILD_SCRIPT
+    require(sha256(path) == TD_BUILD_SCRIPT_SHA256, "td build script changed")
+    text = path.read_text()
+    for old, new in TD_CMAKE_EDITS:
+        require(text.count(old) == 1, f"td build script line not found: {old.strip()}")
+        text = text.replace(old, new)
+    path.write_text(text)
+    summary("- tdlib: built without ccache (CCACHE_FOUND=OFF)")
+
+
 def prepare():
     root = work()
     toolchain(root)
     repo = source(root, variant())
     allow_device_build_without_profile(repo)
+    build_td_without_ccache(repo)
     configure(root, repo)
 
 

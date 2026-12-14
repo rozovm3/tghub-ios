@@ -127,7 +127,7 @@ extension TGHubGhostModeContext {
     /// ("Don't send online status" on): otherwise its own 30-second online repeats would fight this. One request
     /// per burst of actions, never on a timer of its own.
     func sendOfflineAfterAction(delay: Double) {
-        Queue.mainQueue().async {
+        Queue.mainQueue().async { [self] in
             let settings = self.current
             guard settings.sendOfflineAfterOnline, settings.dontSendOnline else {
                 return

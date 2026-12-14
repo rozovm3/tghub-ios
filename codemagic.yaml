@@ -1,0 +1,92 @@
+# TGHub: the IPA built on Codemagic (personal account, macOS M2, Xcode 27.1), the same steps as
+# .github/workflows/tghub-ipa.yml while GitHub has no free Mac runners to spare. Started by hand
+# in the Codemagic UI only, to save the 500 free minutes a month. Builds the "tghub" variant
+# (this fork's commit on top of the pinned official one); "clean" can be picked when starting.
+#
+# Secrets: an environment variable group "tghub_secrets" in the Codemagic UI with TG_API_ID,
+# TG_API_HASH and IPA_PASSWORD, each marked Secure. They are never printed. The IPA is encrypted
+# with IPA_PASSWORD (7z, AES-256, encrypted file names) before Codemagic stores it; Codemagic
+# artifacts are visible to the account owner only. Decrypting on Windows: INSTALL-WINDOWS.md.
+
+workflows:
+  tghub-ipa:
+    name: TGHub IPA
+    instance_type: mac_mini_m2
+    # The longest a personal account allows. A Bazel build from scratch has to fit in it.
+    max_build_duration: 120
+    inputs:
+      variant:
+        description: "tghub (our commits) or clean (the official commit)"
+        type: choice
+        default: tghub
+        options: [tghub, clean]
+      configuration:
+        description: "debug (faster build) or release (faster app)"
+        type: choice
+        default: debug
+        options: [debug, release]
+    environment:
+      groups:
+        - tghub_secrets
+      xcode: 27.1
+      vars:
+        TGHUB_BUNDLE_ID: io.github.rozovm3.tghub
+        # build.py fetches this fork's commit itself, as on GitHub Actions.
+        GITHUB_SERVER_URL: https://github.com
+        GITHUB_REPOSITORY: rozovm3/tghub-ios
+    # Only Bazel's download cache: a personal account caches 3 GB per workflow, too little for
+    # the build cache, so every build compiles from scratch.
+    cache:
+      cache_paths:
+        - ~/tghub-cache/repo
+    scripts:
+      - name: Check secrets are set
+        script: |
+          missing=""
+          [ -n "$TG_API_ID" ] || missing="$missing TG_API_ID"
+          [ -n "$TG_API_HASH" ] || missing="$missing TG_API_HASH"
+          [ -n "$IPA_PASSWORD" ] || missing="$missing IPA_PASSWORD"
+          if [ -n "$missing" ]; then echo "Missing variables in group tghub_secrets:$missing"; exit 1; fi
+
+      - name: Environment
+        script: |
+          set -e
+          echo "TGHUB_VARIANT=${{ inputs.variant }}" >> "$CM_ENV"
+          echo "TGHUB_CONFIG=${{ inputs.configuration }}" >> "$CM_ENV"
+          echo "TGHUB_BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"
+          echo "GITHUB_SHA=$(git -C "$CM_BUILD_DIR" rev-parse HEAD)" >> "$CM_ENV"
+          echo "TGHUB_WORK=$HOME/tghub-work" >> "$CM_ENV"
+          echo "TGHUB_DISK_CACHE=" >> "$CM_ENV"
+          echo "TGHUB_REPO_CACHE=$HOME/tghub-cache/repo" >> "$CM_ENV"
+          mkdir -p "$HOME/tghub-work" "$HOME/tghub-cache/repo"
+          df -h "$HOME"
+          echo "CPU: $(sysctl -n hw.ncpu), RAM: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+          du -sh "$HOME/tghub-cache/repo"
+
+      - name: Prepare sources and configuration
+        script: python3 -B tghub/build.py prepare
+
+      - name: Build
+        script: |
+          start=$(date +%s)
+          python3 -B tghub/build.py build
+          echo "Bazel build: $(( ($(date +%s) - start) / 60 )) min"
+
+      - name: Sign ad hoc and check the IPA
+        script: python3 -B tghub/build.py package
+
+      - name: Encrypt the IPA
+        script: |
+          set -e
+          if command -v 7zz >/dev/null; then sz=7zz; elif command -v 7z >/dev/null; then sz=7z; else
+            brew install --quiet sevenzip >/dev/null; sz=7zz; fi
+          name="TGHub-13.5-$TGHUB_VARIANT-$TGHUB_CONFIG-cm$BUILD_NUMBER.ipa"
+          mkdir -p "$CM_BUILD_DIR/tghub-out"
+          mv "$TGHUB_WORK/TGHub.ipa" "$TGHUB_WORK/$name"
+          (cd "$TGHUB_WORK" && "$sz" a -t7z -mx=1 -mhe=on -p"$IPA_PASSWORD" "$CM_BUILD_DIR/tghub-out/$name.7z" "$name" >/dev/null)
+          "$sz" t -p"$IPA_PASSWORD" "$CM_BUILD_DIR/tghub-out/$name.7z" >/dev/null
+          rm -f "$TGHUB_WORK/$name"
+          echo "Encrypted archive $name.7z, SHA-256 $(shasum -a 256 "$CM_BUILD_DIR/tghub-out/$name.7z" | cut -d' ' -f1)"
+          du -sh "$HOME/tghub-cache/repo"
+    artifacts:
+      - tghub-out/*.7z

@@ -136,16 +136,8 @@ final class CameraRoundVideoFilter {
         }
         self.inputFormatDescription = formatDescription
         
-        if let logoImage = UIImage(bundleImageName: "Components/RoundVideoCorner") {
-            self.logoImage = CIImage(image: logoImage)
-        }
-        
-        if let path = getAppBundle().path(forResource: "PlaneLogoPlain", ofType: "tgs"), var data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-            if let unpackedData = TGGUnzipData(data, 5 * 1024 * 1024) {
-                data = unpackedData
-                self.animation = makeLottieInstance(data: data, fitzModifier: .none, colorReplacements: [:])
-            }
-        }
+        // TGHub: nothing is drawn into a video message, neither the "TELEGRAM" corner nor the Telegram plane
+        // (API terms 2.4): logoImage and animation stay nil, which this filter already handles.
         
         let circleMaskImage = generateImage(videoMessageDimensions.cgSize, opaque: false, scale: 1.0, rotatedContext: { size, context in
             let bounds = CGRect(origin: .zero, size: size)

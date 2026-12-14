@@ -431,7 +431,8 @@ final class CameraNeo: NSObject, CameraProtocol {
                 }
             }
 
-            RoundVideoDecorationProvider.shared.prepare(completion: beginRecording)
+            // TGHub: no Telegram plane drawn into video messages (API terms 2.4): record without the decoration.
+            beginRecording(nil)
 
             let timer = SwiftSignalKit.Timer(timeout: 0.09, repeat: true, completion: { [weak self] in
                 guard let self, subscriberActive.with({ $0 }), recordingPrepared.with({ $0 }) else {

@@ -146,7 +146,7 @@ public final class NeoCameraImpl: CameraImpl {
     public init(roundVideoMode: RoundVideoMode = .hdBilinear, log: ((String) -> Void)? = nil) {
         self.roundVideoMode = roundVideoMode
         self.log = log
-        RoundVideoDecorationProvider.shared.warmUp()
+        // TGHub: video messages are recorded without the decoration (CameraNeo), so it is not prepared.
     }
 
     public var isIpad: Bool {

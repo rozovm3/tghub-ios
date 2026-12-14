@@ -1,0 +1,31 @@
+# TGHub: which GitHub-hosted Mac runners this repository gets. Manual only; builds nothing, uses no secrets.
+# Each job only prints the macOS and Xcode versions of the machine it got.
+name: TGHub runner check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: runner ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [xcode-27, macos-26, macos-latest, macos-15]
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 20
+    steps:
+      - name: Machine
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n hw.ncpu hw.memsize
+          df -h / | tail -1
+      - name: Xcode
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app

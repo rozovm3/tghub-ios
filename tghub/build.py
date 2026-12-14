@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -107,20 +108,38 @@ def configuration():
 
 # ---------------------------------------------------------------- prepare
 
-def metal_available():
-    probe = subprocess.run(["/usr/bin/xcrun", "--sdk", "iphoneos", "metal", "--version"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return probe.returncode == 0
+METAL_PROBE = ["/usr/bin/xcrun", "--sdk", "iphoneos", "metal", "--version"]
+
+
+def metal_available(wait=0):
+    # The downloaded toolchain is mounted after xcodebuild returns, so give it time; xcrun's
+    # lookup cache is cleared so a "missing" answer from before the download is not reused.
+    for attempt in range(wait // 10 + 1):
+        if attempt:
+            time.sleep(10)
+        subprocess.run(["/usr/bin/xcrun", "--kill-cache"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if subprocess.run(METAL_PROBE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return True
+    return False
 
 
 def metal_toolchain():
-    # Since Xcode 26 the Metal compiler is a separate download, and some Mac images (Codemagic's
-    # Xcode 27.1) lack it: the app's .metal shaders then fail to build. Apple's own component.
+    # Since Xcode 26 the Metal compiler is a separate component of Apple's, and some Codemagic
+    # hosts of the same Xcode 27.1 image have it while others do not; the app's .metal shaders
+    # need it. Download it; if it does not mount (a known permission problem), retry as root.
     if metal_available():
         return
-    run(["/usr/bin/xcodebuild", "-downloadComponent", "MetalToolchain"])
-    require(metal_available(), "Metal Toolchain still missing after xcodebuild -downloadComponent")
-    summary("- Metal Toolchain downloaded (xcodebuild -downloadComponent MetalToolchain)")
+    for how, prefix in (("", []), (" as root", ["/usr/bin/sudo", "-n"])):
+        argv = [*prefix, "/usr/bin/xcodebuild", "-downloadComponent", "MetalToolchain"]
+        print("+ " + " ".join(argv), flush=True)
+        subprocess.run(argv)  # its outcome is what the probe sees, not its exit status
+        if metal_available(wait=60):
+            summary(f"- Metal Toolchain downloaded{how} (xcodebuild -downloadComponent MetalToolchain)")
+            return
+    for argv in (["/usr/bin/xcodebuild", "-showComponent", "MetalToolchain"], METAL_PROBE):
+        print("+ " + " ".join(argv), flush=True)
+        subprocess.run(argv)
+    require(False, "Metal Toolchain still missing after xcodebuild -downloadComponent")
 
 
 def toolchain(root):

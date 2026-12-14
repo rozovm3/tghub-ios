@@ -45,6 +45,7 @@ workflows:
     scripts:
       - name: Check secrets are set
         script: |
+          set -e
           missing=""
           [ -n "$TG_API_ID" ] || missing="$missing TG_API_ID"
           [ -n "$TG_API_HASH" ] || missing="$missing TG_API_HASH"
@@ -71,6 +72,7 @@ workflows:
 
       - name: Build
         script: |
+          set -e
           start=$(date +%s)
           python3 -B tghub/build.py build
           echo "Bazel build: $(( ($(date +%s) - start) / 60 )) min"

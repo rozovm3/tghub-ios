@@ -258,10 +258,40 @@ Make.resolve_configuration(str(Path.cwd()), SimpleNamespace(bazel=sys.argv[1]),
     config.unlink()
 
 
+# rules_apple (the pinned ali-fareed fork) fails every device build without a provisioning
+# profile: its provisioning partial calls fail() when the attribute is unset. Upstream always
+# builds devices with a profile. With no profile there is nothing to embed, so the partial
+# returns an empty result instead; AltStore embeds its own profile when it re-signs the app.
+RULES_APPLE_PROFILE_PARTIAL = "build-system/bazel-rules/rules_apple/apple/internal/partials/provisioning_profile.bzl"
+RULES_APPLE_PROFILE_PARTIAL_SHA256 = "55ae9ac7428b10967ef3bcf5c4d6e9f571ef40fe2cd0d4ee4e9a993dab182c3f"
+RULES_APPLE_PROFILE_FAIL = """    if not profile_artifact:
+        fail(
+            "\\n".join([
+                "ERROR: In {}:".format(str(rule_label)),
+                "Building for device, but no provisioning_profile attribute was set.",
+            ]),
+        )
+"""
+RULES_APPLE_PROFILE_SKIP = """    if not profile_artifact:
+        # TGHub: an unsigned device build for AltStore embeds no profile.
+        return struct()
+"""
+
+
+def allow_device_build_without_profile(repo):
+    path = repo / RULES_APPLE_PROFILE_PARTIAL
+    require(sha256(path) == RULES_APPLE_PROFILE_PARTIAL_SHA256, "rules_apple provisioning partial changed")
+    text = path.read_text()
+    require(text.count(RULES_APPLE_PROFILE_FAIL) == 1, "rules_apple provisioning check not found")
+    path.write_text(text.replace(RULES_APPLE_PROFILE_FAIL, RULES_APPLE_PROFILE_SKIP))
+    summary("- rules_apple: device build without a provisioning profile allowed (no profile embedded)")
+
+
 def prepare():
     root = work()
     toolchain(root)
     repo = source(root, variant())
+    allow_device_build_without_profile(repo)
     configure(root, repo)
 
 
@@ -287,7 +317,7 @@ def bazel_arguments(root, repo):
         "--//Telegram:disableExtensions",
         "--//Telegram:disableProvisioningProfiles",
         "--//Telegram:embedWatchApp=false",
-        # Device build without a profile: rules_apple returns before its profile check;
+        # Device build without a profile (rules_apple patched in prepare, see above);
         # the app is signed ad hoc in "package" and re-signed by AltStore on Windows.
         "--features=disable_legacy_signing",
         f'--xcode_version={PINS["xcode_version"]}',

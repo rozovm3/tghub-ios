@@ -43,8 +43,6 @@ private final class TGHubGhostModeControllerArguments {
 
 private enum TGHubGhostModeSection: Int32 {
     case ghostMode
-    // TGHub: v1.1.
-    case hideRead
     case readAfterAction
     case scheduled
     case sendWithoutSound
@@ -55,9 +53,6 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
     case header(String)
     case ghostMode(title: String, isOn: Bool, options: [(TGHubGhostModeOption, String, Bool)], isExpanded: Bool)
     case footer(String)
-    // TGHub: v1.1, "Hide read on my side": its own row, outside the switch's options.
-    case hideRead(String, Bool)
-    case hideReadFooter(String)
     case readAfterAction(String, Bool)
     case readAfterActionFooter(String)
     case scheduled(String, Bool)
@@ -71,8 +66,6 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
         switch self {
         case .header, .ghostMode, .footer:
             return TGHubGhostModeSection.ghostMode.rawValue
-        case .hideRead, .hideReadFooter:
-            return TGHubGhostModeSection.hideRead.rawValue
         case .readAfterAction, .readAfterActionFooter:
             return TGHubGhostModeSection.readAfterAction.rawValue
         case .scheduled, .scheduledFooter:
@@ -92,22 +85,18 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             return 1
         case .footer:
             return 2
-        case .hideRead:
-            return 3
-        case .hideReadFooter:
-            return 4
         case .readAfterAction:
-            return 5
+            return 3
         case .readAfterActionFooter:
-            return 6
+            return 4
         case .scheduled:
-            return 7
+            return 5
         case .scheduledFooter:
-            return 8
+            return 6
         case .sendWithoutSoundHeader:
-            return 9
+            return 7
         case let .sendWithoutSound(value, _, _):
-            return 10 + value.rawValue
+            return 8 + value.rawValue
         case .suggestStories:
             return 20
         case .suggestStoriesFooter:
@@ -129,16 +118,6 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             return false
         case let .footer(text):
             if case .footer(text) = rhs {
-                return true
-            }
-            return false
-        case let .hideRead(text, value):
-            if case .hideRead(text, value) = rhs {
-                return true
-            }
-            return false
-        case let .hideReadFooter(text):
-            if case .hideReadFooter(text) = rhs {
                 return true
             }
             return false
@@ -219,16 +198,8 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
                     return settings.withLocked(option, !settings.isLocked(option))
                 })
             })
-        case let .footer(text), let .hideReadFooter(text), let .readAfterActionFooter(text), let .scheduledFooter(text), let .suggestStoriesFooter(text):
+        case let .footer(text), let .readAfterActionFooter(text), let .scheduledFooter(text), let .suggestStoriesFooter(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
-        case let .hideRead(text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
-                arguments.update({ settings in
-                    var settings = settings
-                    settings.hideReadLocally = value
-                    return settings
-                })
-            })
         case let .readAfterAction(text, value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.update({ settings in
@@ -275,9 +246,6 @@ private func tghubGhostModeEntries(strings: TGHubStrings, settings: TGHubGhostMo
         return (option, title, settings.value(option))
     }, isExpanded: isExpanded))
     entries.append(.footer(strings.lockHint + "\n\n" + strings.ghostModeFooter))
-    // TGHub: v1.1, not counted in N/N and not changed by the switch.
-    entries.append(.hideRead(strings.hideReadLocally, settings.hideReadLocally))
-    entries.append(.hideReadFooter(strings.hideReadLocallyFooter))
     entries.append(.readAfterAction(strings.readAfterAction, settings.readAfterAction))
     entries.append(.readAfterActionFooter(strings.readAfterActionFooter))
     entries.append(.scheduled(strings.useScheduledMessages, settings.useScheduledMessages))

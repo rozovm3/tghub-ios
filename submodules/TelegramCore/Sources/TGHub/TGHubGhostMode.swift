@@ -55,13 +55,10 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
     public var suggestGhostModeForStories: Bool
     /// Options the Ghost Mode switch leaves alone.
     public var locked: Set<String>
-    /// TGHub: v1.1, while reads are held back, what was on screen shows as read on this phone only
-    /// (TGHubHiddenRead.swift). On by default, as in AyuGram; not one of the switch's options.
-    public var hideReadLocally: Bool
 
     public static let `default` = TGHubGhostModeSettings()
 
-    public init(dontReadMessages: Bool = false, dontReadStories: Bool = false, dontSendOnline: Bool = false, dontSendTyping: Bool = false, sendOfflineAfterOnline: Bool = false, readAfterAction: Bool = true, useScheduledMessages: Bool = false, sendWithoutSound: TGHubSendWithoutSound = .never, suggestGhostModeForStories: Bool = false, locked: Set<String> = Set(), hideReadLocally: Bool = true) {
+    public init(dontReadMessages: Bool = false, dontReadStories: Bool = false, dontSendOnline: Bool = false, dontSendTyping: Bool = false, sendOfflineAfterOnline: Bool = false, readAfterAction: Bool = true, useScheduledMessages: Bool = false, sendWithoutSound: TGHubSendWithoutSound = .never, suggestGhostModeForStories: Bool = false, locked: Set<String> = Set()) {
         self.dontReadMessages = dontReadMessages
         self.dontReadStories = dontReadStories
         self.dontSendOnline = dontSendOnline
@@ -72,7 +69,6 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         self.sendWithoutSound = sendWithoutSound
         self.suggestGhostModeForStories = suggestGhostModeForStories
         self.locked = locked
-        self.hideReadLocally = hideReadLocally
     }
 
     public init(from decoder: Decoder) throws {
@@ -87,8 +83,6 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         self.sendWithoutSound = (try container.decodeIfPresent(Int32.self, forKey: "silent")).flatMap(TGHubSendWithoutSound.init(rawValue:)) ?? .never
         self.suggestGhostModeForStories = try container.decodeIfPresent(Bool.self, forKey: "suggestStories") ?? false
         self.locked = Set(try container.decodeIfPresent([String].self, forKey: "locked") ?? [])
-        // TGHub: v1.1; settings stored before it have no key and get the default, on.
-        self.hideReadLocally = try container.decodeIfPresent(Bool.self, forKey: "hideRead") ?? true
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -103,7 +97,6 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         try container.encode(self.sendWithoutSound.rawValue, forKey: "silent")
         try container.encode(self.suggestGhostModeForStories, forKey: "suggestStories")
         try container.encode(self.locked.sorted(), forKey: "locked")
-        try container.encode(self.hideReadLocally, forKey: "hideRead")
     }
 
     public func value(_ option: TGHubGhostModeOption) -> Bool {
@@ -296,9 +289,6 @@ public struct TGHubStrings {
     public var storyPromptView: String { return self.pick("Смотреть открыто", "View normally") }
     public var turnGhostModeOn: String { return self.pick("Включить режим призрака", "Turn Ghost Mode on") }
     public var turnGhostModeOff: String { return self.pick("Выключить режим призрака", "Turn Ghost Mode off") }
-    // TGHub: v1.1.
-    public var hideReadLocally: String { return self.pick("Скрывать прочитанное у себя", "Hide read on my side") }
-    public var hideReadLocallyFooter: String { return self.pick("Пока сообщения не читаются, у вас чаты выглядят прочитанными. Собеседник и сервер по-прежнему видят «не прочитано».", "While messages are not read, chats look read to you. The other side and the server still see them as unread.") }
     public var appIcon: String { return self.pick("Иконка приложения", "App icon") }
     public var appIconDefault: String { return self.pick("Основная", "Default") }
     public var appIconStreaks: String { return self.pick("Острые полосы", "Speed lines") }

@@ -415,7 +415,8 @@ private func tghubHidesReadLocally(_ entry: PreferencesEntry?) -> Bool {
     guard let settings = entry?.get(TGHubGhostModeSettings.self) else {
         return false
     }
-    return settings.dontReadMessages && settings.hideReadLocally
+    // Always with "Don't read messages", as in AyuGram: no switch of its own (owner, 2026-12-14).
+    return settings.dontReadMessages
 }
 
 /// A chat list group's totals without what "Hide read on my side" hides, read inside a transaction: for the

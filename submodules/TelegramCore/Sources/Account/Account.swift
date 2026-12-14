@@ -1419,7 +1419,12 @@ public class Account {
         network.isUserOnline.set(self.shouldKeepOnlinePresence.get())
         #endif
         let _ = (postbox.transaction { transaction -> Void in
-            transaction.updatePeerPresencesInternal(presences: [peerId: TelegramUserPresence(status: .present(until: Int32.max - 1), lastActivity: 0)], merge: { _, updated in return updated })
+            // TGHub Ghost Mode: while "Don't send online status" is on, the app does not mark its own user online
+            // locally, so the own profile shows the status the server keeps, the one others see.
+            let tghubDontSendOnline = transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)?.get(TGHubGhostModeSettings.self)?.dontSendOnline ?? false
+            if !tghubDontSendOnline {
+                transaction.updatePeerPresencesInternal(presences: [peerId: TelegramUserPresence(status: .present(until: Int32.max - 1), lastActivity: 0)], merge: { _, updated in return updated })
+            }
             transaction.setNeedsPeerGroupMessageStatsSynchronization(groupId: Namespaces.PeerGroup.archive, namespace: Namespaces.Message.Cloud)
         }).start()
         self.notificationAutolockReportManager = NotificationAutolockReportManager(deadline: self.autolockReportDeadline.get(), network: network)

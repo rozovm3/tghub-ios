@@ -4,8 +4,9 @@ import TelegramCore
 import TelegramUIPreferences
 import AccountContext
 
-public let maximumNumberOfAccounts = 3
-public let maximumPremiumNumberOfAccounts = 4
+// TGHub: no practical account limit, Premium or not (upstream: 3, or 4 with Premium). The limit screens stay as they are.
+public let maximumNumberOfAccounts = 1000
+public let maximumPremiumNumberOfAccounts = 1000
 
 public func activeAccountsAndPeers(context: AccountContext, includePrimary: Bool = false) -> Signal<((AccountContext, EnginePeer)?, [(AccountContext, EnginePeer, Int32)]), NoError> {
     let sharedContext = context.sharedContext

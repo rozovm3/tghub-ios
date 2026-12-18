@@ -261,18 +261,22 @@ public struct SettingsAccountKind: Equatable {
     }
 }
 
-/// Today's Add Account limit (`PeerInfoScreenSettingsActions.swift`, `.addAccount`): 3 accounts, or 4 when this account
-/// (outside the test environment) or any other non-test account is Premium; test accounts are not counted. `count` is
-/// what the limit screen shows.
+/// TGHub: the account limit, Premium or not (upstream: 3, or 4 with Premium). AccountUtils' `maximumNumberOfAccounts`,
+/// which this Foundation-only module cannot import.
+public let settingsMaximumNumberOfAccounts = 1000
+
+/// Today's Add Account limit (`PeerInfoScreenSettingsActions.swift`, `.addAccount`): `settingsMaximumNumberOfAccounts`
+/// (upstream raised it when this account, outside the test environment, or any other non-test account is Premium);
+/// test accounts are not counted. `count` is what the limit screen shows.
 public func settingsAddAccountLimit(current: SettingsAccountKind, others: [SettingsAccountKind]) -> (count: Int, limit: Int, reached: Bool) {
-    var limit = 3
+    var limit = settingsMaximumNumberOfAccounts
     if current.isPremium && !current.isTest {
-        limit = 4
+        limit = settingsMaximumNumberOfAccounts
     }
     var count = 1
     for other in others where !other.isTest {
         if other.isPremium {
-            limit = 4
+            limit = settingsMaximumNumberOfAccounts
         }
         count += 1
     }

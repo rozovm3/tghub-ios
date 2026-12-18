@@ -1274,12 +1274,17 @@ public func peerInfoScreenData(
                     }
                     subscriber.putNext(data)
                 }
-                let disposable = (context.account.viewTracker.peerView(userPeerId, updateData: false)
-                |> map { view -> StatusInputData in
+                // TGHub Ghost Mode: while "Don't send online status" is on, the own profile shows the status others see.
+                let tghubOwnStatus: Signal<TelegramUserPresence?, NoError> = userPeerId == context.account.peerId ? context.account.tghubGhostMode.ownStatusWhileNotSendingOnline() : .single(nil)
+                let disposable = (combineLatest(context.account.viewTracker.peerView(userPeerId, updateData: false), tghubOwnStatus)
+                |> map { view, tghubOwnStatus -> StatusInputData in
                     guard let user = view.peers[userPeerId] as? TelegramUser else {
                         return .none
                     }
                     if user.id == context.account.peerId {
+                        if let tghubOwnStatus {
+                            return .presence(tghubOwnStatus)
+                        }
                         return .none
                     }
                     if user.isDeleted {

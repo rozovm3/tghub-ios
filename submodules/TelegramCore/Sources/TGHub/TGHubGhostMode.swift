@@ -182,7 +182,7 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
 
 /// The live Ghost Mode settings of one account. Hooks read `current` synchronously.
 public final class TGHubGhostModeContext {
-    private let postbox: Postbox
+    let postbox: Postbox
     private let currentValue = Atomic<TGHubGhostModeSettings?>(value: nil)
     private let loadedPromise = ValuePromise<TGHubGhostModeSettings>(ignoreRepeated: true)
     private var disposable: Disposable?
@@ -202,9 +202,14 @@ public final class TGHubGhostModeContext {
 
         let currentValue = self.currentValue
         let loadedPromise = self.loadedPromise
-        self.disposable = self.settings().start(next: { value in
-            let _ = currentValue.swap(value)
+        self.disposable = self.settings().start(next: { [weak self] value in
+            let previous = currentValue.swap(value)
             loadedPromise.set(value)
+            // "Don't send online status" turned on while the app runs: upstream's presence manager sends one
+            // offline (tghubFilterOnlinePresence), and the own profile shows it (TGHubOwnPresence.swift).
+            if let previous, !previous.dontSendOnline, value.dontSendOnline {
+                self?.recordOwnOffline()
+            }
         })
     }
 

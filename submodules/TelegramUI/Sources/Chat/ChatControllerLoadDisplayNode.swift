@@ -1143,6 +1143,7 @@ extension ChatControllerImpl {
                                     layoutActionOnViewTransitionAction()
                                 }
                             }
+                            strongSelf.tghubFinishSendDivertedToScheduled(messageIds)
                         }
                     })
                     

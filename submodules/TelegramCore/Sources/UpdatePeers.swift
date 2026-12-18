@@ -477,6 +477,8 @@ func updatePeerPresences(transaction: Transaction, accountPeerId: PeerId, peerPr
         }
     }
         
+    // TGHub: the server's status for the user, kept for the own profile in Ghost Mode (TGHubOwnPresence.swift).
+    tghubRecordOwnServerPresence(transaction: transaction, presence: parsedPresences[accountPeerId])
     parsedPresences.removeValue(forKey: accountPeerId)
         
     transaction.updatePeerPresencesInternal(presences: parsedPresences, merge: { previous, updated in
@@ -503,6 +505,8 @@ func updatePeerPresencesClean(transaction: Transaction, accountPeerId: PeerId, p
     }
     
     if parsedPresences[accountPeerId] != nil {
+        // TGHub: the server's status for the user, kept for the own profile in Ghost Mode (TGHubOwnPresence.swift).
+        tghubRecordOwnServerPresence(transaction: transaction, presence: parsedPresences[accountPeerId])
         parsedPresences.removeValue(forKey: accountPeerId)
     }
     

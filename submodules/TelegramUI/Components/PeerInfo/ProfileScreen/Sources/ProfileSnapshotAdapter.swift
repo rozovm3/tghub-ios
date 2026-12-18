@@ -261,7 +261,8 @@ extension ProfileSnapshot {
             // My Profile (slice 7b, O §2-§4): the constant "online", no buttons, no contact rows, the rows' own menus;
             // nothing to report. Edit mode is Task 3's.
             self.isMyProfile = true
-            self.statusText = strings.Presence_online
+            // TGHub Ghost Mode: a status here only while "Don't send online status" is on, the one others see.
+            self.statusText = data.status?.text ?? strings.Presence_online
             self.buttons = []
             self.headerHasMore = false
             self.canReport = false

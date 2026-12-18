@@ -145,7 +145,11 @@ extension TGHubGhostModeContext {
                 let _ = (self.network.request(Api.functions.account.updateStatus(offline: .boolTrue))
                 |> `catch` { _ -> Signal<Api.Bool, NoError> in
                     return .complete()
-                }).start()
+                }).start(next: { [weak self] result in
+                    if case .boolTrue = result {
+                        self?.recordOwnOffline()
+                    }
+                })
             }, queue: Queue.mainQueue())
             self.offlineTimer = timer
             timer.start()

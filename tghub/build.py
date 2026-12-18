@@ -37,7 +37,7 @@ TARGET = "//Telegram:Telegram"
 IPA_NAME = "TGHub.ipa"
 
 # ENV: variables this script reads.
-#   TGHUB_WORK        work directory (created by the workflow, under RUNNER_TEMP)
+#   TGHUB_WORK        work directory (created by the workflow, beside the checkout)
 #   TGHUB_VARIANT     "clean" or "tghub"
 #   GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA  this fork and commit (set by Actions)
 #   TGHUB_CONFIG      "debug" or "release"

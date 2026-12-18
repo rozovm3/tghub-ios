@@ -47,9 +47,11 @@ jobs:
       TGHUB_CONFIG: ${{ inputs.configuration || 'debug' }}
       TGHUB_BUNDLE_ID: ${{ vars.TGHUB_BUNDLE_ID || 'io.github.rozovm3.tghub' }}
       TGHUB_BUILD_NUMBER: ${{ github.run_number }}
-      TGHUB_WORK: ${{ github.workspace }}/../tghub-work
-      TGHUB_DISK_CACHE: ${{ github.workspace }}/../tghub-cache/disk
-      TGHUB_REPO_CACHE: ${{ github.workspace }}/../tghub-cache/repo
+      # Beside the checkout, as absolute paths without "..": upload-artifact refuses a path with
+      # "." or ".." in it. (The runner context, and so runner.temp, is not available here.)
+      TGHUB_WORK: ${{ github.workspace }}-tghub/work
+      TGHUB_DISK_CACHE: ${{ github.workspace }}-tghub/cache/disk
+      TGHUB_REPO_CACHE: ${{ github.workspace }}-tghub/cache/repo
       # Bump to start every cache from scratch.
       CACHE_GENERATION: v1
     steps:

@@ -28,8 +28,10 @@ on:
 permissions:
   contents: read
 
+# One run per branch and configuration: a release build started by hand does not cancel a
+# running debug build, and the other way round.
 concurrency:
-  group: tghub-ipa-${{ github.ref }}
+  group: tghub-ipa-${{ github.ref }}-${{ inputs.configuration || 'debug' }}
   cancel-in-progress: true
 
 jobs:
@@ -40,7 +42,8 @@ jobs:
       matrix:
         variant: ${{ fromJSON(inputs.variants == 'clean' && '["clean"]' || inputs.variants == 'both' && '["clean","tghub"]' || '["tghub"]') }}
     runs-on: xcode-27
-    timeout-minutes: 180
+    # Release optimizes the whole app (WMO, LTO) and takes longer: up to GitHub's 6-hour maximum.
+    timeout-minutes: ${{ inputs.configuration == 'release' && 360 || 180 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       TGHUB_VARIANT: ${{ matrix.variant }}

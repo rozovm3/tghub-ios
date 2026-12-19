@@ -1,7 +1,7 @@
 name: TGHub IPA
 
 # Builds Telegram-iOS 13.5 for arm64 devices: "tghub" (this branch: the official commit pinned in
-# tghub/pins.json plus our commits) on every push. "clean" (the official commit alone), to tell
+# tghub/pins.json plus our commits), release, on every push. "clean" (the official commit alone), to tell
 # our errors from the build's, only when started by hand with "clean" or "both".
 # Each IPA is signed ad hoc for AltStore, encrypted with IPA_PASSWORD (7z, AES-256, encrypted
 # file names) and uploaded as a short-lived artifact: the repository is public and the IPA
@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       configuration:
-        description: "debug (faster build) or release (faster app)"
+        description: "release (as fast as the official app) or debug (more internal checks)"
         type: choice
-        options: [debug, release]
-        default: debug
+        options: [release, debug]
+        default: release
       variants:
         description: "Which IPAs to build"
         type: choice
@@ -28,26 +28,27 @@ on:
 permissions:
   contents: read
 
-# One run per branch and configuration: a release build started by hand does not cancel a
-# running debug build, and the other way round.
+# One run per branch and configuration: a debug build started by hand does not cancel a
+# running release build, and the other way round. A push builds release.
 concurrency:
-  group: tghub-ipa-${{ github.ref }}-${{ inputs.configuration || 'debug' }}
+  group: tghub-ipa-${{ github.ref }}-${{ inputs.configuration || 'release' }}
   cancel-in-progress: true
 
 jobs:
   ipa:
-    name: ${{ matrix.variant }} IPA (${{ inputs.configuration || 'debug' }})
+    name: ${{ matrix.variant }} IPA (${{ inputs.configuration || 'release' }})
     strategy:
       fail-fast: false
       matrix:
         variant: ${{ fromJSON(inputs.variants == 'clean' && '["clean"]' || inputs.variants == 'both' && '["clean","tghub"]' || '["tghub"]') }}
     runs-on: xcode-27
-    # Release optimizes the whole app (WMO, LTO) and takes longer: up to GitHub's 6-hour maximum.
-    timeout-minutes: ${{ inputs.configuration == 'release' && 360 || 180 }}
+    # Release optimizes the whole app (WMO, LTO): GitHub's 6-hour maximum. Run 6 took 2 h 15 min,
+    # as long as a debug build.
+    timeout-minutes: ${{ inputs.configuration == 'debug' && 180 || 360 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       TGHUB_VARIANT: ${{ matrix.variant }}
-      TGHUB_CONFIG: ${{ inputs.configuration || 'debug' }}
+      TGHUB_CONFIG: ${{ inputs.configuration || 'release' }}
       TGHUB_BUNDLE_ID: ${{ vars.TGHUB_BUNDLE_ID || 'io.github.rozovm3.tghub' }}
       TGHUB_BUILD_NUMBER: ${{ github.run_number }}
       # Beside the checkout, as absolute paths without "..": upload-artifact refuses a path with

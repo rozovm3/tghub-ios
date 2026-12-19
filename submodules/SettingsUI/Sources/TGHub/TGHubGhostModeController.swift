@@ -205,6 +205,10 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
                 arguments.update({ settings in
                     var settings = settings
                     settings.readAfterAction = value
+                    // As in AyuGram: reading the chat at the moment of sending would show what the delay hides.
+                    if value {
+                        settings.useScheduledMessages = false
+                    }
                     return settings
                 })
             })
@@ -213,6 +217,9 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
                 arguments.update({ settings in
                     var settings = settings
                     settings.useScheduledMessages = value
+                    if value {
+                        settings.readAfterAction = false
+                    }
                     return settings
                 })
             })

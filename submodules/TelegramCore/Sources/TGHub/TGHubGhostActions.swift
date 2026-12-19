@@ -80,13 +80,14 @@ func tghubTransformOutgoingMessages(transaction: Transaction, account: Account, 
 }
 
 /// "Read on interaction": while reads are held back, a message or a reaction sent to a chat reads it up to its
-/// newest message, as AyuGram does. Secret chats are read as usual anyway.
+/// newest message, as AyuGram does. Secret chats are read as usual anyway. Off while "Use scheduled messages" is on
+/// (the settings screen turns one off when the other is turned on; both may still be on from an older version).
 func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: PeerId) {
     guard let ghostMode = account.tghubGhostMode else {
         return
     }
     let settings = ghostMode.current
-    guard settings.dontReadMessages, settings.readAfterAction, ghostMode.hidesAutomaticRead(peerId: peerId) else {
+    guard settings.dontReadMessages, settings.readAfterAction, !settings.useScheduledMessages, ghostMode.hidesAutomaticRead(peerId: peerId) else {
         return
     }
     guard let index = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud) else {

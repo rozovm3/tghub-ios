@@ -810,7 +810,7 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
             if !normalMessages.isEmpty {
                 // TGHub Ghost Mode: "Send without sound", "Use scheduled messages", "Read on interaction".
                 normalMessages = tghubTransformOutgoingMessages(transaction: transaction, account: account, peerId: peerId, messages: normalMessages)
-                tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId)
+                tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId, threadId: normalMessages.first.flatMap { tghubThreadId($0.1) })
                 let normalIds = enqueueMessages(transaction: transaction, account: account, peerId: peerId, messages: normalMessages)
                 for i in 0 ..< min(normalIds.count, normalMessageIndices.count) {
                     resultIds[normalMessageIndices[i]] = normalIds[i]

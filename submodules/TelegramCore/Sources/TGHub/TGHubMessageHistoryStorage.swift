@@ -73,7 +73,7 @@ private func tghubLocalResources(_ media: Media) -> [LocalFileMediaResource] {
     return result
 }
 
-private func tghubExpiredPlaceholder(_ media: Media) -> Media {
+func tghubExpiredPlaceholder(_ media: Media) -> Media {
     if let file = media as? TelegramMediaFile {
         if file.isInstantVideo {
             return TelegramMediaExpiredContent(data: .videoMessage)
@@ -216,6 +216,33 @@ extension TGHubMessageHistoryContext {
 
     private func setVersionedMessageIds(_ ids: [MessageId], peerId: PeerId, transaction: Transaction) {
         transaction.setPreferencesEntry(key: TGHubMessageHistoryKeys.versionsIndex(peerId), value: ids.isEmpty ? nil : PreferencesEntry(TGHubVersionsIndex(ids)))
+        let _ = self.versionedIds.modify { current in
+            return current.filter { $0.peerId != peerId }.union(ids)
+        }
+    }
+
+    /// Every message with previous versions, for `versionedIds`.
+    func allVersionedMessageIds(transaction: Transaction) -> Set<MessageId> {
+        var result = Set<MessageId>()
+        for peerId in self.keptPeerIds(transaction) {
+            result.formUnion(self.versionedMessageIds(peerId: peerId, transaction: transaction))
+        }
+        return result
+    }
+
+    func removeVersion(id: MessageId, index: Int, transaction: Transaction) {
+        var position = 0
+        let resourceIds = self.rewriteVersions(peerId: id.peerId, transaction: transaction, { versionId, version in
+            if versionId != id {
+                return version
+            }
+            defer {
+                position += 1
+            }
+            return position == index ? nil : version
+        })
+        self.removeResources(resourceIds)
+        self.pruneKeptPeers([id.peerId], transaction: transaction)
     }
 
     /// After a version of `id` was stored: the message and its chat go into the indexes.

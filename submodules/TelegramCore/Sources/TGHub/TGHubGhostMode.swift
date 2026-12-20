@@ -325,6 +325,8 @@ public struct TGHubStrings {
     public var editHistory: String { return self.pick("История изменений", "Edit history") }
     public var editHistoryEmpty: String { return self.pick("Прежних версий этого сообщения нет: оно изменилось раньше, чем TGHub начал их сохранять, или сохранение выключено.", "No previous versions of this message: it was edited before TGHub started saving them, or saving is off.") }
     public var currentVersion: String { return self.pick("СЕЙЧАС", "NOW") }
+    public var copyVersion: String { return self.pick("Копировать текст", "Copy Text") }
+    public var deleteVersion: String { return self.pick("Удалить версию", "Delete Version") }
     public func versionHeader(_ date: String) -> String { return self.pick("ВЕРСИЯ ОТ \(date)", "VERSION OF \(date)") }
     public func mediaCount(_ count: Int) -> String { return self.pick("Медиа: \(count)", "Media: \(count)") }
     public var deleteHere: String { return self.pick("Удалить у себя", "Delete here") }

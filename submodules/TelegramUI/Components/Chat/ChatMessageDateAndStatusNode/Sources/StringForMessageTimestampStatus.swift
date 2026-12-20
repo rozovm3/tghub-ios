@@ -246,9 +246,9 @@ public func stringForMessageTimestampStatus(
         } else if !settings.deletedMark.isEmpty {
             dateText = "\(settings.deletedMark) \(dateText)"
         }
-        // Self-destructing media kept when it burnt: "burnt" goes first.
+        // Self-destructing media kept when it burnt: "burnt" goes first, as 🔥 with icons.
         if message.tghubIsBurnt {
-            dateText = "\(TGHubStrings(languageCode: strings.baseLanguageCode).burntMark) \(dateText)"
+            dateText = "\(settings.useIcons ? "🔥" : TGHubStrings(languageCode: strings.baseLanguageCode).burntMark) \(dateText)"
         }
     }
     

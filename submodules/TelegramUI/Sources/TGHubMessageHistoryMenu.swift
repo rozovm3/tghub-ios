@@ -49,9 +49,9 @@ func tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: ChatPresen
     return .single(ContextController.Items(content: .list(actions)))
 }
 
-/// "Edit history", for an edited message of someone else's and for a kept copy of one.
+/// "Edit history", for an edited message of someone else's and for a kept copy of one, when versions of it are kept.
 func tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage, controllerInteraction: ChatControllerInteraction) -> ContextMenuItem? {
-    guard message.flags.contains(.Incoming), message.editedTime != nil else {
+    guard message.flags.contains(.Incoming), message.editedTime != nil, context.account.tghubMessageHistory.hasVersions(EngineMessage(message)) else {
         return nil
     }
     let strings = TGHubStrings(languageCode: chatPresentationInterfaceState.strings.baseLanguageCode)

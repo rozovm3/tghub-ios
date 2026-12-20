@@ -79,16 +79,31 @@ func tghubTransformOutgoingMessages(transaction: Transaction, account: Account, 
     }
 }
 
+/// The topic an enqueued message goes to, nil when none.
+func tghubThreadId(_ message: EnqueueMessage) -> Int64? {
+    switch message {
+    case let .message(_, _, _, _, threadId, _, _, _, _, _):
+        return threadId
+    case let .forward(_, threadId, _, _, _):
+        return threadId
+    }
+}
+
 /// "Read on interaction": while reads are held back, a message or a reaction sent to a chat reads it up to its
-/// newest message, as AyuGram does. Secret chats are read as usual anyway. Off while "Use scheduled messages" is on
-/// (the settings screen turns one off when the other is turned on; both may still be on from an older version).
-func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: PeerId) {
+/// newest message, as AyuGram does; in a forum only the topic it went to (`threadId`), as the other platforms do. Off
+/// while "Use scheduled messages" is on (the settings screen turns one off when the other is turned on; both may still
+/// be on from an older version).
+func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: PeerId, threadId: Int64? = nil) {
     guard let ghostMode = account.tghubGhostMode else {
         return
     }
     let settings = ghostMode.current
     // A chat set to "never read" is read only by "Read" (docs/spec/chat-exceptions.md).
     guard settings.dontReadMessages, settings.readAfterAction, !settings.useScheduledMessages, ghostMode.chatExceptions.current.exception(peerId).read == .default, ghostMode.hidesAutomaticRead(peerId: peerId) else {
+        return
+    }
+    if let threadId, let peer = transaction.getPeer(peerId), peer.isForumOrMonoForum {
+        _internal_markForumThreadAsReadInteractively(transaction: transaction, network: account.network, viewTracker: account.viewTracker, peerId: peerId, threadId: threadId)
         return
     }
     // A secret chat's messages are not cloud ones: read up to its newest message of any kind.
@@ -104,10 +119,13 @@ func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
     guard let ghostMode = account.tghubGhostMode else {
         return
     }
-    let peerIds = Set(messageIds.map(\.peerId))
     let _ = account.postbox.transaction({ transaction -> Void in
-        for peerId in peerIds {
-            tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId)
+        var done = Set<String>()
+        for messageId in messageIds {
+            let threadId = transaction.getMessage(messageId)?.threadId
+            if done.insert("\(messageId.peerId.toInt64()):\(threadId ?? 0)").inserted {
+                tghubReadAfterAction(transaction: transaction, account: account, peerId: messageId.peerId, threadId: threadId)
+            }
         }
     }).start()
     ghostMode.sendOfflineAfterAction(delay: 2.0)

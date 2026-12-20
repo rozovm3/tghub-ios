@@ -61,8 +61,9 @@ extension MessageHistoryTable {
 }
 
 extension PostboxImpl {
-    func tghubSetMessageChangeObserver(namespaces: Set<MessageId.Namespace>, prepare: ((TGHubMessageChange) -> TGHubMessageChange)?, _ f: ((Transaction, [TGHubMessageChange]) -> Void)?) {
+    func tghubSetMessageChangeObserver(namespaces: Set<MessageId.Namespace>, mayBeEdit: (([MessageAttribute]) -> Bool)?, prepare: ((TGHubMessageChange) -> TGHubMessageChange)?, _ f: ((Transaction, [TGHubMessageChange]) -> Void)?) {
         self.tghubMessageChangePrepare = prepare
+        self.tghubMessageChangeMayBeEdit = mayBeEdit
         self.tghubMessageChangeObserver = f
         self.tghubMessageChangeNamespaces = namespaces
         self.tghubPendingMessageChanges = []
@@ -81,8 +82,10 @@ extension PostboxImpl {
         }
         if let replacement {
             // Most overwrites only move views, reactions or flags: the same text and the same referenced media are not
-            // an edit, and rendering each of them would cost every transaction. The observer compares the rest.
-            if previous.text == replacement.text && previous.embeddedMediaData.length == 0 && previous.referencedMedia == replacement.media.compactMap({ $0.id }) {
+            // an edit, and rendering each of them would cost every transaction. An edit of the formatting alone keeps
+            // both, so an overwrite the observer's `mayBeEdit` takes for an edit (from the new attributes) is rendered
+            // too. The observer compares the rest.
+            if previous.text == replacement.text && previous.embeddedMediaData.length == 0 && previous.referencedMedia == replacement.media.compactMap({ $0.id }) && !(self.tghubMessageChangeMayBeEdit?(replacement.attributes) ?? false) {
                 return
             }
             self.tghubAppend(TGHubMessageChange(message: self.renderIntermediateMessage(previous), kind: .replaced(text: replacement.text, attributes: replacement.attributes, media: replacement.media)))

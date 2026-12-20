@@ -361,6 +361,22 @@ public final class TGHubMessageHistoryContext {
         }
     }
 
+    /// The previous versions as messages to draw: the original's chat, author and direction with each version's text,
+    /// formatting and media (the copies made when the edit was seen), oldest first.
+    public func versionMessages(of message: EngineMessage) -> Signal<[EngineMessage], NoError> {
+        let raw = message._asMessage()
+        return self.versions(of: message)
+        |> map { versions -> [EngineMessage] in
+            return versions.enumerated().map { index, version -> EngineMessage in
+                var attributes: [MessageAttribute] = []
+                if let entities = version.entities {
+                    attributes.append(entities)
+                }
+                return EngineMessage(Message(stableId: UInt32(index + 1), stableVersion: 0, id: raw.id, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: raw.threadId, timestamp: version.date, flags: raw.flags, tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: raw.forwardInfo, author: raw.author, text: version.text, attributes: attributes, media: version.media, peers: raw.peers, associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:]))
+            }
+        }
+    }
+
     /// Removes kept copies of deleted messages here; nothing is sent.
     public func removeCopies(_ ids: [EngineMessage.Id]) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in

@@ -215,6 +215,18 @@ public final class Transaction {
         assert(!self.disposed)
         self.postbox?.deleteMessages(messageIds, forEachMedia: forEachMedia)
     }
+
+    /// TGHub: while set, removals and overwrites are not handed to the message change observer
+    /// (TGHubMessageChanges.swift): the user's own deletions. It ends with the transaction at the latest.
+    public func tghubSetIgnoringMessageChanges(_ value: Bool) {
+        assert(!self.disposed)
+        self.postbox?.tghubIgnoresMessageChanges = value
+    }
+
+    /// TGHub: whether `tghubSetIgnoringMessageChanges` is set.
+    public var tghubIsIgnoringMessageChanges: Bool {
+        return self.postbox?.tghubIgnoresMessageChanges ?? false
+    }
     
     public func deleteMessagesInRange(peerId: PeerId, namespace: MessageId.Namespace, minId: MessageId.Id, maxId: MessageId.Id, forEachMedia: ((Media) -> Void)?) {
         assert(!self.disposed)
@@ -2085,6 +2097,12 @@ final class PostboxImpl {
     /// What `Transaction.afterCommit` asked to run once the current transaction has committed.
     private var currentAfterCommitActions: [() -> Void] = []
     private var currentOperationsByPeerId: [PeerId: [MessageHistoryOperation]] = [:]
+    // TGHub: the message change observer (TGHubMessageChanges.swift).
+    var tghubMessageChangeObserver: ((Transaction, [TGHubMessageChange]) -> Void)?
+    var tghubMessageChangePrepare: ((TGHubMessageChange) -> TGHubMessageChange)?
+    var tghubIgnoresMessageChanges = false
+    var tghubMessageChangeNamespaces = Set<MessageId.Namespace>()
+    var tghubPendingMessageChanges: [TGHubMessageChange] = []
     private var currentUpdatedChatListInclusions: [PeerId: PeerChatListInclusion] = [:]
     private var currentUnsentOperations: [IntermediateMessageHistoryUnsentOperation] = []
     private var currentUpdatedSynchronizeReadStateOperations: [PeerId: PeerReadStateSynchronizationOperation?] = [:]
@@ -4154,6 +4172,7 @@ final class PostboxImpl {
         let transaction = Transaction(queue: self.queue, postbox: self)
         self.afterBegin(transaction: transaction)
         let result = f(transaction)
+        self.tghubFlushMessageChanges(transaction)
         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
         transaction.disposed = true
         self.valueBox.commit()
@@ -6163,6 +6182,15 @@ public class Postbox {
             }
 
             return disposable
+        }
+    }
+
+    /// TGHub: hands every transaction's removed and overwritten messages in `namespaces` to `f`, inside the transaction,
+    /// before it commits (TGHubMessageChanges.swift). `prepare` sees each one at once, while it is still stored, and
+    /// must not use the transaction. nil removes the observer.
+    public func tghubSetMessageChangeObserver(namespaces: Set<MessageId.Namespace>, prepare: ((TGHubMessageChange) -> TGHubMessageChange)?, _ f: ((Transaction, [TGHubMessageChange]) -> Void)?) {
+        self.impl.with { impl in
+            impl.tghubSetMessageChangeObserver(namespaces: namespaces, prepare: prepare, f)
         }
     }
 

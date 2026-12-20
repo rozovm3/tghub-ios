@@ -309,7 +309,10 @@ public extension TelegramEngine {
         }
 
         public func deleteMessages(transaction: Transaction, ids: [MessageId]) {
-            return _internal_deleteMessages(transaction: transaction, mediaBox: self.account.postbox.mediaBox, ids: ids, deleteMedia: true, manualAddMessageThreadStatsDifference: nil)
+            // TGHub: a deletion the app asks for here is the user's, not kept by the deleted message history.
+            transaction.tghubSetIgnoringMessageChanges(true)
+            _internal_deleteMessages(transaction: transaction, mediaBox: self.account.postbox.mediaBox, ids: ids, deleteMedia: true, manualAddMessageThreadStatsDifference: nil)
+            transaction.tghubSetIgnoringMessageChanges(false)
         }
 
         /// The resources of every outgoing message not sent yet (pending or failed, in all chats): a resend reads a

@@ -334,6 +334,8 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
     private var clockMinNode: ASImageNode?
     private let dateNode: TextNode
     private var impressionIcon: ASImageNode?
+    /// TGHub: the deleted and edited icons (TGHubStatusIcons.swift).
+    private var tghubIcon: ASImageNode?
     private var reactionNodes: [MessageReaction.Reaction: StatusReactionNode] = [:]
     private let reactionButtonsContainer = ReactionButtonsAsyncLayoutContainer()
     private var reactionButtonNode: HighlightTrackingButtonNode?
@@ -395,6 +397,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
         
         var currentBackgroundNode = self.backgroundNode
         var currentImpressionIcon = self.impressionIcon
+        var currentTGHubIcon = self.tghubIcon
         var currentRepliesIcon = self.repliesIcon
         var currentStarsIcon = self.starsIcon
 
@@ -607,10 +610,22 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             }
             
             var updatedDateText = arguments.dateText
+            // TGHub: the marks of the message history settings, as icons or as text.
+            let tghubSettings = arguments.context.account.tghubMessageHistory.current
+            var tghubDeletedIcon = false
+            if updatedDateText.contains(tghubDeletedIconMarker) {
+                updatedDateText = updatedDateText.replacingOccurrences(of: tghubDeletedIconMarker, with: "")
+                tghubDeletedIcon = true
+            }
+            var tghubEditedIcon = false
             if arguments.edited {
                 if let useEditedTimestamp = arguments.context.getAppConfigValue("message_primary_edited_date") as? Bool, useEditedTimestamp {
+                } else if tghubSettings.useIcons {
+                    tghubEditedIcon = true
                 } else {
-                    updatedDateText = "\(arguments.presentationData.strings.Conversation_MessageEditedLabel) \(updatedDateText)"
+                    // TGHub: the edited mark of the message history settings, upstream's when empty.
+                    let tghubEditedMark = tghubSettings.editedMark
+                    updatedDateText = "\(tghubEditedMark.isEmpty ? arguments.presentationData.strings.Conversation_MessageEditedLabel : tghubEditedMark) \(updatedDateText)"
                 }
             }
             if let impressionCount = arguments.impressionCount {
@@ -643,6 +658,25 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                 impressionWidth = impressionSize.width + 3.0
             } else {
                 currentImpressionIcon = nil
+            }
+            
+            // TGHub: the icons stand right before the time; the width goes with the impression icon's, which every
+            // position after it already counts.
+            let tghubIconImage = tghubStatusIcon(deleted: tghubDeletedIcon, edited: tghubEditedIcon, color: dateColor, height: floor(arguments.presentationData.fontSize.baseDisplaySize * 11.0 / 17.0))
+            let tghubIconX = impressionWidth
+            var tghubIconSize = CGSize()
+            if let tghubIconImage {
+                if currentTGHubIcon == nil {
+                    let iconNode = ASImageNode()
+                    iconNode.isLayerBacked = true
+                    iconNode.displayWithoutProcessing = true
+                    iconNode.displaysAsynchronously = false
+                    currentTGHubIcon = iconNode
+                }
+                tghubIconSize = tghubIconImage.size
+                impressionWidth += tghubIconSize.width + 2.0
+            } else {
+                currentTGHubIcon = nil
             }
             
             var repliesIconSize = CGSize()
@@ -1217,6 +1251,23 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                         } else if let impressionIcon = strongSelf.impressionIcon {
                             impressionIcon.removeFromSupernode()
                             strongSelf.impressionIcon = nil
+                        }
+                        
+                        if let currentTGHubIcon = currentTGHubIcon {
+                            let tghubIconFrame = CGRect(origin: CGPoint(x: leftOffset + leftInset + backgroundInsets.left + tghubIconX, y: backgroundInsets.top + 1.0 + offset + verticalInset + floor((date.size.height - tghubIconSize.height) / 2.0)), size: tghubIconSize)
+                            if currentTGHubIcon.image !== tghubIconImage {
+                                currentTGHubIcon.image = tghubIconImage
+                            }
+                            if currentTGHubIcon.supernode == nil {
+                                strongSelf.tghubIcon = currentTGHubIcon
+                                strongSelf.addSubnode(currentTGHubIcon)
+                                currentTGHubIcon.frame = tghubIconFrame
+                            } else {
+                                animation.animator.updateFrame(layer: currentTGHubIcon.layer, frame: tghubIconFrame, completion: nil)
+                            }
+                        } else if let tghubIcon = strongSelf.tghubIcon {
+                            tghubIcon.removeFromSupernode()
+                            strongSelf.tghubIcon = nil
                         }
                         
                         animation.animator.updateFrame(layer: strongSelf.dateNode.layer, frame: CGRect(origin: CGPoint(x: leftOffset + leftInset + backgroundInsets.left + impressionWidth, y: backgroundInsets.top + 1.0 + offset + verticalInset), size: date.size), completion: nil)

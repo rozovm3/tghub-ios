@@ -1632,6 +1632,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 if strongSelf.selectionNode != nil {
                     return false
                 }
+                // TGHub: a kept copy of a deleted message cannot be replied to.
+                if item.content.firstMessage.id.namespace == Namespaces.Message.TGHubDeleted {
+                    return false
+                }
                 // A drag the content claims for itself (a message widget's touch-action) is not a swipe.
                 if let location = replyRecognizer?.location(in: strongSelf.view), strongSelf.contentNodes.contains(where: { $0.claimsHorizontalDrag(at: strongSelf.view.convert(location, to: $0.view)) }) {
                     return false

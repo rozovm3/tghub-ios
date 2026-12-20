@@ -238,6 +238,16 @@ public func stringForMessageTimestampStatus(
         dateText = strings.Message_ImportedDateFormat(dateStringForDay(strings: strings, dateTimeFormat: dateTimeFormat, timestamp: forwardInfo.date), stringForMessageTimestamp(timestamp: forwardInfo.date, dateTimeFormat: dateTimeFormat), dateText).string
     }
     
+    // TGHub: a kept copy of a deleted message shows the deleted mark beside its time.
+    if message.id.namespace == Namespaces.Message.TGHubDeleted {
+        let settings = context.account.tghubMessageHistory.current
+        if settings.useIcons {
+            dateText = "\(tghubDeletedIconMarker)\(dateText)"
+        } else if !settings.deletedMark.isEmpty {
+            dateText = "\(settings.deletedMark) \(dateText)"
+        }
+    }
+    
     var authorTitle = messageTimestampStatusAuthorTitle(context: context, message: message, strings: strings, nameDisplayOrder: nameDisplayOrder)
     if (Namespaces.Message.allEphemeral.contains(message.id.namespace) || Namespaces.Message.allWelcomeMessages.contains(message.id.namespace)), let channel = message.peers[message.id.peerId] as? TelegramChannel, case .broadcast = channel.info {
         authorTitle = nil

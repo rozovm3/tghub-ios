@@ -297,4 +297,33 @@ public struct TGHubStrings {
     public var appIcon: String { return self.pick("Иконка приложения", "App icon") }
     public var appIconDefault: String { return self.pick("Основная", "Default") }
     public var appIconStreaks: String { return self.pick("Острые полосы", "Speed lines") }
+
+    // The history of deleted and edited messages (TGHubMessageHistory.swift).
+    public var messageHistory: String { return self.pick("Сохранение сообщений", "Message history") }
+    public var saveDeleted: String { return self.pick("Сохранять удалённые сообщения", "Save deleted messages") }
+    public var saveEdits: String { return self.pick("Сохранять историю изменений", "Save edit history") }
+    public var inPrivateChats: String { return self.pick("Личные чаты", "Private chats") }
+    public var inGroups: String { return self.pick("Группы", "Groups") }
+    public var inChannels: String { return self.pick("Каналы", "Channels") }
+    public var inPrivateGroups: String { return self.pick("Приватные группы", "Private groups") }
+    public var inPublicGroups: String { return self.pick("Публичные группы", "Public groups") }
+    public var inPrivateChannels: String { return self.pick("Приватные каналы", "Private channels") }
+    public var inPublicChannels: String { return self.pick("Публичные каналы", "Public channels") }
+    public var saveInBots: String { return self.pick("Сохранять в чатах с ботами", "Save in chats with bots") }
+    public var saveMedia: String { return self.pick("Сохранять медиа", "Save media") }
+    public var saveFormatting: String { return self.pick("Сохранять форматирование", "Save formatting") }
+    public var saveReactions: String { return self.pick("Сохранять реакции", "Save reactions") }
+    public var messageHistoryFooter: String { return self.pick("Настройки этого аккаунта. Всё сохранённое хранится только на этом устройстве, в зашифрованной базе аккаунта, и никуда не отправляется. Медиа сохраняется, только если файл уже был скачан.", "Settings of this account. What is saved stays on this device only, in the account's encrypted database, and is never sent. Media is saved only if the file was already downloaded.") }
+    public var appearance: String { return self.pick("Вид", "Appearance") }
+    public var deletedMark: String { return self.pick("Метка удалённых", "Deleted mark") }
+    public var editedMark: String { return self.pick("Метка изменённых", "Edited mark") }
+    public var editedMarkPlaceholder: String { return self.pick("изменено", "edited") }
+    public var useIcons: String { return self.pick("Иконки вместо меток", "Icons instead of marks") }
+    public var semiTransparent: String { return self.pick("Полупрозрачные удалённые", "Semi-transparent deleted") }
+    public var editHistory: String { return self.pick("История изменений", "Edit history") }
+    public var editHistoryEmpty: String { return self.pick("Прежних версий этого сообщения нет: оно изменилось раньше, чем TGHub начал их сохранять, или сохранение выключено.", "No previous versions of this message: it was edited before TGHub started saving them, or saving is off.") }
+    public var currentVersion: String { return self.pick("СЕЙЧАС", "NOW") }
+    public func versionHeader(_ date: String) -> String { return self.pick("ВЕРСИЯ ОТ \(date)", "VERSION OF \(date)") }
+    public func mediaCount(_ count: Int) -> String { return self.pick("Медиа: \(count)", "Media: \(count)") }
+    public var deleteHere: String { return self.pick("Удалить у себя", "Delete here") }
 }

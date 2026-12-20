@@ -1,0 +1,363 @@
+import Foundation
+import UIKit
+import Display
+import SwiftSignalKit
+import TelegramCore
+import TelegramPresentationData
+import ItemListUI
+import PresentationDataUtils
+import AccountContext
+
+// TGHub: Settings ▸ TGHub ▸ "Message history", the settings of the history of deleted and edited messages, as AyuGram
+// Android lays them out. Per account. Behaviour: docs/spec/message-history.md in the TGHub repository.
+
+public let tghubMessageHistorySettingsIcon: UIImage? = renderSettingsIcon(name: "Item List/Icons/Delete", backgroundColors: [UIColor(rgb: 0xff9500)])
+
+private extension TGHubChatKind {
+    func title(_ strings: TGHubStrings) -> String {
+        switch self {
+        case .privateChats:
+            return strings.inPrivateChats
+        case .groups:
+            return strings.inGroups
+        case .channels:
+            return strings.inChannels
+        }
+    }
+}
+
+private extension TGHubMediaChatKind {
+    func title(_ strings: TGHubStrings) -> String {
+        switch self {
+        case .privateChats:
+            return strings.inPrivateChats
+        case .privateGroups:
+            return strings.inPrivateGroups
+        case .publicGroups:
+            return strings.inPublicGroups
+        case .privateChannels:
+            return strings.inPrivateChannels
+        case .publicChannels:
+            return strings.inPublicChannels
+        }
+    }
+}
+
+private enum TGHubExpandable: Hashable {
+    case deleted
+    case edits
+    case media
+}
+
+private final class TGHubMessageHistoryControllerArguments {
+    let update: (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void
+    let toggleExpanded: (TGHubExpandable) -> Void
+
+    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void) {
+        self.update = update
+        self.toggleExpanded = toggleExpanded
+    }
+}
+
+private enum TGHubMessageHistorySection: Int32 {
+    case saving
+    case options
+    case appearance
+}
+
+private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
+    case deleted(title: String, isOn: Bool, kinds: [(String, String, Bool)], isExpanded: Bool)
+    case edits(title: String, isOn: Bool, kinds: [(String, String, Bool)], isExpanded: Bool)
+    case media(title: String, isOn: Bool, kinds: [(String, String, Bool)], isExpanded: Bool)
+    case bots(String, Bool)
+    case formatting(String, Bool)
+    case reactions(String, Bool)
+    case footer(String)
+    case appearanceHeader(String)
+    case useIcons(String, Bool)
+    case deletedMark(String, String)
+    case editedMark(String, String, String)
+
+    var section: ItemListSectionId {
+        switch self {
+        case .deleted, .edits:
+            return TGHubMessageHistorySection.saving.rawValue
+        case .media, .bots, .formatting, .reactions, .footer:
+            return TGHubMessageHistorySection.options.rawValue
+        case .appearanceHeader, .useIcons, .deletedMark, .editedMark:
+            return TGHubMessageHistorySection.appearance.rawValue
+        }
+    }
+
+    var stableId: Int32 {
+        switch self {
+        case .deleted:
+            return 0
+        case .edits:
+            return 1
+        case .media:
+            return 2
+        case .bots:
+            return 3
+        case .formatting:
+            return 4
+        case .reactions:
+            return 5
+        case .footer:
+            return 6
+        case .appearanceHeader:
+            return 7
+        case .useIcons:
+            return 8
+        case .deletedMark:
+            return 9
+        case .editedMark:
+            return 10
+        }
+    }
+
+    private static func kindsEqual(_ lhs: [(String, String, Bool)], _ rhs: [(String, String, Bool)]) -> Bool {
+        return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }
+    }
+
+    static func ==(lhs: TGHubMessageHistoryEntry, rhs: TGHubMessageHistoryEntry) -> Bool {
+        switch lhs {
+        case let .deleted(title, isOn, kinds, isExpanded):
+            if case let .deleted(rhsTitle, rhsIsOn, rhsKinds, rhsIsExpanded) = rhs, title == rhsTitle, isOn == rhsIsOn, isExpanded == rhsIsExpanded, kindsEqual(kinds, rhsKinds) {
+                return true
+            }
+            return false
+        case let .edits(title, isOn, kinds, isExpanded):
+            if case let .edits(rhsTitle, rhsIsOn, rhsKinds, rhsIsExpanded) = rhs, title == rhsTitle, isOn == rhsIsOn, isExpanded == rhsIsExpanded, kindsEqual(kinds, rhsKinds) {
+                return true
+            }
+            return false
+        case let .media(title, isOn, kinds, isExpanded):
+            if case let .media(rhsTitle, rhsIsOn, rhsKinds, rhsIsExpanded) = rhs, title == rhsTitle, isOn == rhsIsOn, isExpanded == rhsIsExpanded, kindsEqual(kinds, rhsKinds) {
+                return true
+            }
+            return false
+        case let .bots(text, value):
+            if case .bots(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .formatting(text, value):
+            if case .formatting(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .reactions(text, value):
+            if case .reactions(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .footer(text):
+            if case .footer(text) = rhs {
+                return true
+            }
+            return false
+        case let .appearanceHeader(text):
+            if case .appearanceHeader(text) = rhs {
+                return true
+            }
+            return false
+        case let .useIcons(text, value):
+            if case .useIcons(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .deletedMark(title, value):
+            if case .deletedMark(title, value) = rhs {
+                return true
+            }
+            return false
+        case let .editedMark(title, value, placeholder):
+            if case .editedMark(title, value, placeholder) = rhs {
+                return true
+            }
+            return false
+        }
+    }
+
+    static func <(lhs: TGHubMessageHistoryEntry, rhs: TGHubMessageHistoryEntry) -> Bool {
+        return lhs.stableId < rhs.stableId
+    }
+
+    private func expandableItem(presentationData: ItemListPresentationData, arguments: TGHubMessageHistoryControllerArguments, which: TGHubExpandable, title: String, isOn: Bool, kinds: [(String, String, Bool)], isExpanded: Bool, toggle: @escaping (TGHubMessageHistorySettings, Bool) -> TGHubMessageHistorySettings, toggleKind: @escaping (TGHubMessageHistorySettings, String) -> TGHubMessageHistorySettings) -> ListViewItem {
+        return ItemListExpandableSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: isOn, isExpanded: isExpanded, subItems: kinds.map { kind in
+            return ItemListExpandableSwitchItem.SubItem(id: AnyHashable(kind.0), title: kind.1, isSelected: kind.2, isEnabled: true)
+        }, sectionId: self.section, style: .blocks, updated: { value in
+            arguments.update({ settings in
+                return toggle(settings, value)
+            })
+        }, selectAction: {
+            arguments.toggleExpanded(which)
+        }, subAction: { item in
+            guard let rawValue = item.id.base as? String else {
+                return
+            }
+            arguments.update({ settings in
+                return toggleKind(settings, rawValue)
+            })
+        })
+    }
+
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+        let arguments = arguments as! TGHubMessageHistoryControllerArguments
+        switch self {
+        case let .deleted(title, isOn, kinds, isExpanded):
+            return self.expandableItem(presentationData: presentationData, arguments: arguments, which: .deleted, title: title, isOn: isOn, kinds: kinds, isExpanded: isExpanded, toggle: { settings, value in
+                var settings = settings
+                settings.saveDeleted = value
+                return settings
+            }, toggleKind: { settings, rawValue in
+                var settings = settings
+                if settings.deletedIn.contains(rawValue) {
+                    settings.deletedIn.remove(rawValue)
+                } else {
+                    settings.deletedIn.insert(rawValue)
+                }
+                return settings
+            })
+        case let .edits(title, isOn, kinds, isExpanded):
+            return self.expandableItem(presentationData: presentationData, arguments: arguments, which: .edits, title: title, isOn: isOn, kinds: kinds, isExpanded: isExpanded, toggle: { settings, value in
+                var settings = settings
+                settings.saveEdits = value
+                return settings
+            }, toggleKind: { settings, rawValue in
+                var settings = settings
+                if settings.editsIn.contains(rawValue) {
+                    settings.editsIn.remove(rawValue)
+                } else {
+                    settings.editsIn.insert(rawValue)
+                }
+                return settings
+            })
+        case let .media(title, isOn, kinds, isExpanded):
+            return self.expandableItem(presentationData: presentationData, arguments: arguments, which: .media, title: title, isOn: isOn, kinds: kinds, isExpanded: isExpanded, toggle: { settings, value in
+                var settings = settings
+                settings.saveMedia = value
+                return settings
+            }, toggleKind: { settings, rawValue in
+                var settings = settings
+                if settings.mediaIn.contains(rawValue) {
+                    settings.mediaIn.remove(rawValue)
+                } else {
+                    settings.mediaIn.insert(rawValue)
+                }
+                return settings
+            })
+        case let .bots(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.saveInBots = value
+                    return settings
+                })
+            })
+        case let .formatting(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.saveFormatting = value
+                    return settings
+                })
+            })
+        case let .reactions(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.saveReactions = value
+                    return settings
+                })
+            })
+        case let .footer(text):
+            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+        case let .appearanceHeader(text):
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+        case let .useIcons(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.useIcons = value
+                    return settings
+                })
+            })
+        case let .deletedMark(title, value):
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: title, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: "", type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, maxLength: 16, sectionId: self.section, textUpdated: { text in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.deletedMark = text
+                    return settings
+                })
+            }, action: {})
+        case let .editedMark(title, value, placeholder):
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: title, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, maxLength: 16, sectionId: self.section, textUpdated: { text in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.editedMark = text
+                    return settings
+                })
+            }, action: {})
+        }
+    }
+}
+
+private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMessageHistorySettings, expanded: Set<TGHubExpandable>) -> [TGHubMessageHistoryEntry] {
+    let chatKinds: (Set<String>) -> [(String, String, Bool)] = { selected in
+        return TGHubChatKind.allCases.map { ($0.rawValue, $0.title(strings), selected.contains($0.rawValue)) }
+    }
+    var entries: [TGHubMessageHistoryEntry] = []
+    entries.append(.deleted(title: strings.saveDeleted, isOn: settings.saveDeleted, kinds: chatKinds(settings.deletedIn), isExpanded: expanded.contains(.deleted)))
+    entries.append(.edits(title: strings.saveEdits, isOn: settings.saveEdits, kinds: chatKinds(settings.editsIn), isExpanded: expanded.contains(.edits)))
+    entries.append(.media(title: strings.saveMedia, isOn: settings.saveMedia, kinds: TGHubMediaChatKind.allCases.map { ($0.rawValue, $0.title(strings), settings.mediaIn.contains($0.rawValue)) }, isExpanded: expanded.contains(.media)))
+    entries.append(.bots(strings.saveInBots, settings.saveInBots))
+    entries.append(.formatting(strings.saveFormatting, settings.saveFormatting))
+    entries.append(.reactions(strings.saveReactions, settings.saveReactions))
+    entries.append(.footer(strings.messageHistoryFooter))
+    entries.append(.appearanceHeader(strings.appearance.uppercased()))
+    entries.append(.useIcons(strings.useIcons, settings.useIcons))
+    if !settings.useIcons {
+        entries.append(.deletedMark(strings.deletedMark, settings.deletedMark))
+        entries.append(.editedMark(strings.editedMark, settings.editedMark, strings.editedMarkPlaceholder))
+    }
+    return entries
+}
+
+public func tghubMessageHistoryController(context: AccountContext) -> ViewController {
+    let messageHistory = context.account.tghubMessageHistory!
+    let expanded = ValuePromise<Set<TGHubExpandable>>(Set(), ignoreRepeated: true)
+    let expandedValue = Atomic<Set<TGHubExpandable>>(value: Set())
+
+    let arguments = TGHubMessageHistoryControllerArguments(update: { f in
+        let _ = messageHistory.updateSettings(f).start()
+    }, toggleExpanded: { which in
+        expanded.set(expandedValue.modify { value in
+            var value = value
+            if value.contains(which) {
+                value.remove(which)
+            } else {
+                value.insert(which)
+            }
+            return value
+        })
+    })
+
+    let signal = combineLatest(queue: .mainQueue(),
+        context.sharedContext.presentationData,
+        messageHistory.settings(),
+        expanded.get()
+    )
+    |> map { presentationData, settings, expanded -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        var presentationData = presentationData
+        presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
+        let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+
+        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(strings.messageHistory), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubMessageHistoryEntries(strings: strings, settings: settings, expanded: expanded), style: .blocks, animateChanges: true)
+        return (controllerState, (listState, arguments))
+    }
+
+    return ItemListController(context: context, state: signal)
+}

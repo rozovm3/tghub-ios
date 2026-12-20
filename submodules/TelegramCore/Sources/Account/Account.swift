@@ -1292,6 +1292,8 @@ public class Account {
     private var accountPresenceManager: AccountPresenceManager!
     /// TGHub Ghost Mode (TGHub/TGHubGhostMode.swift).
     public private(set) var tghubGhostMode: TGHubGhostModeContext!
+    /// TGHub: the history of deleted and edited messages (TGHub/TGHubMessageHistory.swift).
+    public private(set) var tghubMessageHistory: TGHubMessageHistoryContext!
     private var notificationAutolockReportManager: NotificationAutolockReportManager!
     fileprivate let managedContactsDisposable = MetaDisposable()
     fileprivate let managedStickerPacksDisposable = MetaDisposable()
@@ -1371,6 +1373,7 @@ public class Account {
         
         self.networkStatsContext = NetworkStatsContext(postbox: postbox)
         self.tghubGhostMode = TGHubGhostModeContext(postbox: postbox, network: network, accountPeerId: peerId)
+        self.tghubMessageHistory = TGHubMessageHistoryContext(postbox: postbox, accountPeerId: peerId)
         
         self.peerInputActivityManager = PeerInputActivityManager()
         

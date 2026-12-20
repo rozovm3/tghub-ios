@@ -137,7 +137,8 @@ func deleteMessagesInteractively(transaction: Transaction, stateManager: Account
         
         if peerId.namespace == Namespaces.Peer.CloudChannel || peerId.namespace == Namespaces.Peer.CloudGroup || peerId.namespace == Namespaces.Peer.CloudUser {
             let remoteMessageIds = peerMessageIds.filter { id in
-                if id.namespace == Namespaces.Message.Local || id.namespace == Namespaces.Message.ScheduledLocal || id.namespace == Namespaces.Message.QuickReplyLocal || id.namespace == Namespaces.Message.EphemeralLocal || Namespaces.Message.allWelcomeMessages.contains(id.namespace) {
+                // TGHub: a kept copy of a deleted message exists here only.
+                if id.namespace == Namespaces.Message.Local || id.namespace == Namespaces.Message.ScheduledLocal || id.namespace == Namespaces.Message.QuickReplyLocal || id.namespace == Namespaces.Message.EphemeralLocal || Namespaces.Message.allWelcomeMessages.contains(id.namespace) || id.namespace == Namespaces.Message.TGHubDeleted {
                     return false
                 }
                 return true
@@ -171,7 +172,10 @@ func deleteMessagesInteractively(transaction: Transaction, stateManager: Account
             }
         }
     }
+    // TGHub: the user's own deletion is not kept by the deleted message history.
+    transaction.tghubSetIgnoringMessageChanges(true)
     _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: messageIds.map(\.messageId))
+    transaction.tghubSetIgnoringMessageChanges(false)
     
     stateManager?.notifyDeletedMessages(messageIds: messageIds.map(\.messageId))
     
@@ -182,6 +186,11 @@ func deleteMessagesInteractively(transaction: Transaction, stateManager: Account
 
 func _internal_clearHistoryInRangeInteractively(postbox: Postbox, peerId: PeerId, threadId: Int64?, minTimestamp: Int32, maxTimestamp: Int32, type: InteractiveHistoryClearingType) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Void in
+        // TGHub: the user's own clearing is not kept by the deleted message history.
+        transaction.tghubSetIgnoringMessageChanges(true)
+        defer {
+            transaction.tghubSetIgnoringMessageChanges(false)
+        }
         if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup || peerId.namespace == Namespaces.Peer.CloudChannel {
             cloudChatAddClearHistoryOperation(transaction: transaction, peerId: peerId, threadId: threadId, explicitTopMessageId: nil, minTimestamp: minTimestamp, maxTimestamp: maxTimestamp, type: CloudChatClearHistoryType(type))
             if type == .scheduledMessages {
@@ -215,6 +224,11 @@ func _internal_clearHistoryInRangeInteractively(postbox: Postbox, peerId: PeerId
 
 func _internal_clearHistoryInteractively(postbox: Postbox, peerId: PeerId, threadId: Int64?, type: InteractiveHistoryClearingType) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Void in
+        // TGHub: the user's own clearing is not kept by the deleted message history.
+        transaction.tghubSetIgnoringMessageChanges(true)
+        defer {
+            transaction.tghubSetIgnoringMessageChanges(false)
+        }
         if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup || peerId.namespace == Namespaces.Peer.CloudChannel {
             cloudChatAddClearHistoryOperation(transaction: transaction, peerId: peerId, threadId: threadId, explicitTopMessageId: nil, minTimestamp: nil, maxTimestamp: nil, type: CloudChatClearHistoryType(type))
             if type == .scheduledMessages {

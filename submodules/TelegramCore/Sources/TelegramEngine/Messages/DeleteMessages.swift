@@ -44,7 +44,8 @@ public func _internal_deleteMessages(transaction: Transaction, mediaBox: MediaBo
     if deleteMedia {
         for id in ids {
             if id.peerId.namespace == Namespaces.Peer.SecretChat {
-                if let message = transaction.getMessage(id) {
+                // TGHub: a message the deleted message history keeps has its files copied, then removed, by it.
+                if let message = transaction.getMessage(id), !tghubKeepsFilesOfDeletedMessage(transaction: transaction, message: message) {
                     addMessageMediaResourceIdsToRemove(message: message, resourceIds: &resourceIds)
                 }
             }
@@ -285,7 +286,10 @@ func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId
     if peerId.namespace == Namespaces.Peer.SecretChat {
         var resourceIds: [MediaResourceId] = []
         transaction.withAllMessages(peerId: peerId, { message in
-            addMessageMediaResourceIdsToRemove(message: message, resourceIds: &resourceIds)
+            // TGHub: as in _internal_deleteMessages.
+            if !tghubKeepsFilesOfDeletedMessage(transaction: transaction, message: message) {
+                addMessageMediaResourceIdsToRemove(message: message, resourceIds: &resourceIds)
+            }
             return true
         })
         if !resourceIds.isEmpty {
@@ -300,7 +304,7 @@ func _internal_clearHistoryInRange(transaction: Transaction, mediaBox: MediaBox,
     if peerId.namespace == Namespaces.Peer.SecretChat {
         var resourceIds: [MediaResourceId] = []
         transaction.withAllMessages(peerId: peerId, { message in
-            if message.timestamp >= minTimestamp && message.timestamp <= maxTimestamp {
+            if message.timestamp >= minTimestamp && message.timestamp <= maxTimestamp && !tghubKeepsFilesOfDeletedMessage(transaction: transaction, message: message) {
                 addMessageMediaResourceIdsToRemove(message: message, resourceIds: &resourceIds)
             }
             return true

@@ -1,0 +1,580 @@
+import Foundation
+import Postbox
+import SwiftSignalKit
+
+// TGHub: the history of deleted and edited messages. Behaviour and tests: docs/spec/message-history.md in the TGHub
+// repository.
+//
+// Postbox hands every removed or overwritten stored message to this context inside the transaction that removes it
+// (Postbox/Sources/TGHubMessageChanges.swift), whatever removed it: state sync, a history fill, a clear. Nothing in
+// state sync changes. A deleted message is stored again as a copy in its own namespace, `TGHubDeleted`, with the same id
+// and date, so the chat shows it where it was: the history view reads every regular namespace, while chat list tops,
+// read states, unread counters and holes are kept for the cloud namespaces only. A copy carries
+// `TGHubDeletedMessageAttribute`. The previous versions of an edited message are kept in the item cache. All of it stays
+// in the account's encrypted database; media files already downloaded are copied in the account's media box to new
+// local resources before the removal deletes them. Nothing is sent.
+
+public extension Namespaces.Message {
+    /// TGHub: copies of deleted messages. Far from upstream's namespaces (0...10).
+    static let TGHubDeleted: Int32 = 0x5447
+}
+
+public enum TGHubMessageHistoryKeys {
+    /// The settings ("TGH" 04).
+    public static let account: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: 0x5447_4804)
+        return key
+    }()
+    /// The chats that hold copies of deleted messages ("TGH" 05): retention and the storage screen walk them.
+    public static let peers: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: 0x5447_4805)
+        return key
+    }()
+    /// The item cache collection of edited messages' previous versions; upstream's go up to 61.
+    public static let versionsCollection: ItemCacheCollectionId = 101
+}
+
+/// The kinds of chats saving is chosen for.
+public enum TGHubChatKind: String, CaseIterable {
+    case privateChats = "private"
+    case groups = "groups"
+    case channels = "channels"
+}
+
+/// The kinds of chats media saving is chosen for, as in AyuGram Android.
+public enum TGHubMediaChatKind: String, CaseIterable {
+    case privateChats = "private"
+    case privateGroups = "privateGroups"
+    case publicGroups = "publicGroups"
+    case privateChannels = "privateChannels"
+    case publicChannels = "publicChannels"
+}
+
+/// How long what was saved is kept, in days from the deletion or edit; 0 is forever.
+public enum TGHubRetention: Int32, CaseIterable {
+    case forever = 0
+    case year = 365
+    case threeMonths = 90
+    case month = 30
+    case week = 7
+}
+
+public struct TGHubMessageHistorySettings: Codable, Equatable {
+    public var saveDeleted: Bool
+    /// `TGHubChatKind` raw values.
+    public var deletedIn: Set<String>
+    public var saveEdits: Bool
+    public var editsIn: Set<String>
+    public var saveInBots: Bool
+    public var saveMedia: Bool
+    /// `TGHubMediaChatKind` raw values.
+    public var mediaIn: Set<String>
+    public var saveFormatting: Bool
+    public var saveReactions: Bool
+    /// Shown beside the time of a deleted message.
+    public var deletedMark: String
+    /// Replaces upstream's "edited"; empty keeps it.
+    public var editedMark: String
+    public var useIcons: Bool
+    public var semiTransparent: Bool
+    /// `TGHubChatKind` raw value → `TGHubRetention` raw value; missing is forever.
+    public var retention: [String: Int32]
+
+    public static let `default` = TGHubMessageHistorySettings()
+
+    public init() {
+        self.saveDeleted = true
+        self.deletedIn = Set(TGHubChatKind.allCases.map(\.rawValue))
+        self.saveEdits = true
+        self.editsIn = Set(TGHubChatKind.allCases.map(\.rawValue))
+        self.saveInBots = true
+        self.saveMedia = true
+        self.mediaIn = Set([TGHubMediaChatKind.privateChats, .privateGroups, .privateChannels].map(\.rawValue))
+        self.saveFormatting = true
+        self.saveReactions = true
+        self.deletedMark = "🧹"
+        self.editedMark = ""
+        self.useIcons = true
+        self.semiTransparent = false
+        self.retention = [:]
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: StringCodingKey.self)
+        let defaults = TGHubMessageHistorySettings()
+        self.saveDeleted = try container.decodeIfPresent(Bool.self, forKey: "deleted") ?? defaults.saveDeleted
+        self.deletedIn = (try container.decodeIfPresent([String].self, forKey: "deletedIn")).map(Set.init) ?? defaults.deletedIn
+        self.saveEdits = try container.decodeIfPresent(Bool.self, forKey: "edits") ?? defaults.saveEdits
+        self.editsIn = (try container.decodeIfPresent([String].self, forKey: "editsIn")).map(Set.init) ?? defaults.editsIn
+        self.saveInBots = try container.decodeIfPresent(Bool.self, forKey: "bots") ?? defaults.saveInBots
+        self.saveMedia = try container.decodeIfPresent(Bool.self, forKey: "media") ?? defaults.saveMedia
+        self.mediaIn = (try container.decodeIfPresent([String].self, forKey: "mediaIn")).map(Set.init) ?? defaults.mediaIn
+        self.saveFormatting = try container.decodeIfPresent(Bool.self, forKey: "formatting") ?? defaults.saveFormatting
+        self.saveReactions = try container.decodeIfPresent(Bool.self, forKey: "reactions") ?? defaults.saveReactions
+        self.deletedMark = try container.decodeIfPresent(String.self, forKey: "deletedMark") ?? defaults.deletedMark
+        self.editedMark = try container.decodeIfPresent(String.self, forKey: "editedMark") ?? defaults.editedMark
+        self.useIcons = try container.decodeIfPresent(Bool.self, forKey: "icons") ?? defaults.useIcons
+        self.semiTransparent = try container.decodeIfPresent(Bool.self, forKey: "semiTransparent") ?? defaults.semiTransparent
+        self.retention = try container.decodeIfPresent([String: Int32].self, forKey: "retention") ?? defaults.retention
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: StringCodingKey.self)
+        try container.encode(self.saveDeleted, forKey: "deleted")
+        try container.encode(self.deletedIn.sorted(), forKey: "deletedIn")
+        try container.encode(self.saveEdits, forKey: "edits")
+        try container.encode(self.editsIn.sorted(), forKey: "editsIn")
+        try container.encode(self.saveInBots, forKey: "bots")
+        try container.encode(self.saveMedia, forKey: "media")
+        try container.encode(self.mediaIn.sorted(), forKey: "mediaIn")
+        try container.encode(self.saveFormatting, forKey: "formatting")
+        try container.encode(self.saveReactions, forKey: "reactions")
+        try container.encode(self.deletedMark, forKey: "deletedMark")
+        try container.encode(self.editedMark, forKey: "editedMark")
+        try container.encode(self.useIcons, forKey: "icons")
+        try container.encode(self.semiTransparent, forKey: "semiTransparent")
+        try container.encode(self.retention, forKey: "retention")
+    }
+
+    public func retention(_ kind: TGHubChatKind) -> TGHubRetention {
+        return self.retention[kind.rawValue].flatMap(TGHubRetention.init(rawValue:)) ?? .forever
+    }
+}
+
+/// Marks a copy of a deleted message.
+public final class TGHubDeletedMessageAttribute: MessageAttribute {
+    /// When the deletion was seen.
+    public let deletedAt: Int32
+    /// The namespace the message had (cloud or secret).
+    public let originalNamespace: Int32
+
+    public init(deletedAt: Int32, originalNamespace: Int32) {
+        self.deletedAt = deletedAt
+        self.originalNamespace = originalNamespace
+    }
+
+    public init(decoder: PostboxDecoder) {
+        self.deletedAt = decoder.decodeInt32ForKey("d", orElse: 0)
+        self.originalNamespace = decoder.decodeInt32ForKey("n", orElse: Namespaces.Message.Cloud)
+    }
+
+    public func encode(_ encoder: PostboxEncoder) {
+        encoder.encodeInt32(self.deletedAt, forKey: "d")
+        encoder.encodeInt32(self.originalNamespace, forKey: "n")
+    }
+}
+
+public extension Message {
+    /// TGHub: set on a kept copy of a deleted message.
+    var tghubDeleted: TGHubDeletedMessageAttribute? {
+        if self.id.namespace != Namespaces.Message.TGHubDeleted {
+            return nil
+        }
+        for attribute in self.attributes {
+            if let attribute = attribute as? TGHubDeletedMessageAttribute {
+                return attribute
+            }
+        }
+        return nil
+    }
+
+    /// TGHub: the id the message had before it was deleted, for the edit history.
+    var tghubOriginalId: MessageId {
+        if let deleted = self.tghubDeleted {
+            return MessageId(peerId: self.id.peerId, namespace: deleted.originalNamespace, id: self.id.id)
+        }
+        return self.id
+    }
+}
+
+/// One previous version of an edited message.
+public final class TGHubMessageVersion {
+    public let text: String
+    public let entities: TextEntitiesMessageAttribute?
+    public let media: [Media]
+    /// When this version was written: the message's date, or its edit date.
+    public let date: Int32
+    /// When the edit that replaced it was seen.
+    public let replacedAt: Int32
+
+    public var mediaCount: Int {
+        return self.media.count
+    }
+
+    init(text: String, entities: TextEntitiesMessageAttribute?, media: [Media], date: Int32, replacedAt: Int32) {
+        self.text = text
+        self.entities = entities
+        self.media = media
+        self.date = date
+        self.replacedAt = replacedAt
+    }
+
+    fileprivate init(decoder: PostboxDecoder) {
+        self.text = decoder.decodeStringForKey("t", orElse: "")
+        self.entities = decoder.decodeObjectForKey("e") as? TextEntitiesMessageAttribute
+        self.media = decoder.decodeObjectArrayForKey("m").compactMap { $0 as? Media }
+        self.date = decoder.decodeInt32ForKey("d", orElse: 0)
+        self.replacedAt = decoder.decodeInt32ForKey("r", orElse: 0)
+    }
+
+    fileprivate func encode(_ encoder: PostboxEncoder) {
+        encoder.encodeString(self.text, forKey: "t")
+        if let entities = self.entities {
+            encoder.encodeObject(entities, forKey: "e")
+        } else {
+            encoder.encodeNil(forKey: "e")
+        }
+        encoder.encodeGenericObjectArray(self.media.map { $0 as PostboxCoding }, forKey: "m")
+        encoder.encodeInt32(self.date, forKey: "d")
+        encoder.encodeInt32(self.replacedAt, forKey: "r")
+    }
+}
+
+/// TGHub: whether the deleted message history will keep the files of this secret chat message when it is deleted. A
+/// secret chat's deletion starts removing the files before the message goes; for such a message it leaves them to the
+/// history, which copies them and then removes them.
+func tghubKeepsFilesOfDeletedMessage(transaction: Transaction, message: Message) -> Bool {
+    if transaction.tghubIsIgnoringMessageChanges {
+        return false
+    }
+    if message.id.namespace != Namespaces.Message.SecretIncoming || !message.flags.contains(.Incoming) {
+        return false
+    }
+    for media in message.media {
+        if media is TelegramMediaAction || media is TelegramMediaExpiredContent {
+            return false
+        }
+    }
+    let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
+    let kind = TGHubChatKind.privateChats.rawValue
+    return settings.saveDeleted && settings.deletedIn.contains(kind) && settings.saveMedia && settings.mediaIn.contains(TGHubMediaChatKind.privateChats.rawValue)
+}
+
+private func tghubVersionsEntryId(_ id: MessageId) -> ItemCacheEntryId {
+    let key = ValueBoxKey(length: 8 + 4 + 4)
+    key.setInt64(0, value: id.peerId.toInt64())
+    key.setInt32(8, value: id.namespace)
+    key.setInt32(12, value: id.id)
+    return ItemCacheEntryId(collectionId: TGHubMessageHistoryKeys.versionsCollection, key: key)
+}
+
+private func tghubDecodeVersions(_ entry: CodableEntry?) -> [TGHubMessageVersion] {
+    guard let entry else {
+        return []
+    }
+    let decoder = PostboxDecoder(buffer: MemoryBuffer(data: entry.data))
+    let count = decoder.decodeInt32ForKey("c", orElse: 0)
+    var result: [TGHubMessageVersion] = []
+    for i in 0 ..< max(0, count) {
+        if let data = decoder.decodeDataForKey("v\(i)") {
+            result.append(TGHubMessageVersion(decoder: PostboxDecoder(buffer: MemoryBuffer(data: data))))
+        }
+    }
+    return result
+}
+
+private func tghubEncodeVersions(_ versions: [TGHubMessageVersion]) -> CodableEntry {
+    let encoder = PostboxEncoder()
+    encoder.encodeInt32(Int32(versions.count), forKey: "c")
+    for (i, version) in versions.enumerated() {
+        let inner = PostboxEncoder()
+        version.encode(inner)
+        encoder.encodeData(inner.makeData(), forKey: "v\(i)")
+    }
+    return CodableEntry(data: encoder.makeData())
+}
+
+public final class TGHubMessageHistoryContext {
+    let postbox: Postbox
+    let accountPeerId: PeerId
+    private let currentValue = Atomic<TGHubMessageHistorySettings>(value: .default)
+    private var disposable: Disposable?
+
+    init(postbox: Postbox, accountPeerId: PeerId) {
+        self.postbox = postbox
+        self.accountPeerId = accountPeerId
+        let currentValue = self.currentValue
+        self.disposable = (postbox.preferencesView(keys: [TGHubMessageHistoryKeys.account])
+        |> map { view -> TGHubMessageHistorySettings in
+            return view.values[TGHubMessageHistoryKeys.account]?.get(TGHubMessageHistorySettings.self) ?? .default
+        }).start(next: { value in
+            let _ = currentValue.swap(value)
+        })
+        postbox.tghubSetMessageChangeObserver(namespaces: Set([Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming]), prepare: { [weak self] change in
+            return self?.prepare(change) ?? change
+        }, { [weak self] transaction, changes in
+            self?.process(transaction: transaction, changes: changes)
+        })
+    }
+
+    deinit {
+        self.disposable?.dispose()
+    }
+
+    /// The settings now, for the marks the chat draws (defaults until they are read).
+    public var current: TGHubMessageHistorySettings {
+        return self.currentValue.with { $0 }
+    }
+
+    /// The stored settings, for the settings screen.
+    public func settings() -> Signal<TGHubMessageHistorySettings, NoError> {
+        return self.postbox.preferencesView(keys: [TGHubMessageHistoryKeys.account])
+        |> map { view -> TGHubMessageHistorySettings in
+            return view.values[TGHubMessageHistoryKeys.account]?.get(TGHubMessageHistorySettings.self) ?? .default
+        }
+        |> distinctUntilChanged
+    }
+
+    public func updateSettings(_ f: @escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Signal<Never, NoError> {
+        return self.postbox.transaction { transaction -> Void in
+            transaction.updatePreferencesEntry(key: TGHubMessageHistoryKeys.account, { entry in
+                let current = entry?.get(TGHubMessageHistorySettings.self) ?? .default
+                return PreferencesEntry(f(current))
+            })
+        }
+        |> ignoreValues
+    }
+
+    /// The previous versions of a message, oldest first. A kept copy of a deleted message answers with the versions of
+    /// the message it was.
+    public func versions(of message: EngineMessage) -> Signal<[TGHubMessageVersion], NoError> {
+        let id = message._asMessage().tghubOriginalId
+        return self.postbox.transaction { transaction -> [TGHubMessageVersion] in
+            return tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: tghubVersionsEntryId(id)))
+        }
+    }
+
+    /// Removes kept copies of deleted messages here; nothing is sent.
+    public func removeCopies(_ ids: [EngineMessage.Id]) -> Signal<Never, NoError> {
+        return self.postbox.transaction { transaction -> Void in
+            transaction.deleteMessages(ids.filter { $0.namespace == Namespaces.Message.TGHubDeleted }, forEachMedia: nil)
+        }
+        |> ignoreValues
+    }
+
+    // MARK: - The observer
+
+    /// Whether the change is saved under these settings, and the chat's kinds; nil when it is not.
+    private func savedKinds(_ change: TGHubMessageChange, peer: Peer?, settings: TGHubMessageHistorySettings) -> (kind: TGHubChatKind, mediaKind: TGHubMediaChatKind)? {
+        let message = change.message
+        guard let peer, let kinds = self.chatKinds(peer: peer), self.isSaved(message: message, isBot: kinds.isBot, settings: settings) else {
+            return nil
+        }
+        switch change.kind {
+        case .removed:
+            guard settings.saveDeleted, settings.deletedIn.contains(kinds.kind.rawValue) else {
+                return nil
+            }
+        case let .replaced(text, attributes, media):
+            // Edits: others' messages only.
+            guard message.flags.contains(.Incoming), settings.saveEdits, settings.editsIn.contains(kinds.kind.rawValue), self.isEdit(previous: message, text: text, attributes: attributes, media: media) else {
+                return nil
+            }
+        }
+        return (kinds.kind, kinds.mediaKind)
+    }
+
+    /// While the message is still stored: copies its downloaded files, which the removal may start deleting in this
+    /// same transaction (a secret chat's at once, others' with a few kinds of deletion), before the batch is handed
+    /// over. Reads the settings last seen; the transaction is not used here.
+    private func prepare(_ change: TGHubMessageChange) -> TGHubMessageChange {
+        let settings = self.currentValue.with { $0 }
+        guard settings.saveMedia, let kinds = self.savedKinds(change, peer: change.message.peers[change.message.id.peerId], settings: settings), settings.mediaIn.contains(kinds.mediaKind.rawValue) else {
+            return change
+        }
+        var change = change
+        var media = change.message.media
+        if case .replaced = change.kind {
+            media = media.filter { !($0 is TelegramMediaWebpage) }
+        }
+        change.keptMedia = media.map { self.copyMedia($0) }
+        return change
+    }
+
+    private func process(transaction: Transaction, changes: [TGHubMessageChange]) {
+        let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
+        if !settings.saveDeleted && !settings.saveEdits {
+            return
+        }
+        let now = Int32(Date().timeIntervalSince1970)
+        var copies: [StoreMessage] = []
+        var copiedPeerIds = Set<PeerId>()
+        var secretResourceIds: [MediaResourceId] = []
+        for change in changes {
+            let message = change.message
+            // A secret chat's deletion left the original files to us (tghubKeepsFilesOfDeletedMessage). `prepare`
+            // copied them while the message was stored; now they go, as they would have gone.
+            if case .removed = change.kind, tghubKeepsFilesOfDeletedMessage(transaction: transaction, message: message) {
+                addMessageMediaResourceIdsToRemove(message: message, resourceIds: &secretResourceIds)
+            }
+            guard let _ = self.savedKinds(change, peer: message.peers[message.id.peerId] ?? transaction.getPeer(message.id.peerId), settings: settings) else {
+                continue
+            }
+            switch change.kind {
+            case .removed:
+                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, deletedAt: now))
+                copiedPeerIds.insert(message.id.peerId)
+            case .replaced:
+                self.storeVersion(of: message, keptMedia: change.keptMedia, transaction: transaction, settings: settings, replacedAt: now)
+            }
+        }
+        if !secretResourceIds.isEmpty {
+            let _ = self.postbox.mediaBox.removeCachedResources(Array(Set(secretResourceIds)), force: true).start()
+        }
+        if !copies.isEmpty {
+            // A copy already stored for this id (the same message deleted twice) is replaced, not added again.
+            let _ = transaction.addMessages(copies, location: .Random)
+            transaction.updatePreferencesEntry(key: TGHubMessageHistoryKeys.peers, { entry in
+                var peers = Set(entry?.get([Int64].self) ?? [])
+                for peerId in copiedPeerIds {
+                    peers.insert(peerId.toInt64())
+                }
+                return PreferencesEntry(peers.sorted())
+            })
+        }
+    }
+
+    private func chatKinds(peer: Peer) -> (kind: TGHubChatKind, mediaKind: TGHubMediaChatKind, isBot: Bool)? {
+        if let user = peer as? TelegramUser {
+            return (.privateChats, .privateChats, user.botInfo != nil)
+        } else if peer is TelegramSecretChat {
+            return (.privateChats, .privateChats, false)
+        } else if peer is TelegramGroup {
+            return (.groups, .privateGroups, false)
+        } else if let channel = peer as? TelegramChannel {
+            let isPublic = channel.addressName != nil
+            if case .broadcast = channel.info {
+                return (.channels, isPublic ? .publicChannels : .privateChannels, false)
+            } else {
+                return (.groups, isPublic ? .publicGroups : .privateGroups, false)
+            }
+        }
+        return nil
+    }
+
+    /// Ordinary messages, mine as well (deleted by the other side or another of my devices): not service messages,
+    /// not in Saved Messages. The user's own deletions here never reach the observer
+    /// (`Transaction.tghubSetIgnoringMessageChanges`), as in AyuGram.
+    private func isSaved(message: Message, isBot: Bool, settings: TGHubMessageHistorySettings) -> Bool {
+        if message.id.peerId == self.accountPeerId {
+            return false
+        }
+        if isBot && !settings.saveInBots {
+            return false
+        }
+        for media in message.media {
+            if media is TelegramMediaAction || media is TelegramMediaExpiredContent {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func isEdit(previous: Message, text: String, attributes: [MessageAttribute], media: [Media]) -> Bool {
+        if previous.text != text {
+            return true
+        }
+        let previousEntities = previous.textEntitiesAttribute?.entities ?? []
+        var entities: [MessageTextEntity] = []
+        for attribute in attributes {
+            if let attribute = attribute as? TextEntitiesMessageAttribute {
+                entities = attribute.entities
+            }
+        }
+        if previousEntities != entities {
+            return true
+        }
+        // Media: a new photo or file, not a web page preview refreshed or a poll's votes.
+        let previousIds = previous.media.filter { !($0 is TelegramMediaWebpage) && !($0 is TelegramMediaPoll) }.compactMap(\.id)
+        let ids = media.filter { !($0 is TelegramMediaWebpage) && !($0 is TelegramMediaPoll) }.compactMap(\.id)
+        return previousIds != ids
+    }
+
+    private func keptAttributes(_ message: Message, settings: TGHubMessageHistorySettings) -> [MessageAttribute] {
+        // Only what shows the message: nothing that starts a timer, a pending action, a counter or a request.
+        var result: [MessageAttribute] = []
+        for attribute in message.attributes {
+            if attribute is TextEntitiesMessageAttribute {
+                if settings.saveFormatting {
+                    result.append(attribute)
+                }
+            } else if attribute is ReactionsMessageAttribute {
+                if settings.saveReactions {
+                    result.append(attribute)
+                }
+            } else if attribute is EditedMessageAttribute || attribute is ReplyMessageAttribute || attribute is AuthorSignatureMessageAttribute || attribute is ViewCountMessageAttribute {
+                result.append(attribute)
+            }
+        }
+        return result
+    }
+
+    private func copy(of message: Message, keptMedia: [Media]?, settings: TGHubMessageHistorySettings, deletedAt: Int32) -> StoreMessage {
+        var attributes = self.keptAttributes(message, settings: settings)
+        attributes.append(TGHubDeletedMessageAttribute(deletedAt: deletedAt, originalNamespace: message.id.namespace))
+        let media = keptMedia ?? message.media
+        return StoreMessage(
+            id: MessageId(peerId: message.id.peerId, namespace: Namespaces.Message.TGHubDeleted, id: message.id.id),
+            customStableId: nil,
+            globallyUniqueId: nil,
+            groupingKey: message.groupingKey,
+            threadId: message.threadId,
+            timestamp: message.timestamp,
+            flags: StoreMessageFlags(message.flags).intersection(.Incoming),
+            tags: [],
+            globalTags: [],
+            localTags: [],
+            forwardInfo: message.forwardInfo.flatMap { StoreMessageForwardInfo($0) },
+            authorId: message.author?.id,
+            text: message.text,
+            attributes: attributes,
+            media: media
+        )
+    }
+
+    private func storeVersion(of message: Message, keptMedia: [Media]?, transaction: Transaction, settings: TGHubMessageHistorySettings, replacedAt: Int32) {
+        let entryId = tghubVersionsEntryId(message.id)
+        var versions = tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: entryId))
+        let media = keptMedia ?? message.media.filter { !($0 is TelegramMediaWebpage) }
+        let entities = settings.saveFormatting ? message.textEntitiesAttribute : nil
+        versions.append(TGHubMessageVersion(text: message.text, entities: entities, media: media, date: message.editedTime ?? message.timestamp, replacedAt: replacedAt))
+        transaction.putItemCacheEntry(id: entryId, entry: tghubEncodeVersions(versions))
+    }
+
+    // MARK: - Media
+
+    /// A copy of a resource already downloaded, under a new local resource; nil when it is not here.
+    private func copyResource(_ resource: TelegramMediaResource) -> TelegramMediaResource? {
+        let mediaBox = self.postbox.mediaBox
+        if mediaBox.completedResourcePath(resource) == nil {
+            return nil
+        }
+        let copy = LocalFileMediaResource(fileId: Int64.random(in: 1 ... Int64.max), size: resource.size)
+        mediaBox.copyResourceData(from: resource.id, to: copy.id, synchronous: true)
+        return copy
+    }
+
+    private func copyRepresentation(_ representation: TelegramMediaImageRepresentation) -> TelegramMediaImageRepresentation {
+        guard let resource = self.copyResource(representation.resource) else {
+            return representation
+        }
+        return TelegramMediaImageRepresentation(dimensions: representation.dimensions, resource: resource, progressiveSizes: [], immediateThumbnailData: representation.immediateThumbnailData, hasVideo: representation.hasVideo, isPersonal: representation.isPersonal, typeHint: representation.typeHint)
+    }
+
+    /// The media with its downloaded files copied, under a new local id so that no shared media record holds the old
+    /// files. Stickers and custom emoji are shared sets, fetched again by Telegram: they stay as they are.
+    private func copyMedia(_ media: Media) -> Media {
+        if let image = media as? TelegramMediaImage {
+            return TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: 1 ... Int64.max)), representations: image.representations.map(self.copyRepresentation), videoRepresentations: [], immediateThumbnailData: image.immediateThumbnailData, reference: nil, partialReference: nil, flags: image.flags)
+        } else if let file = media as? TelegramMediaFile {
+            if file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji {
+                return file
+            }
+            let resource = self.copyResource(file.resource) ?? file.resource
+            return TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: 1 ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: file.previewRepresentations.map(self.copyRepresentation), videoThumbnails: file.videoThumbnails, videoCover: file.videoCover, immediateThumbnailData: file.immediateThumbnailData, mimeType: file.mimeType, size: file.size, attributes: file.attributes, alternativeRepresentations: file.alternativeRepresentations)
+        }
+        return media
+    }
+}

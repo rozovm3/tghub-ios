@@ -1430,7 +1430,10 @@ public extension TelegramEngine {
                 
                 transaction.setMessageHistoryThreadInfo(peerId: id, threadId: threadId, info: nil)
                 
+                // TGHub: a topic the user deletes is not kept by the deleted message history.
+                transaction.tghubSetIgnoringMessageChanges(true)
                 _internal_clearHistory(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: id, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular))
+                transaction.tghubSetIgnoringMessageChanges(false)
             }
             |> ignoreValues
         }
@@ -1442,7 +1445,10 @@ public extension TelegramEngine {
                     
                     transaction.setMessageHistoryThreadInfo(peerId: id, threadId: threadId, info: nil)
                     
+                    // TGHub: as in removeForumChannelThread.
+                    transaction.tghubSetIgnoringMessageChanges(true)
                     _internal_clearHistory(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: id, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular))
+                    transaction.tghubSetIgnoringMessageChanges(false)
                 }
             }
             |> ignoreValues

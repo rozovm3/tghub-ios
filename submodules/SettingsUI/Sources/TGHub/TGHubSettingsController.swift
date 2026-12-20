@@ -10,7 +10,8 @@ import AccountContext
 import AppBundle
 import ContextUI
 
-// TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode, the app icon.
+// TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode, Message history,
+// the app icon.
 
 public let tghubSettingsIcon: UIImage? = {
     guard let image = UIImage(named: "TGHub", in: getAppBundle(), compatibleWith: nil) else {
@@ -29,10 +30,12 @@ public let tghubSettingsIcon: UIImage? = {
 
 private final class TGHubSettingsControllerArguments {
     let openGhostMode: () -> Void
+    let openMessageHistory: () -> Void
     let selectAppIcon: (PresentationAppIcon) -> Void
 
-    init(openGhostMode: @escaping () -> Void, selectAppIcon: @escaping (PresentationAppIcon) -> Void) {
+    init(openGhostMode: @escaping () -> Void, openMessageHistory: @escaping () -> Void, selectAppIcon: @escaping (PresentationAppIcon) -> Void) {
         self.openGhostMode = openGhostMode
+        self.openMessageHistory = openMessageHistory
         self.selectAppIcon = selectAppIcon
     }
 }
@@ -44,12 +47,13 @@ private enum TGHubSettingsSection: Int32 {
 
 private enum TGHubSettingsEntry: ItemListNodeEntry {
     case ghostMode(title: String, label: String)
+    case messageHistory(String)
     case appIconHeader(String)
     case appIcon(PresentationTheme, PresentationStrings, [PresentationAppIcon], String?)
 
     var section: ItemListSectionId {
         switch self {
-        case .ghostMode:
+        case .ghostMode, .messageHistory:
             return TGHubSettingsSection.ghostMode.rawValue
         case .appIconHeader, .appIcon:
             return TGHubSettingsSection.appIcon.rawValue
@@ -60,10 +64,12 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
         switch self {
         case .ghostMode:
             return 0
-        case .appIconHeader:
+        case .messageHistory:
             return 1
-        case .appIcon:
+        case .appIconHeader:
             return 2
+        case .appIcon:
+            return 3
         }
     }
 
@@ -71,6 +77,11 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
         switch lhs {
         case let .ghostMode(title, label):
             if case .ghostMode(title, label) = rhs {
+                return true
+            }
+            return false
+        case let .messageHistory(title):
+            if case .messageHistory(title) = rhs {
                 return true
             }
             return false
@@ -98,6 +109,10 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: tghubGhostModeSettingsIcon, title: title, label: label, sectionId: self.section, style: .blocks, action: {
                 arguments.openGhostMode()
             })
+        case let .messageHistory(title):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: tghubMessageHistorySettingsIcon, title: title, label: "", sectionId: self.section, style: .blocks, action: {
+                arguments.openMessageHistory()
+            })
         case let .appIconHeader(text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .appIcon(theme, strings, icons, current):
@@ -123,6 +138,8 @@ public func tghubSettingsController(context: AccountContext) -> ViewController {
 
     let arguments = TGHubSettingsControllerArguments(openGhostMode: {
         pushControllerImpl?(tghubGhostModeController(context: context))
+    }, openMessageHistory: {
+        pushControllerImpl?(tghubMessageHistoryController(context: context))
     }, selectAppIcon: { icon in
         currentAppIconName.set(icon.name)
         bindings.requestSetAlternateIconName(icon.isDefault ? nil : icon.name, { _ in })
@@ -141,6 +158,7 @@ public func tghubSettingsController(context: AccountContext) -> ViewController {
         let options = TGHubGhostModeOption.allCases
         var entries: [TGHubSettingsEntry] = []
         entries.append(.ghostMode(title: strings.ghostMode, label: "\(options.filter({ settings.value($0) }).count)/\(options.count)"))
+        entries.append(.messageHistory(strings.messageHistory))
         if !appIcons.isEmpty {
             entries.append(.appIconHeader(strings.appIcon.uppercased()))
             entries.append(.appIcon(presentationData.theme, presentationData.strings, appIcons, currentAppIconName))

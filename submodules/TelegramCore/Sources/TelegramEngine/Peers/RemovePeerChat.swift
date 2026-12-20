@@ -25,6 +25,11 @@ func _internal_terminateSecretChat(transaction: Transaction, peerId: PeerId, req
 }
 
 func _internal_removePeerChat(account: Account, transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, reportChatSpam: Bool, deleteGloballyIfPossible: Bool) {
+    // TGHub: a chat the user deletes is not kept by the deleted message history.
+    transaction.tghubSetIgnoringMessageChanges(true)
+    defer {
+        transaction.tghubSetIgnoringMessageChanges(false)
+    }
     if let _ = transaction.getPeerChatInterfaceState(peerId) {
         transaction.setPeerChatInterfaceState(peerId, state: nil)
     }

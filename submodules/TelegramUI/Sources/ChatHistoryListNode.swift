@@ -196,6 +196,10 @@ private func maxMessageIndexForEntries(_ view: ChatHistoryView, indexRange: (Int
     }
     for i in (0 ..< view.originalView.entries.count).reversed() {
         let index = view.originalView.entries[i].index
+        // TGHub: a kept copy of a deleted message is no read position.
+        if index.id.namespace == Namespaces.Message.TGHubDeleted {
+            continue
+        }
         if let nextLowestIndex = nextLowestIndex {
             if index <= nextLowestIndex {
                 continue

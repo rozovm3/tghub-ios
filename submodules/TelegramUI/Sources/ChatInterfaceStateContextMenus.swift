@@ -503,6 +503,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             return .single(ContextController.Items(content: .list([])))
         }
     }
+    // TGHub: a kept copy of a deleted message has a menu of its own (TGHubMessageHistoryMenu.swift).
+    if let message = messages.first, message.id.namespace == Namespaces.Message.TGHubDeleted {
+        return tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction)
+    }
     if let message = messages.first, message.activeEphemeralReplacementMessage != nil {
         return ephemeralReplacementContextMenuItems(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction, interfaceInteraction: interfaceInteraction)
     }
@@ -2164,6 +2168,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             actions.append(.action(ContextMenuActionItem(text: "Only you see this message. It will disappear after you log in again.", textLayout: .multiline, textFont: .small, icon: { _ in
                 return nil
             }, action: noAction)))
+        }
+
+        // TGHub: the previous versions of someone else's edited message.
+        if !isPinnedMessages, messages.count == 1, let item = tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
+            actions.append(item)
         }
 
         // TGHub Ghost Mode: "Read" moves the read mark to this message (the last one of an album),

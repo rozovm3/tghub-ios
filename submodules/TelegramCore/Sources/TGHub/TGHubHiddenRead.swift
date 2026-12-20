@@ -77,9 +77,10 @@ public struct TGHubReadMarks: Codable, Equatable {
         return self.marks[TGHubReadMarkKey(peerId: peerId, threadId: threadId)]
     }
 
-    /// The chats (not topics or threads) with a mark; secret chats never have one.
+    /// The chats (not topics or threads) with a mark. A secret chat's mark is a date, not a message id: its read state
+    /// is by date (`tghubSecretChatReadState`).
     public var chatPeerIds: [PeerId] {
-        return self.order.filter({ $0.threadId == nil && $0.peerId.namespace != Namespaces.Peer.SecretChat }).map(\.peerId)
+        return self.order.filter({ $0.threadId == nil }).map(\.peerId)
     }
 
     mutating func set(_ key: TGHubReadMarkKey, id: Int32) {
@@ -143,9 +144,31 @@ public struct TGHubHiddenReadPeer: Equatable {
     }
 }
 
+/// A secret chat's read state of incoming messages: by date (index), not by id. Nil for other chats.
+private func tghubSecretChatReadState(_ combinedState: CombinedPeerReadState) -> (position: Int, maxIncomingReadIndex: MessageIndex, maxOutgoingReadIndex: MessageIndex, count: Int32, markedUnread: Bool)? {
+    guard let position = combinedState.states.firstIndex(where: { $0.0 == Namespaces.Message.SecretIncoming }), case let .indexBased(maxIncomingReadIndex, maxOutgoingReadIndex, count, markedUnread) = combinedState.states[position].1 else {
+        return nil
+    }
+    return (position, maxIncomingReadIndex, maxOutgoingReadIndex, count, markedUnread)
+}
+
 private func tghubApplyHiddenRead(_ combinedState: CombinedPeerReadState, mark: Int32, hiddenCount: (Int32) -> Int32) -> CombinedPeerReadState? {
     if combinedState.markedUnread {
         return nil
+    }
+    // A secret chat: the mark is the date of the newest message seen; everything up to that date reads as read.
+    if let secret = tghubSecretChatReadState(combinedState) {
+        if secret.count <= 0 || secret.maxIncomingReadIndex.timestamp >= mark {
+            return nil
+        }
+        let visibleCount = max(0, secret.count - hiddenCount(secret.count))
+        if visibleCount == secret.count {
+            return nil
+        }
+        let peerId = secret.maxIncomingReadIndex.id.peerId
+        var states = combinedState.states
+        states[secret.position] = (Namespaces.Message.SecretIncoming, .indexBased(maxIncomingReadIndex: MessageIndex.upperBound(peerId: peerId, timestamp: mark, namespace: Namespaces.Message.SecretIncoming), maxOutgoingReadIndex: secret.maxOutgoingReadIndex, count: visibleCount, markedUnread: secret.markedUnread))
+        return CombinedPeerReadState(states: states)
     }
     guard let index = combinedState.states.firstIndex(where: { $0.0 == Namespaces.Message.Cloud }), case let .idBased(maxIncomingReadId, maxOutgoingReadId, maxKnownId, count, markedUnread) = combinedState.states[index].1 else {
         return nil
@@ -360,12 +383,48 @@ private func tghubVisibleUnreadCount(transaction: Transaction, peerId: PeerId, m
     return min(serverCount, count)
 }
 
-/// What the mark hides in a chat now. Nil when it hides nothing. Secret chats, forums and monoforums are left alone
-/// (their rows count topics).
+/// A secret chat's unread messages after the mark (a date), counted from its newest incoming messages. The stored count
+/// when there are too many to count.
+private func tghubSecretChatVisibleUnreadCount(transaction: Transaction, peerId: PeerId, mark: Int32, count: Int32) -> Int32 {
+    guard let topId = transaction.getTopPeerMessageId(peerId: peerId, namespace: Namespaces.Message.SecretIncoming)?.id else {
+        return count
+    }
+    let limit = 300
+    let ids = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.SecretIncoming, range: 1 ... max(1, topId), limit: limit, fromUpperBound: true)
+    var visible: Int32 = 0
+    var reachedMark = false
+    for id in ids {
+        guard let message = transaction.getMessage(id) else {
+            continue
+        }
+        if message.timestamp > mark {
+            visible += 1
+        } else {
+            reachedMark = true
+        }
+    }
+    if !reachedMark && ids.count >= limit {
+        return count
+    }
+    return min(count, visible)
+}
+
+/// What the mark hides in a chat now. Nil when it hides nothing. Forums and monoforums are left alone (their rows count
+/// topics).
 private func tghubHiddenReadCount(transaction: Transaction, peer: Peer, mark: Int32) -> TGHubHiddenReadCount? {
     let peerId = peer.id
     if peerId.namespace == Namespaces.Peer.SecretChat {
-        return nil
+        guard let combinedState = transaction.getCombinedPeerReadState(peerId), let secret = tghubSecretChatReadState(combinedState) else {
+            return nil
+        }
+        var hiddenCount: Int32 = 0
+        guard let state = tghubApplyHiddenRead(combinedState, mark: mark, hiddenCount: { count in
+            hiddenCount = count - tghubSecretChatVisibleUnreadCount(transaction: transaction, peerId: peerId, mark: mark, count: count)
+            return hiddenCount
+        }) else {
+            return nil
+        }
+        return TGHubHiddenReadCount(maxIncomingReadId: secret.maxIncomingReadIndex.timestamp, serverCount: secret.count, hiddenCount: hiddenCount, state: state)
     }
     if let channel = peer as? TelegramChannel, channel.isForumOrMonoForum {
         return nil
@@ -453,6 +512,9 @@ private func tghubRecordReadMark(transaction: Transaction, key: TGHubReadMarkKey
         } else {
             if let combinedState = transaction.getCombinedPeerReadState(key.peerId), let cloudState = combinedState.states.first(where: { $0.0 == Namespaces.Message.Cloud }), case let .idBased(maxIncomingReadId, _, _, _, _) = cloudState.1 {
                 return maxIncomingReadId >= mark
+            }
+            if let combinedState = transaction.getCombinedPeerReadState(key.peerId), let secret = tghubSecretChatReadState(combinedState) {
+                return secret.maxIncomingReadIndex.timestamp >= mark
             }
             return false
         }
@@ -543,33 +605,41 @@ public final class TGHubReadMarksContext {
         return self.currentHiddenReadValue.with { $0 }
     }
 
-    private func key(messageId: MessageId, threadId: Int64?) -> TGHubReadMarkKey? {
-        if messageId.namespace != Namespaces.Message.Cloud || messageId.peerId.namespace == Namespaces.Peer.SecretChat || messageId.peerId == self.accountPeerId {
+    /// The mark's key and value for a held-back read up to `index`: the message id, or in a secret chat (read by date)
+    /// the message's date.
+    private func mark(index: MessageIndex, threadId: Int64?) -> (key: TGHubReadMarkKey, id: Int32)? {
+        let messageId = index.id
+        if messageId.peerId == self.accountPeerId {
             return nil
         }
-        return TGHubReadMarkKey(peerId: messageId.peerId, threadId: threadId)
+        if messageId.peerId.namespace == Namespaces.Peer.SecretChat {
+            return (TGHubReadMarkKey(peerId: messageId.peerId, threadId: nil), index.timestamp)
+        }
+        if messageId.namespace != Namespaces.Message.Cloud {
+            return nil
+        }
+        return (TGHubReadMarkKey(peerId: messageId.peerId, threadId: threadId), messageId.id)
     }
 
-    /// Marks `messageId` (and what is above it) as seen: an automatic read of it was held back.
-    func record(messageId: MessageId, threadId: Int64?) {
-        guard let key = self.key(messageId: messageId, threadId: threadId) else {
+    /// Marks the message at `index` (and what is above it) as seen: an automatic read of it was held back.
+    func record(index: MessageIndex, threadId: Int64?) {
+        guard let mark = self.mark(index: index, threadId: threadId) else {
             return
         }
-        if let current = self.currentMarks.with({ $0?.marks[key] }), current >= messageId.id {
+        if let current = self.currentMarks.with({ $0?.marks[mark.key] }), current >= mark.id {
             return
         }
-        let id = messageId.id
         let _ = self.postbox.transaction({ transaction -> Void in
-            tghubRecordReadMark(transaction: transaction, key: key, id: id)
+            tghubRecordReadMark(transaction: transaction, key: mark.key, id: mark.id)
         }).start()
     }
 
-    /// `record(messageId:threadId:)` inside a running transaction.
-    func record(transaction: Transaction, messageId: MessageId, threadId: Int64?) {
-        guard let key = self.key(messageId: messageId, threadId: threadId) else {
+    /// `record(index:threadId:)` inside a running transaction.
+    func record(transaction: Transaction, index: MessageIndex, threadId: Int64?) {
+        guard let mark = self.mark(index: index, threadId: threadId) else {
             return
         }
-        tghubRecordReadMark(transaction: transaction, key: key, id: messageId.id)
+        tghubRecordReadMark(transaction: transaction, key: mark.key, id: mark.id)
     }
 
     /// Where a chat's history opens while the mark hides some of its unread messages, with the read state to draw it
@@ -587,7 +657,10 @@ public final class TGHubReadMarksContext {
                 return nil
             }
             let index: MessageHistoryAnchorIndex
-            if count.hiddenCount < count.serverCount {
+            if count.hiddenCount < count.serverCount && peerId.namespace == Namespaces.Peer.SecretChat {
+                // A secret chat: at the mark's date.
+                index = .message(MessageIndex.upperBound(peerId: peerId, timestamp: mark, namespace: Namespaces.Message.SecretIncoming))
+            } else if count.hiddenCount < count.serverCount {
                 // At the newest stored message up to the mark, as upstream opens at the last read message.
                 guard let id = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... mark, limit: 1, fromUpperBound: true).first, let message = transaction.getMessage(id) else {
                     return nil

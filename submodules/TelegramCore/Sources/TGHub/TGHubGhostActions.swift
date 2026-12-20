@@ -91,7 +91,9 @@ func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: Pe
     guard settings.dontReadMessages, settings.readAfterAction, !settings.useScheduledMessages, ghostMode.chatExceptions.current.exception(peerId).read == .default, ghostMode.hidesAutomaticRead(peerId: peerId) else {
         return
     }
-    guard let index = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud) else {
+    // A secret chat's messages are not cloud ones: read up to its newest message of any kind.
+    let index = peerId.namespace == Namespaces.Peer.SecretChat ? transaction.getTopPeerMessageIndex(peerId: peerId) : transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud)
+    guard let index else {
         return
     }
     _internal_applyMaxReadIndexInteractively(transaction: transaction, stateManager: account.stateManager, index: index)

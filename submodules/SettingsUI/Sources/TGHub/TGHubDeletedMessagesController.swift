@@ -281,13 +281,10 @@ public func tghubPeerContextMenuItem(context: AccountContext, peerId: EnginePeer
                 f(.dismissWithoutContent)
                 push(tghubDeletedMessagesController(context: context, peerId: peerId))
             })))
-            // No exceptions in Saved Messages; no reading one in a secret chat (it always reads: reading starts its
-            // timers); no typing one in a channel, where nobody's typing is shown.
+            // No exceptions in Saved Messages; no typing one in a channel, where nobody's typing is shown.
             if peerId != context.account.peerId {
                 subItems.append(exceptionItem(title: strings.exceptionSaving, iconName: "Chat/Context Menu/Save", keyPath: \.save, current: exception.save, never: strings.saveNever, always: strings.saveAlways))
-                if peerId.namespace != Namespaces.Peer.SecretChat {
-                    subItems.append(exceptionItem(title: strings.exceptionReading, iconName: "Chat/Context Menu/Eye", keyPath: \.read, current: exception.read, never: strings.readNever, always: strings.readAlways))
-                }
+                subItems.append(exceptionItem(title: strings.exceptionReading, iconName: "Chat/Context Menu/Eye", keyPath: \.read, current: exception.read, never: strings.readNever, always: strings.readAlways))
                 var isBroadcast = false
                 if case let .channel(channel)? = peer, case .broadcast = channel.info {
                     isBroadcast = true

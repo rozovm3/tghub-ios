@@ -253,12 +253,9 @@ public final class TGHubGhostModeContext {
     }
 
     /// Whether automatic read marks are held back in this chat: "Don't read messages", or the chat's
-    /// exception ("never read", "always read"). Secret chats read as usual: reading starts their
-    /// self-destruct timers.
+    /// exception ("never read", "always read"). Secret chats too, as in AyuGram Android (owner, 2026-12-21):
+    /// their self-destruct timers start only once they are read.
     public func hidesAutomaticRead(peerId: PeerId) -> Bool {
-        if peerId.namespace == Namespaces.Peer.SecretChat {
-            return false
-        }
         return self.chatExceptions.current.holdsReads(peerId: peerId, dontReadMessages: self.current.dontReadMessages)
     }
 }
@@ -280,7 +277,7 @@ public struct TGHubStrings {
     public var dontReadStories: String { return self.pick("Не читать истории", "Don't read stories") }
     public var dontSendOnline: String { return self.pick("Не отправлять «онлайн»", "Don't send online status") }
     public var dontSendTyping: String { return self.pick("Не отправлять «печатает»", "Don't send typing status") }
-    public var ghostModeFooter: String { return self.pick("Настройки этого аккаунта. Чтобы прочитать сообщения вручную, нажмите на сообщение и выберите «Прочитать»: будут прочитаны оно и всё, что выше. Секретные чаты читаются как обычно.", "Settings of this account. To mark messages as read, press a message and choose Read: it and everything above it is marked read. Secret chats are read as usual.") }
+    public var ghostModeFooter: String { return self.pick("Настройки этого аккаунта. Чтобы прочитать сообщения вручную, нажмите на сообщение и выберите «Прочитать»: будут прочитаны оно и всё, что выше.", "Settings of this account. To mark messages as read, press a message and choose Read: it and everything above it is marked read.") }
     public var readMessage: String { return self.pick("Прочитать", "Read") }
     public var sendOfflineAfterOnline: String { return self.pick("Автоматический «офлайн»", "Go offline automatically") }
     public var lockHint: String { return self.pick("Зажмите любую опцию, чтобы зафиксировать её значение: переключатель «Режим призрака» её не меняет. «Автоматический «офлайн»» отправляет «не в сети» сразу после ваших сообщений и реакций и работает вместе с «Не отправлять «онлайн»».", "Press and hold an option to lock its value: the Ghost Mode switch leaves it alone. \"Go offline automatically\" sends \"offline\" right after your messages and reactions and works together with \"Don't send online status\".") }

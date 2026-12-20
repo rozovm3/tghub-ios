@@ -105,7 +105,7 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
             if let tghubGhostMode, tghubGhostMode.hidesAutomaticRead(peerId: peerId) {
                 stateManager.notifyAppliedIncomingReadMessages([index.id])
                 // TGHub: v1.1, the message the read would have reached is marked as seen ("Hide read on my side").
-                tghubGhostMode.readMarks.record(transaction: transaction, messageId: index.id, threadId: threadId)
+                tghubGhostMode.readMarks.record(transaction: transaction, index: index, threadId: threadId)
                 continue
             }
             if let threadId {

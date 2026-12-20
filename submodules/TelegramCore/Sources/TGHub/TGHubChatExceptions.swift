@@ -109,7 +109,6 @@ public struct TGHubChatExceptions: Codable, Equatable {
     }
 
     /// Whether automatic reads of this chat are held back, when "Don't read messages" is `dontReadMessages`.
-    /// Secret chats are left to the caller.
     public func holdsReads(peerId: PeerId, dontReadMessages: Bool) -> Bool {
         return self.exception(peerId).read.holdsBack(dontReadMessages)
     }

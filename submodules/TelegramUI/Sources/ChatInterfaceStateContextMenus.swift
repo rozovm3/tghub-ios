@@ -2182,7 +2182,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         // TGHub Ghost Mode: "Read" moves the read mark to this message (the last one of an album),
         // on the phone and on the server, while automatic reads are held back.
         if !isPinnedMessages, let chatPeerId = chatPresentationInterfaceState.chatLocation.peerId, context.account.tghubGhostMode.hidesAutomaticRead(peerId: chatPeerId) {
-            let readIndex = messages.filter({ $0.flags.contains(.Incoming) && $0.id.namespace == Namespaces.Message.Cloud }).map({ $0.index }).max()
+            // A secret chat's incoming messages are SecretIncoming ones.
+            let readIndex = messages.filter({ $0.flags.contains(.Incoming) && ($0.id.namespace == Namespaces.Message.Cloud || $0.id.namespace == Namespaces.Message.SecretIncoming) }).map({ $0.index }).max()
             let chatLocation = chatPresentationInterfaceState.chatLocation
             var contextHolder: Atomic<ChatLocationContextHolder?>?
             switch chatLocation {

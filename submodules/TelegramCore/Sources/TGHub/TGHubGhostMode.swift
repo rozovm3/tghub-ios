@@ -326,4 +326,35 @@ public struct TGHubStrings {
     public func versionHeader(_ date: String) -> String { return self.pick("ВЕРСИЯ ОТ \(date)", "VERSION OF \(date)") }
     public func mediaCount(_ count: Int) -> String { return self.pick("Медиа: \(count)", "Media: \(count)") }
     public var deleteHere: String { return self.pick("Удалить у себя", "Delete here") }
+    public var deleteForEveryoneKeepForMe: String { return self.pick("Удалить у всех, оставить у себя", "Delete for everyone, keep for me") }
+    public var storage: String { return self.pick("Хранение", "Storage") }
+    public var retentionForever: String { return self.pick("Всегда", "Forever") }
+    public var retentionYear: String { return self.pick("1 год", "1 year") }
+    public var retentionThreeMonths: String { return self.pick("3 месяца", "3 months") }
+    public var retentionMonth: String { return self.pick("1 месяц", "1 month") }
+    public var retentionWeek: String { return self.pick("1 неделя", "1 week") }
+    public var retentionFooter: String { return self.pick("Сколько хранить удалённые сообщения, считая от удаления. Старые копии очищаются сами раз в сутки.", "How long deleted messages are kept, counted from the deletion. Older copies are cleared once a day.") }
+    public var storageUsage: String { return self.pick("Использование памяти", "Storage usage") }
+    public var storageUsageEmpty: String { return self.pick("Удалённых сообщений пока нет.", "No deleted messages yet.") }
+    public var storageUsageFooter: String { return self.pick("Очищается только то, что сохранил TGHub. Сообщения в самих чатах не затрагиваются.", "Only what TGHub kept is cleared. Messages in the chats themselves are not touched.") }
+    public var storageAllChats: String { return self.pick("Все чаты", "All chats") }
+    public var storageKinds: String { return self.pick("Что очистить", "What to clear") }
+    public var kindPhotos: String { return self.pick("Фото", "Photos") }
+    public var kindVideos: String { return self.pick("Видео", "Videos") }
+    public var kindFiles: String { return self.pick("Файлы", "Files") }
+    public var kindVoice: String { return self.pick("Голосовые и кружки", "Voice and video messages") }
+    public var kindMusic: String { return self.pick("Музыка", "Music") }
+    public var kindGifs: String { return self.pick("GIF", "GIFs") }
+    public var kindText: String { return self.pick("Сообщения целиком", "Whole messages") }
+    public var clearSelected: String { return self.pick("Очистить выбранное", "Clear selected") }
+    public func clearConfirmation(_ title: String) -> String { return self.pick("Очистить выбранное в «\(title)»? Это нельзя отменить.", "Clear the selected items in \"\(title)\"? This cannot be undone.") }
+    public func messagesCount(_ count: Int) -> String { return self.pick("Сообщений: \(count)", "Messages: \(count)") }
+    public var deletedMessages: String { return self.pick("Удалённые сообщения", "Deleted messages") }
+    public var deletedMessagesEmpty: String { return self.pick("В этом чате нет сохранённых удалённых сообщений.", "No deleted messages kept in this chat.") }
+    public var deletedMessagesNotFound: String { return self.pick("Ничего не найдено.", "Nothing found.") }
+    public var search: String { return self.pick("Поиск", "Search") }
+    public var clearDeleted: String { return self.pick("Очистить удалённые", "Clear deleted") }
+    public var clearDeletedConfirmation: String { return self.pick("Удалить все сохранённые удалённые сообщения этого чата? Это нельзя отменить.", "Delete all kept deleted messages of this chat? This cannot be undone.") }
+    public var markAsViewed: String { return self.pick("Отметить просмотренным", "Mark as viewed") }
+    public var burntMark: String { return self.pick("сгорело", "burnt") }
 }

@@ -458,7 +458,18 @@ public extension TelegramEngine {
         }
 
         public func markMessageContentAsConsumedInteractively(messageId: MessageId) -> Signal<Void, NoError> {
-            return _internal_markMessageContentAsConsumedInteractively(postbox: self.account.postbox, messageId: messageId, tghubHidesListen: self.account.tghubGhostMode.current.dontReadMessages)
+            let account = self.account
+            // TGHub: self-destructing media the message history keeps does not burn when opened: no timer, no read
+            // report; "Mark as viewed" (tghubMarkMessageContentAsViewed) does it on purpose.
+            return account.postbox.transaction { transaction -> Bool in
+                return account.tghubMessageHistory.keepsSelfDestructingMediaUnviewed(messageId: messageId, transaction: transaction)
+            }
+            |> mapToSignal { keep -> Signal<Void, NoError> in
+                if keep {
+                    return .complete()
+                }
+                return _internal_markMessageContentAsConsumedInteractively(postbox: account.postbox, messageId: messageId, tghubHidesListen: account.tghubGhostMode.current.dontReadMessages)
+            }
         }
 
         public func installInteractiveReadMessagesAction(peerId: PeerId, threadId: Int64?) -> Disposable {

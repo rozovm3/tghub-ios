@@ -15,6 +15,7 @@ import AlertComponent
 import WalletContext
 import WalletSendScreen
 import PeerInfoData
+import SettingsUI
 
 extension PeerInfoScreenNode {
     func performButtonAction(key: PeerInfoHeaderButtonKey, buttonNode: PeerInfoHeaderButtonNode?, gesture: ContextGesture?) {
@@ -1277,6 +1278,16 @@ extension PeerInfoScreenNode {
                             })))
                         }
                     }
+                }
+                
+                // TGHub: the chat's deleted messages, as AyuGram's per-chat menu has them (on top, where its
+                // "AyuGram" item sits).
+                if strongSelf.chatLocation.threadId == nil, let tghubItem = tghubPeerContextMenuItem(context: strongSelf.context, peerId: chatPeer.id, push: { [weak self] c in
+                    self?.controller?.push(c)
+                }, present: { [weak self] c in
+                    self?.controller?.present(c, in: .window(.root))
+                }) {
+                    items.insert(tghubItem, at: 0)
                 }
                 
                 return .single(items)

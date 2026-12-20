@@ -2174,6 +2174,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         if !isPinnedMessages, messages.count == 1, let item = tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
             actions.append(item)
         }
+        // TGHub: self-destructing media kept unburnt can still be marked as viewed on purpose.
+        if !isPinnedMessages, messages.count == 1, let item = tghubMarkAsViewedContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message) {
+            actions.append(item)
+        }
 
         // TGHub Ghost Mode: "Read" moves the read mark to this message (the last one of an album),
         // on the phone and on the server, while automatic reads are held back.

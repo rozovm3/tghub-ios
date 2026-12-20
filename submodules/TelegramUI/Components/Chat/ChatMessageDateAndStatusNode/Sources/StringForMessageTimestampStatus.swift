@@ -246,6 +246,10 @@ public func stringForMessageTimestampStatus(
         } else if !settings.deletedMark.isEmpty {
             dateText = "\(settings.deletedMark) \(dateText)"
         }
+        // Self-destructing media kept when it burnt: "burnt" goes first.
+        if message.tghubIsBurnt {
+            dateText = "\(TGHubStrings(languageCode: strings.baseLanguageCode).burntMark) \(dateText)"
+        }
     }
     
     var authorTitle = messageTimestampStatusAuthorTitle(context: context, message: message, strings: strings, nameDisplayOrder: nameDisplayOrder)

@@ -62,3 +62,18 @@ func tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: ChatPresent
         controllerInteraction.navigationController()?.pushViewController(tghubEditHistoryController(context: context, message: EngineMessage(message)))
     }))
 }
+
+/// "Mark as viewed", for self-destructing media that opening leaves unburnt while the history keeps it: the timer
+/// starts and the sender learns it was viewed, as opening it would have done.
+func tghubMarkAsViewedContextMenuItem(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage) -> ContextMenuItem? {
+    guard message.id.namespace != Namespaces.Message.TGHubDeleted, context.account.tghubMessageHistory.keepsSelfDestructingMediaUnviewed(EngineMessage(message)) else {
+        return nil
+    }
+    let strings = TGHubStrings(languageCode: chatPresentationInterfaceState.strings.baseLanguageCode)
+    return .action(ContextMenuActionItem(text: strings.markAsViewed, icon: { theme in
+        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Eye"), color: theme.contextMenu.primaryColor)
+    }, action: { _, f in
+        f(.default)
+        let _ = context.engine.messages.tghubMarkMessageContentAsViewed(messageId: message.id).startStandalone()
+    }))
+}

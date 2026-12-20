@@ -43,6 +43,23 @@ private extension TGHubMediaChatKind {
     }
 }
 
+extension TGHubRetention {
+    func title(_ strings: TGHubStrings) -> String {
+        switch self {
+        case .forever:
+            return strings.retentionForever
+        case .year:
+            return strings.retentionYear
+        case .threeMonths:
+            return strings.retentionThreeMonths
+        case .month:
+            return strings.retentionMonth
+        case .week:
+            return strings.retentionWeek
+        }
+    }
+}
+
 private enum TGHubExpandable: Hashable {
     case deleted
     case edits
@@ -52,10 +69,14 @@ private enum TGHubExpandable: Hashable {
 private final class TGHubMessageHistoryControllerArguments {
     let update: (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void
     let toggleExpanded: (TGHubExpandable) -> Void
+    let chooseRetention: (TGHubChatKind) -> Void
+    let openStorageUsage: () -> Void
 
-    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void) {
+    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void, chooseRetention: @escaping (TGHubChatKind) -> Void, openStorageUsage: @escaping () -> Void) {
         self.update = update
         self.toggleExpanded = toggleExpanded
+        self.chooseRetention = chooseRetention
+        self.openStorageUsage = openStorageUsage
     }
 }
 
@@ -63,6 +84,7 @@ private enum TGHubMessageHistorySection: Int32 {
     case saving
     case options
     case appearance
+    case storage
 }
 
 private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
@@ -77,6 +99,11 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
     case useIcons(String, Bool)
     case deletedMark(String, String)
     case editedMark(String, String, String)
+    case semiTransparent(String, Bool)
+    case storageHeader(String)
+    case retention(TGHubChatKind, String, String)
+    case retentionFooter(String)
+    case storageUsage(String)
 
     var section: ItemListSectionId {
         switch self {
@@ -84,8 +111,10 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
             return TGHubMessageHistorySection.saving.rawValue
         case .media, .bots, .formatting, .reactions, .footer:
             return TGHubMessageHistorySection.options.rawValue
-        case .appearanceHeader, .useIcons, .deletedMark, .editedMark:
+        case .appearanceHeader, .useIcons, .deletedMark, .editedMark, .semiTransparent:
             return TGHubMessageHistorySection.appearance.rawValue
+        case .storageHeader, .retention, .retentionFooter, .storageUsage:
+            return TGHubMessageHistorySection.storage.rawValue
         }
     }
 
@@ -113,6 +142,23 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
             return 9
         case .editedMark:
             return 10
+        case .semiTransparent:
+            return 11
+        case .storageHeader:
+            return 12
+        case let .retention(kind, _, _):
+            switch kind {
+            case .privateChats:
+                return 13
+            case .groups:
+                return 14
+            case .channels:
+                return 15
+            }
+        case .retentionFooter:
+            return 16
+        case .storageUsage:
+            return 17
         }
     }
 
@@ -174,6 +220,31 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
             return false
         case let .editedMark(title, value, placeholder):
             if case .editedMark(title, value, placeholder) = rhs {
+                return true
+            }
+            return false
+        case let .semiTransparent(text, value):
+            if case .semiTransparent(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .storageHeader(text):
+            if case .storageHeader(text) = rhs {
+                return true
+            }
+            return false
+        case let .retention(kind, title, label):
+            if case .retention(kind, title, label) = rhs {
+                return true
+            }
+            return false
+        case let .retentionFooter(text):
+            if case .retentionFooter(text) = rhs {
+                return true
+            }
+            return false
+        case let .storageUsage(text):
+            if case .storageUsage(text) = rhs {
                 return true
             }
             return false
@@ -300,6 +371,26 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
                     return settings
                 })
             }, action: {})
+        case let .semiTransparent(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.semiTransparent = value
+                    return settings
+                })
+            })
+        case let .storageHeader(text):
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+        case let .retention(kind, title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+                arguments.chooseRetention(kind)
+            })
+        case let .retentionFooter(text):
+            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+        case let .storageUsage(text):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                arguments.openStorageUsage()
+            })
         }
     }
 }
@@ -322,6 +413,13 @@ private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMe
         entries.append(.deletedMark(strings.deletedMark, settings.deletedMark))
         entries.append(.editedMark(strings.editedMark, settings.editedMark, strings.editedMarkPlaceholder))
     }
+    entries.append(.semiTransparent(strings.semiTransparent, settings.semiTransparent))
+    entries.append(.storageHeader(strings.storage.uppercased()))
+    for kind in TGHubChatKind.allCases {
+        entries.append(.retention(kind, kind.title(strings), settings.retention(kind).title(strings)))
+    }
+    entries.append(.retentionFooter(strings.retentionFooter))
+    entries.append(.storageUsage(strings.storageUsage))
     return entries
 }
 
@@ -329,6 +427,8 @@ public func tghubMessageHistoryController(context: AccountContext) -> ViewContro
     let messageHistory = context.account.tghubMessageHistory!
     let expanded = ValuePromise<Set<TGHubExpandable>>(Set(), ignoreRepeated: true)
     let expandedValue = Atomic<Set<TGHubExpandable>>(value: Set())
+    var pushControllerImpl: ((ViewController) -> Void)?
+    var presentControllerImpl: ((ViewController) -> Void)?
 
     let arguments = TGHubMessageHistoryControllerArguments(update: { f in
         let _ = messageHistory.updateSettings(f).start()
@@ -342,6 +442,32 @@ public func tghubMessageHistoryController(context: AccountContext) -> ViewContro
             }
             return value
         })
+    }, chooseRetention: { kind in
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        let dismissAction: () -> Void = { [weak actionSheet] in
+            actionSheet?.dismissAnimated()
+        }
+        let current = messageHistory.current.retention(kind)
+        var items: [ActionSheetItem] = [ActionSheetTextItem(title: kind.title(strings))]
+        for value in TGHubRetention.allCases {
+            items.append(ActionSheetButtonItem(title: (value == current ? "✓ " : "") + value.title(strings), color: .accent, action: {
+                dismissAction()
+                let _ = messageHistory.updateSettings({ settings in
+                    var settings = settings
+                    settings.retention[kind.rawValue] = value.rawValue
+                    return settings
+                }).start()
+            }))
+        }
+        actionSheet.setItemGroups([
+            ActionSheetItemGroup(items: items),
+            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
+        ])
+        presentControllerImpl?(actionSheet)
+    }, openStorageUsage: {
+        pushControllerImpl?(tghubMessageHistoryStorageController(context: context))
     })
 
     let signal = combineLatest(queue: .mainQueue(),
@@ -359,5 +485,12 @@ public func tghubMessageHistoryController(context: AccountContext) -> ViewContro
         return (controllerState, (listState, arguments))
     }
 
-    return ItemListController(context: context, state: signal)
+    let controller = ItemListController(context: context, state: signal)
+    pushControllerImpl = { [weak controller] c in
+        controller?.push(c)
+    }
+    presentControllerImpl = { [weak controller] c in
+        controller?.present(c, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+    }
+    return controller
 }

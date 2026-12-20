@@ -149,20 +149,32 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
     public let deletedAt: Int32
     /// The namespace the message had (cloud or secret).
     public let originalNamespace: Int32
+    /// Self-destructing media kept when its timer ran out, rather than a deletion.
+    public let burnt: Bool
 
-    public init(deletedAt: Int32, originalNamespace: Int32) {
+    public init(deletedAt: Int32, originalNamespace: Int32, burnt: Bool = false) {
         self.deletedAt = deletedAt
         self.originalNamespace = originalNamespace
+        self.burnt = burnt
     }
 
     public init(decoder: PostboxDecoder) {
         self.deletedAt = decoder.decodeInt32ForKey("d", orElse: 0)
         self.originalNamespace = decoder.decodeInt32ForKey("n", orElse: Namespaces.Message.Cloud)
+        self.burnt = decoder.decodeInt32ForKey("b", orElse: 0) != 0
     }
 
     public func encode(_ encoder: PostboxEncoder) {
         encoder.encodeInt32(self.deletedAt, forKey: "d")
         encoder.encodeInt32(self.originalNamespace, forKey: "n")
+        encoder.encodeInt32(self.burnt ? 1 : 0, forKey: "b")
+    }
+}
+
+public extension EngineMessage {
+    /// TGHub: a kept copy of self-destructing media whose timer ran out.
+    var tghubIsBurnt: Bool {
+        return self._asMessage().tghubDeleted?.burnt ?? false
     }
 }
 
@@ -291,6 +303,7 @@ public final class TGHubMessageHistoryContext {
     let accountPeerId: PeerId
     private let currentValue = Atomic<TGHubMessageHistorySettings>(value: .default)
     private var disposable: Disposable?
+    private var retentionDisposable: Disposable?
 
     init(postbox: Postbox, accountPeerId: PeerId) {
         self.postbox = postbox
@@ -307,10 +320,12 @@ public final class TGHubMessageHistoryContext {
         }, { [weak self] transaction, changes in
             self?.process(transaction: transaction, changes: changes)
         })
+        self.retentionDisposable = self.startRetention()
     }
 
     deinit {
         self.disposable?.dispose()
+        self.retentionDisposable?.dispose()
     }
 
     /// The settings now, for the marks the chat draws (defaults until they are read).
@@ -362,6 +377,13 @@ public final class TGHubMessageHistoryContext {
         guard let peer, let kinds = self.chatKinds(peer: peer), self.isSaved(message: message, isBot: kinds.isBot, settings: settings) else {
             return nil
         }
+        if self.isBurning(change) {
+            // Self-destructing media whose timer ran out (here or on another device): kept as a deletion.
+            guard settings.saveDeleted, settings.deletedIn.contains(kinds.kind.rawValue) else {
+                return nil
+            }
+            return (kinds.kind, kinds.mediaKind)
+        }
         switch change.kind {
         case .removed:
             guard settings.saveDeleted, settings.deletedIn.contains(kinds.kind.rawValue) else {
@@ -374,6 +396,14 @@ public final class TGHubMessageHistoryContext {
             }
         }
         return (kinds.kind, kinds.mediaKind)
+    }
+
+    /// The message's media is being replaced by "expired": a self-destructing photo, video or voice burning.
+    private func isBurning(_ change: TGHubMessageChange) -> Bool {
+        guard case let .replaced(_, _, media) = change.kind else {
+            return false
+        }
+        return media.contains(where: { $0 is TelegramMediaExpiredContent }) && !change.message.media.contains(where: { $0 is TelegramMediaExpiredContent })
     }
 
     /// While the message is still stored: copies its downloaded files, which the removal may start deleting in this
@@ -416,6 +446,9 @@ public final class TGHubMessageHistoryContext {
             case .removed:
                 copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, deletedAt: now))
                 copiedPeerIds.insert(message.id.peerId)
+            case .replaced where self.isBurning(change):
+                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, deletedAt: now, burnt: true))
+                copiedPeerIds.insert(message.id.peerId)
             case .replaced:
                 self.storeVersion(of: message, keptMedia: change.keptMedia, transaction: transaction, settings: settings, replacedAt: now)
             }
@@ -423,20 +456,85 @@ public final class TGHubMessageHistoryContext {
         if !secretResourceIds.isEmpty {
             let _ = self.postbox.mediaBox.removeCachedResources(Array(Set(secretResourceIds)), force: true).start()
         }
-        if !copies.isEmpty {
-            // A copy already stored for this id (the same message deleted twice) is replaced, not added again.
-            let _ = transaction.addMessages(copies, location: .Random)
-            transaction.updatePreferencesEntry(key: TGHubMessageHistoryKeys.peers, { entry in
-                var peers = Set(entry?.get([Int64].self) ?? [])
-                for peerId in copiedPeerIds {
-                    peers.insert(peerId.toInt64())
-                }
-                return PreferencesEntry(peers.sorted())
-            })
-        }
+        self.storeCopies(copies, peerIds: copiedPeerIds, transaction: transaction)
     }
 
-    private func chatKinds(peer: Peer) -> (kind: TGHubChatKind, mediaKind: TGHubMediaChatKind, isBot: Bool)? {
+    private func storeCopies(_ copies: [StoreMessage], peerIds: Set<PeerId>, transaction: Transaction) {
+        if copies.isEmpty {
+            return
+        }
+        // A copy already stored for this id (the same message deleted twice) is replaced, not added again.
+        let _ = transaction.addMessages(copies, location: .Random)
+        transaction.updatePreferencesEntry(key: TGHubMessageHistoryKeys.peers, { entry in
+            var peers = Set(entry?.get([Int64].self) ?? [])
+            for peerId in peerIds {
+                peers.insert(peerId.toInt64())
+            }
+            return PreferencesEntry(peers.sorted())
+        })
+    }
+
+    /// "Delete for everyone, keep for me": copies of these messages, made before they are deleted, whoever wrote them;
+    /// downloaded files are copied whatever the media settings say.
+    func keepCopies(of ids: [MessageId], transaction: Transaction) {
+        let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
+        let now = Int32(Date().timeIntervalSince1970)
+        var copies: [StoreMessage] = []
+        var peerIds = Set<PeerId>()
+        for id in ids {
+            guard id.namespace == Namespaces.Message.Cloud || id.namespace == Namespaces.Message.SecretIncoming, let message = transaction.getMessage(id) else {
+                continue
+            }
+            if message.media.contains(where: { $0 is TelegramMediaAction }) {
+                continue
+            }
+            copies.append(self.copy(of: message, keptMedia: message.media.map { self.copyMedia($0) }, settings: settings, deletedAt: now))
+            peerIds.insert(id.peerId)
+        }
+        self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
+    }
+
+    /// Self-destructing media (view-once, timed or a secret chat's) not opened yet, in a chat whose deleted messages
+    /// and media are kept: opening it does not start its timer (AyuGram's "keep self-destructing media").
+    func keepsSelfDestructingMediaUnviewed(messageId: MessageId, transaction: Transaction) -> Bool {
+        guard let message = transaction.getMessage(messageId) else {
+            return false
+        }
+        let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
+        return self.keepsSelfDestructingMediaUnviewed(message: message, peer: transaction.getPeer(messageId.peerId), settings: settings)
+    }
+
+    /// The same for the message menu, with the settings last seen.
+    public func keepsSelfDestructingMediaUnviewed(_ message: EngineMessage) -> Bool {
+        let message = message._asMessage()
+        return self.keepsSelfDestructingMediaUnviewed(message: message, peer: message.peers[message.id.peerId], settings: self.current)
+    }
+
+    private func keepsSelfDestructingMediaUnviewed(message: Message, peer: Peer?, settings: TGHubMessageHistorySettings) -> Bool {
+        guard message.flags.contains(.Incoming), message.containsSecretMedia else {
+            return false
+        }
+        if let attribute = message.autoclearAttribute {
+            if let begin = attribute.countdownBeginTime, begin != 0 {
+                return false
+            }
+        } else if let attribute = message.autoremoveAttribute {
+            if let begin = attribute.countdownBeginTime, begin != 0 {
+                return false
+            }
+        } else {
+            return false
+        }
+        guard let peer, let kinds = self.chatKinds(peer: peer) else {
+            return false
+        }
+        if kinds.isBot && !settings.saveInBots {
+            return false
+        }
+        return settings.saveDeleted && settings.deletedIn.contains(kinds.kind.rawValue) && settings.saveMedia && settings.mediaIn.contains(kinds.mediaKind.rawValue)
+    }
+
+    func chatKinds(peer: Peer) -> (kind: TGHubChatKind, mediaKind: TGHubMediaChatKind, isBot: Bool)? {
         if let user = peer as? TelegramUser {
             return (.privateChats, .privateChats, user.botInfo != nil)
         } else if peer is TelegramSecretChat {
@@ -511,9 +609,9 @@ public final class TGHubMessageHistoryContext {
         return result
     }
 
-    private func copy(of message: Message, keptMedia: [Media]?, settings: TGHubMessageHistorySettings, deletedAt: Int32) -> StoreMessage {
+    private func copy(of message: Message, keptMedia: [Media]?, settings: TGHubMessageHistorySettings, deletedAt: Int32, burnt: Bool = false) -> StoreMessage {
         var attributes = self.keptAttributes(message, settings: settings)
-        attributes.append(TGHubDeletedMessageAttribute(deletedAt: deletedAt, originalNamespace: message.id.namespace))
+        attributes.append(TGHubDeletedMessageAttribute(deletedAt: deletedAt, originalNamespace: message.id.namespace, burnt: burnt))
         let media = keptMedia ?? message.media
         return StoreMessage(
             id: MessageId(peerId: message.id.peerId, namespace: Namespaces.Message.TGHubDeleted, id: message.id.id),
@@ -576,5 +674,27 @@ public final class TGHubMessageHistoryContext {
             return TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: 1 ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: file.previewRepresentations.map(self.copyRepresentation), videoThumbnails: file.videoThumbnails, videoCover: file.videoCover, immediateThumbnailData: file.immediateThumbnailData, mimeType: file.mimeType, size: file.size, attributes: file.attributes, alternativeRepresentations: file.alternativeRepresentations)
         }
         return media
+    }
+}
+
+public extension TelegramEngine.Messages {
+    /// TGHub: "Delete for everyone, keep for me": the messages go for everyone, and copies of them stay here with the
+    /// deleted mark (TGHubMessageHistoryContext.keepCopies).
+    func tghubDeleteMessagesKeepingCopies(messageIds: [EngineMessage.Id]) -> Signal<Never, NoError> {
+        let account = self.account
+        return account.postbox.transaction { transaction -> Void in
+            account.tghubMessageHistory.keepCopies(of: messageIds, transaction: transaction)
+        }
+        |> mapToSignal { _ -> Signal<Void, NoError> in
+            return _internal_deleteMessagesInteractively(account: account, messageIds: messageIds, type: .forEveryone)
+        }
+        |> ignoreValues
+    }
+}
+
+public extension TelegramEngine.Messages {
+    /// TGHub: "Mark as viewed": opens the self-destructing media for real: its timer starts and the sender learns it.
+    func tghubMarkMessageContentAsViewed(messageId: EngineMessage.Id) -> Signal<Void, NoError> {
+        return _internal_markMessageContentAsConsumedInteractively(postbox: self.account.postbox, messageId: messageId, tghubHidesListen: false)
     }
 }

@@ -411,19 +411,27 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
     return TGHubHiddenReadState(peers: peers)
 }
 
-private func tghubHidesReadLocally(_ entry: PreferencesEntry?) -> Bool {
-    guard let settings = entry?.get(TGHubGhostModeSettings.self) else {
-        return false
+/// The marks of the chats whose reads are held back now, which are the ones it hides: with "Don't read messages",
+/// as in AyuGram (no switch of its own, owner 2026-12-14), and the chat's exception ("never read", "always read").
+/// Nil while no chat's reads are held back.
+private func tghubHeldReadMarks(ghost: PreferencesEntry?, exceptions: PreferencesEntry?, marks: PreferencesEntry?) -> TGHubReadMarks? {
+    let dontReadMessages = ghost?.get(TGHubGhostModeSettings.self)?.dontReadMessages ?? false
+    let exceptions = tghubChatExceptions(exceptions)
+    if !dontReadMessages && !exceptions.hasNeverRead {
+        return nil
     }
-    // Always with "Don't read messages", as in AyuGram: no switch of its own (owner, 2026-12-14).
-    return settings.dontReadMessages
+    var result = marks?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
+    result.remove(where: { key, _ in
+        return !exceptions.holdsReads(peerId: key.peerId, dontReadMessages: dontReadMessages)
+    })
+    return result
 }
 
 /// A chat list group's totals without what "Hide read on my side" hides, read inside a transaction: for the
 /// notification service's app badge, which has no running account.
 public func tghubVisibleTotalUnreadState(postbox: Postbox, transaction: Transaction, groupId: PeerGroupId) -> ChatListTotalUnreadState {
     let state = transaction.getTotalUnreadState(groupId: groupId)
-    guard tghubHidesReadLocally(transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)), let marks = transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)?.get(TGHubReadMarks.self) else {
+    guard let marks = tghubHeldReadMarks(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account), marks: transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)) else {
         return state
     }
     return tghubComputeHiddenRead(transaction: transaction, marks: marks, summaryTags: postbox.seedConfiguration.peerSummaryCounterTags).totalUnreadState(state, groupId: groupId)
@@ -478,12 +486,9 @@ public final class TGHubReadMarksContext {
         let currentHiddenReadValue = self.currentHiddenReadValue
         let hiddenReadPromise = self.hiddenReadPromise
         let summaryTags = postbox.seedConfiguration.peerSummaryCounterTags
-        let hiddenRead: Signal<TGHubHiddenReadState, NoError> = postbox.preferencesView(keys: [TGHubGhostModeKeys.account, TGHubReadMarksKeys.account])
+        let hiddenRead: Signal<TGHubHiddenReadState, NoError> = postbox.preferencesView(keys: [TGHubGhostModeKeys.account, TGHubChatExceptionsKeys.account, TGHubReadMarksKeys.account])
         |> map { view -> TGHubReadMarks? in
-            guard tghubHidesReadLocally(view.values[TGHubGhostModeKeys.account]) else {
-                return nil
-            }
-            return view.values[TGHubReadMarksKeys.account]?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
+            return tghubHeldReadMarks(ghost: view.values[TGHubGhostModeKeys.account], exceptions: view.values[TGHubChatExceptionsKeys.account], marks: view.values[TGHubReadMarksKeys.account])
         }
         |> distinctUntilChanged
         |> mapToSignal { marks -> Signal<TGHubHiddenReadState, NoError> in
@@ -528,7 +533,7 @@ public final class TGHubReadMarksContext {
         |> distinctUntilChanged
     }
 
-    /// What the UI hides now; empty (the real state) while the setting or "Don't read messages" is off.
+    /// What the UI hides now; empty (the real state) while no chat's reads are held back.
     public var hiddenRead: Signal<TGHubHiddenReadState, NoError> {
         return self.hiddenReadPromise.get()
     }
@@ -571,14 +576,11 @@ public final class TGHubReadMarksContext {
     /// with. Nil when nothing is hidden: the history opens as upstream's.
     public func historyAnchor(peerId: PeerId) -> Signal<TGHubHiddenReadHistoryAnchor?, NoError> {
         return self.postbox.transaction(userInteractive: true, { transaction -> TGHubHiddenReadHistoryAnchor? in
-            guard tghubHidesReadLocally(transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)) else {
-                return nil
-            }
             // Upstream opens at the unread messages only for a chat in the chat list.
             guard transaction.getPeerChatListIndex(peerId) != nil else {
                 return nil
             }
-            guard let mark = transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)?.get(TGHubReadMarks.self)?.mark(peerId: peerId, threadId: nil) else {
+            guard let mark = tghubHeldReadMarks(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account), marks: transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account))?.mark(peerId: peerId, threadId: nil) else {
                 return nil
             }
             guard let peer = transaction.getPeer(peerId), let count = tghubHiddenReadCount(transaction: transaction, peer: peer, mark: mark) else {

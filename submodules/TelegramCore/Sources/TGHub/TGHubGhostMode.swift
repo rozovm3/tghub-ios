@@ -171,12 +171,13 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         }
     }
 
-    /// Whether a local "typing"-like activity is hidden. Speaking in a group call never is.
-    func hides(_ activity: PeerInputActivity) -> Bool {
+    /// Whether a local "typing"-like activity is hidden in this chat, with its exception. Speaking in a group
+    /// call never is.
+    func hides(_ activity: PeerInputActivity, peerId: PeerId, exceptions: TGHubChatExceptions) -> Bool {
         if case .speakingInGroupCall = activity {
             return false
         }
-        return self.dontSendTyping
+        return exceptions.exception(peerId).typing.holdsBack(self.dontSendTyping)
     }
 }
 
@@ -191,13 +192,16 @@ public final class TGHubGhostModeContext {
     let accountPeerId: PeerId
     /// TGHub: v1.1, "Hide read on my side": the marks of what was seen and what they hide (TGHubHiddenRead.swift).
     public let readMarks: TGHubReadMarksContext
+    /// TGHub: per-chat exceptions to reading, typing and saving (TGHubChatExceptions.swift).
+    public let chatExceptions: TGHubChatExceptionsContext
     /// "Go offline automatically"'s pending request (TGHubGhostActions.swift); main queue only.
     var offlineTimer: SwiftSignalKit.Timer?
 
-    init(postbox: Postbox, network: Network, accountPeerId: PeerId) {
+    init(postbox: Postbox, network: Network, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext) {
         self.postbox = postbox
         self.network = network
         self.accountPeerId = accountPeerId
+        self.chatExceptions = chatExceptions
         self.readMarks = TGHubReadMarksContext(postbox: postbox, accountPeerId: accountPeerId)
 
         let currentValue = self.currentValue
@@ -248,13 +252,14 @@ public final class TGHubGhostModeContext {
         |> ignoreValues
     }
 
-    /// Whether automatic read marks are held back in this chat. Secret chats read as usual:
-    /// reading starts their self-destruct timers.
+    /// Whether automatic read marks are held back in this chat: "Don't read messages", or the chat's
+    /// exception ("never read", "always read"). Secret chats read as usual: reading starts their
+    /// self-destruct timers.
     public func hidesAutomaticRead(peerId: PeerId) -> Bool {
         if peerId.namespace == Namespaces.Peer.SecretChat {
             return false
         }
-        return self.current.dontReadMessages
+        return self.chatExceptions.current.holdsReads(peerId: peerId, dontReadMessages: self.current.dontReadMessages)
     }
 }
 
@@ -357,4 +362,16 @@ public struct TGHubStrings {
     public var clearDeletedConfirmation: String { return self.pick("Удалить все сохранённые удалённые сообщения этого чата? Это нельзя отменить.", "Delete all kept deleted messages of this chat? This cannot be undone.") }
     public var markAsViewed: String { return self.pick("Отметить просмотренным", "Mark as viewed") }
     public var burntMark: String { return self.pick("сгорело", "burnt") }
+
+    // Per-chat exceptions (TGHubChatExceptions.swift).
+    public var exceptionSaving: String { return self.pick("Сохранение", "Saving") }
+    public var exceptionReading: String { return self.pick("Чтение", "Reading") }
+    public var exceptionTyping: String { return self.pick("Печатает", "Typing") }
+    public var exceptionDefault: String { return self.pick("По умолчанию", "Default") }
+    public var saveNever: String { return self.pick("Не сохранять", "Don't save") }
+    public var saveAlways: String { return self.pick("Всегда сохранять", "Always save") }
+    public var readNever: String { return self.pick("Никогда не читать", "Never read") }
+    public var readAlways: String { return self.pick("Всегда читать", "Always read") }
+    public var typingNever: String { return self.pick("Никогда не отправлять", "Never send") }
+    public var typingAlways: String { return self.pick("Всегда отправлять", "Always send") }
 }

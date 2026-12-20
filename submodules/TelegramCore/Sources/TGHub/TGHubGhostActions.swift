@@ -87,7 +87,8 @@ func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: Pe
         return
     }
     let settings = ghostMode.current
-    guard settings.dontReadMessages, settings.readAfterAction, !settings.useScheduledMessages, ghostMode.hidesAutomaticRead(peerId: peerId) else {
+    // A chat set to "never read" is read only by "Read" (docs/spec/chat-exceptions.md).
+    guard settings.dontReadMessages, settings.readAfterAction, !settings.useScheduledMessages, ghostMode.chatExceptions.current.exception(peerId).read == .default, ghostMode.hidesAutomaticRead(peerId: peerId) else {
         return
     }
     guard let index = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud) else {

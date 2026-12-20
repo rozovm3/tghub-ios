@@ -304,10 +304,13 @@ public final class TGHubMessageHistoryContext {
     private let currentValue = Atomic<TGHubMessageHistorySettings>(value: .default)
     private var disposable: Disposable?
     private var retentionDisposable: Disposable?
+    /// Per-chat "don't save" / "always save" (TGHubChatExceptions.swift).
+    let chatExceptions: TGHubChatExceptionsContext
 
-    init(postbox: Postbox, accountPeerId: PeerId) {
+    init(postbox: Postbox, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext) {
         self.postbox = postbox
         self.accountPeerId = accountPeerId
+        self.chatExceptions = chatExceptions
         let currentValue = self.currentValue
         self.disposable = (postbox.preferencesView(keys: [TGHubMessageHistoryKeys.account])
         |> map { view -> TGHubMessageHistorySettings in
@@ -387,9 +390,11 @@ public final class TGHubMessageHistoryContext {
 
     // MARK: - The observer
 
-    /// Whether the change is saved under these settings, and the chat's kinds; nil when it is not.
-    private func savedKinds(_ change: TGHubMessageChange, peer: Peer?, settings: TGHubMessageHistorySettings) -> (kind: TGHubChatKind, mediaKind: TGHubMediaChatKind)? {
+    /// Whether the change is saved under these settings and the chat's exception, and the chat's kinds, with the
+    /// settings as they apply to the chat; nil when it is not saved.
+    private func savedKinds(_ change: TGHubMessageChange, peer: Peer?, settings: TGHubMessageHistorySettings, exceptions: TGHubChatExceptions) -> (kind: TGHubChatKind, mediaKind: TGHubMediaChatKind, settings: TGHubMessageHistorySettings)? {
         let message = change.message
+        let settings = settings.forChat(exceptions.exception(message.id.peerId).save)
         guard let peer, let kinds = self.chatKinds(peer: peer), self.isSaved(message: message, isBot: kinds.isBot, settings: settings) else {
             return nil
         }
@@ -398,7 +403,7 @@ public final class TGHubMessageHistoryContext {
             guard settings.saveDeleted, settings.deletedIn.contains(kinds.kind.rawValue) else {
                 return nil
             }
-            return (kinds.kind, kinds.mediaKind)
+            return (kinds.kind, kinds.mediaKind, settings)
         }
         switch change.kind {
         case .removed:
@@ -411,7 +416,7 @@ public final class TGHubMessageHistoryContext {
                 return nil
             }
         }
-        return (kinds.kind, kinds.mediaKind)
+        return (kinds.kind, kinds.mediaKind, settings)
     }
 
     /// The message's media is being replaced by "expired": a self-destructing photo, video or voice burning.
@@ -426,8 +431,7 @@ public final class TGHubMessageHistoryContext {
     /// same transaction (a secret chat's at once, others' with a few kinds of deletion), before the batch is handed
     /// over. Reads the settings last seen; the transaction is not used here.
     private func prepare(_ change: TGHubMessageChange) -> TGHubMessageChange {
-        let settings = self.currentValue.with { $0 }
-        guard settings.saveMedia, let kinds = self.savedKinds(change, peer: change.message.peers[change.message.id.peerId], settings: settings), settings.mediaIn.contains(kinds.mediaKind.rawValue) else {
+        guard let kinds = self.savedKinds(change, peer: change.message.peers[change.message.id.peerId], settings: self.currentValue.with { $0 }, exceptions: self.chatExceptions.current), kinds.settings.saveMedia, kinds.settings.mediaIn.contains(kinds.mediaKind.rawValue) else {
             return change
         }
         var change = change
@@ -441,7 +445,8 @@ public final class TGHubMessageHistoryContext {
 
     private func process(transaction: Transaction, changes: [TGHubMessageChange]) {
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
-        if !settings.saveDeleted && !settings.saveEdits {
+        let exceptions = tghubChatExceptions(transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account))
+        if !settings.saveDeleted && !settings.saveEdits && !exceptions.hasAlwaysSaved {
             return
         }
         let now = Int32(Date().timeIntervalSince1970)
@@ -455,9 +460,10 @@ public final class TGHubMessageHistoryContext {
             if case .removed = change.kind, tghubKeepsFilesOfDeletedMessage(transaction: transaction, message: message) {
                 addMessageMediaResourceIdsToRemove(message: message, resourceIds: &secretResourceIds)
             }
-            guard let _ = self.savedKinds(change, peer: message.peers[message.id.peerId] ?? transaction.getPeer(message.id.peerId), settings: settings) else {
+            guard let kinds = self.savedKinds(change, peer: message.peers[message.id.peerId] ?? transaction.getPeer(message.id.peerId), settings: settings, exceptions: exceptions) else {
                 continue
             }
+            let settings = kinds.settings
             switch change.kind {
             case .removed:
                 copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, deletedAt: now))
@@ -517,13 +523,14 @@ public final class TGHubMessageHistoryContext {
             return false
         }
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
-        return self.keepsSelfDestructingMediaUnviewed(message: message, peer: transaction.getPeer(messageId.peerId), settings: settings)
+        let exceptions = tghubChatExceptions(transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account))
+        return self.keepsSelfDestructingMediaUnviewed(message: message, peer: transaction.getPeer(messageId.peerId), settings: settings.forChat(exceptions.exception(messageId.peerId).save))
     }
 
     /// The same for the message menu, with the settings last seen.
     public func keepsSelfDestructingMediaUnviewed(_ message: EngineMessage) -> Bool {
         let message = message._asMessage()
-        return self.keepsSelfDestructingMediaUnviewed(message: message, peer: message.peers[message.id.peerId], settings: self.current)
+        return self.keepsSelfDestructingMediaUnviewed(message: message, peer: message.peers[message.id.peerId], settings: self.current.forChat(self.chatExceptions.current.exception(message.id.peerId).save))
     }
 
     private func keepsSelfDestructingMediaUnviewed(message: Message, peer: Peer?, settings: TGHubMessageHistorySettings) -> Bool {

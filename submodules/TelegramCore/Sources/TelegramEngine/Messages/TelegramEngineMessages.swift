@@ -468,7 +468,7 @@ public extension TelegramEngine {
                 if keep {
                     return .complete()
                 }
-                return _internal_markMessageContentAsConsumedInteractively(postbox: account.postbox, messageId: messageId, tghubHidesListen: account.tghubGhostMode.current.dontReadMessages)
+                return _internal_markMessageContentAsConsumedInteractively(postbox: account.postbox, messageId: messageId, tghubHidesListen: account.tghubGhostMode.hidesAutomaticRead(peerId: messageId.peerId))
             }
         }
 

@@ -221,39 +221,95 @@ public func tghubDeletedMessagesController(context: AccountContext, peerId: Engi
 
 /// TGHub: the "TGHub" submenu of a chat profile's "More" menu: the chat's deleted messages and clearing them.
 public func tghubPeerContextMenuItem(context: AccountContext, peerId: EnginePeer.Id, push: @escaping (ViewController) -> Void, present: @escaping (ViewController) -> Void) -> ContextMenuItem? {
-    guard let messageHistory = context.account.tghubMessageHistory else {
+    guard let messageHistory = context.account.tghubMessageHistory, let ghostMode = context.account.tghubGhostMode else {
         return nil
     }
+    let chatExceptions = ghostMode.chatExceptions
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
-    return .action(ContextMenuActionItem(text: "TGHub", icon: { theme in
-        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Customize"), color: theme.contextMenu.primaryColor)
-    }, action: { c, _ in
-        var subItems: [ContextMenuItem] = []
-        subItems.append(.action(ContextMenuActionItem(text: presentationData.strings.Common_Back, icon: { theme in
+
+    func backItem() -> ContextMenuItem {
+        return .action(ContextMenuActionItem(text: presentationData.strings.Common_Back, icon: { theme in
             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Back"), color: theme.contextMenu.primaryColor)
         }, iconPosition: .left, action: { c, _ in
             c?.popItems()
-        })))
-        subItems.append(.separator)
-        subItems.append(.action(ContextMenuActionItem(text: strings.deletedMessages, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Archive"), color: theme.contextMenu.primaryColor)
-        }, action: { _, f in
-            f(.dismissWithoutContent)
-            push(tghubDeletedMessagesController(context: context, peerId: peerId))
-        })))
-        subItems.append(.separator)
-        subItems.append(.action(ContextMenuActionItem(text: strings.clearDeleted, textColor: .destructive, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.contextMenu.destructiveColor)
-        }, action: { _, f in
-            f(.dismissWithoutContent)
-            present(textAlertController(context: context, title: nil, text: strings.clearDeletedConfirmation, actions: [
-                TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
-                TextAlertAction(type: .destructiveAction, title: strings.clearDeleted, action: {
-                    let _ = messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases)).start()
-                })
-            ]))
-        })))
-        c?.pushItems(items: .single(ContextController.Items(content: .list(subItems))))
+        }))
+    }
+
+    // One exception: its value on a second line, and a choice of three that closes the menu
+    // (docs/spec/chat-exceptions.md).
+    func exceptionItem(title: String, iconName: String, keyPath: WritableKeyPath<TGHubChatException, TGHubExceptionMode>, current: TGHubExceptionMode, never: String, always: String) -> ContextMenuItem {
+        let titles: [TGHubExceptionMode: String] = [.default: strings.exceptionDefault, .never: never, .always: always]
+        return .action(ContextMenuActionItem(text: title, textLayout: .secondLineWithValue(titles[current] ?? ""), icon: { theme in
+            return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.contextMenu.primaryColor)
+        }, action: { c, _ in
+            var items: [ContextMenuItem] = [backItem(), .separator]
+            for mode in TGHubExceptionMode.allCases {
+                items.append(.action(ContextMenuActionItem(text: titles[mode] ?? "", icon: { theme in
+                    if mode != current {
+                        return nil
+                    }
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor)
+                }, iconPosition: .left, action: { _, f in
+                    f(.default)
+                    let _ = chatExceptions.update(peerId: peerId, { exception in
+                        var exception = exception
+                        exception[keyPath: keyPath] = mode
+                        return exception
+                    }).start()
+                })))
+            }
+            c?.pushItems(items: .single(ContextController.Items(content: .list(items))))
+        }))
+    }
+
+    return .action(ContextMenuActionItem(text: "TGHub", icon: { theme in
+        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Customize"), color: theme.contextMenu.primaryColor)
+    }, action: { c, _ in
+        let items = combineLatest(
+            context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)),
+            chatExceptions.exceptions() |> take(1)
+        )
+        |> map { peer, exceptions -> ContextController.Items in
+            let exception = exceptions.exception(peerId)
+            var subItems: [ContextMenuItem] = []
+            subItems.append(backItem())
+            subItems.append(.separator)
+            subItems.append(.action(ContextMenuActionItem(text: strings.deletedMessages, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Archive"), color: theme.contextMenu.primaryColor)
+            }, action: { _, f in
+                f(.dismissWithoutContent)
+                push(tghubDeletedMessagesController(context: context, peerId: peerId))
+            })))
+            // No exceptions in Saved Messages; no reading one in a secret chat (it always reads: reading starts its
+            // timers); no typing one in a channel, where nobody's typing is shown.
+            if peerId != context.account.peerId {
+                subItems.append(exceptionItem(title: strings.exceptionSaving, iconName: "Chat/Context Menu/Save", keyPath: \.save, current: exception.save, never: strings.saveNever, always: strings.saveAlways))
+                if peerId.namespace != Namespaces.Peer.SecretChat {
+                    subItems.append(exceptionItem(title: strings.exceptionReading, iconName: "Chat/Context Menu/Eye", keyPath: \.read, current: exception.read, never: strings.readNever, always: strings.readAlways))
+                }
+                var isBroadcast = false
+                if case let .channel(channel)? = peer, case .broadcast = channel.info {
+                    isBroadcast = true
+                }
+                if !isBroadcast {
+                    subItems.append(exceptionItem(title: strings.exceptionTyping, iconName: "Chat/Context Menu/Pencil", keyPath: \.typing, current: exception.typing, never: strings.typingNever, always: strings.typingAlways))
+                }
+            }
+            subItems.append(.separator)
+            subItems.append(.action(ContextMenuActionItem(text: strings.clearDeleted, textColor: .destructive, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.contextMenu.destructiveColor)
+            }, action: { _, f in
+                f(.dismissWithoutContent)
+                present(textAlertController(context: context, title: nil, text: strings.clearDeletedConfirmation, actions: [
+                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                    TextAlertAction(type: .destructiveAction, title: strings.clearDeleted, action: {
+                        let _ = messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases)).start()
+                    })
+                ]))
+            })))
+            return ContextController.Items(content: .list(subItems))
+        }
+        c?.pushItems(items: items)
     }))
 }

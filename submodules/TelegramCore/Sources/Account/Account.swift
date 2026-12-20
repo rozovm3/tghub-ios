@@ -1372,8 +1372,9 @@ public class Account {
         network.closeWhenAccountRecordIsRemoved(accountManager: accountManager, id: id)
         
         self.networkStatsContext = NetworkStatsContext(postbox: postbox)
-        self.tghubGhostMode = TGHubGhostModeContext(postbox: postbox, network: network, accountPeerId: peerId)
-        self.tghubMessageHistory = TGHubMessageHistoryContext(postbox: postbox, accountPeerId: peerId)
+        let tghubChatExceptions = TGHubChatExceptionsContext(postbox: postbox)
+        self.tghubGhostMode = TGHubGhostModeContext(postbox: postbox, network: network, accountPeerId: peerId, chatExceptions: tghubChatExceptions)
+        self.tghubMessageHistory = TGHubMessageHistoryContext(postbox: postbox, accountPeerId: peerId, chatExceptions: tghubChatExceptions)
         
         self.peerInputActivityManager = PeerInputActivityManager()
         

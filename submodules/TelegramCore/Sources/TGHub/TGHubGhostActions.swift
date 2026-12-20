@@ -106,6 +106,15 @@ func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: Pe
         _internal_markForumThreadAsReadInteractively(transaction: transaction, network: account.network, viewTracker: account.viewTracker, peerId: peerId, threadId: threadId)
         return
     }
+    // A comment thread (or a group's reply thread): only that thread, as "Read" does there, not the whole discussion
+    // group (owner's decision 2026-12-21; AyuGram reads the whole group). `messages.readDiscussion`, kept until the
+    // server has it.
+    if let threadId, peerId.namespace == Namespaces.Peer.CloudChannel {
+        if let top = transaction.getMessagesWithThreadId(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, from: MessageIndex.upperBound(peerId: peerId, namespace: Namespaces.Message.Cloud), includeFrom: false, to: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 1).first {
+            addPendingThreadRead(transaction: transaction, peerId: peerId, threadId: threadId, maxId: top.id.id)
+        }
+        return
+    }
     // A secret chat's messages are not cloud ones: read up to its newest message of any kind.
     let index = peerId.namespace == Namespaces.Peer.SecretChat ? transaction.getTopPeerMessageIndex(peerId: peerId) : transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud)
     guard let index else {
@@ -122,7 +131,18 @@ func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
     let _ = account.postbox.transaction({ transaction -> Void in
         var done = Set<String>()
         for messageId in messageIds {
-            let threadId = transaction.getMessage(messageId)?.threadId
+            // A reply in an ordinary group also has a thread id; only a forum's topic and a discussion group's
+            // comment thread count as the place the reaction was made.
+            var threadId = transaction.getMessage(messageId)?.threadId
+            if threadId != nil, let peer = transaction.getPeer(messageId.peerId), !peer.isForumOrMonoForum {
+                var isDiscussionGroup = false
+                if let channel = peer as? TelegramChannel, case .group = channel.info, let cachedData = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedChannelData, case .known(.some) = cachedData.linkedDiscussionPeerId {
+                    isDiscussionGroup = true
+                }
+                if !isDiscussionGroup {
+                    threadId = nil
+                }
+            }
             if done.insert("\(messageId.peerId.toInt64()):\(threadId ?? 0)").inserted {
                 tghubReadAfterAction(transaction: transaction, account: account, peerId: messageId.peerId, threadId: threadId)
             }

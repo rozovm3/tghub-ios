@@ -617,10 +617,13 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                 updatedDateText = updatedDateText.replacingOccurrences(of: tghubDeletedIconMarker, with: "")
                 tghubDeletedIcon = true
             }
-            // "Icons instead of marks" draws "deleted" and "burnt" only (docs/spec/message-history.md): "edited" stays text.
-            let tghubEditedIcon = false
+            // "Icons instead of marks", as AyuGram Desktop (docs/spec/message-history.md): "edited" is a pen in every
+            // chat, "deleted" a bin; off, both are the text marks.
+            var tghubEditedIcon = false
             if arguments.edited {
                 if let useEditedTimestamp = arguments.context.getAppConfigValue("message_primary_edited_date") as? Bool, useEditedTimestamp {
+                } else if tghubSettings.useIcons {
+                    tghubEditedIcon = true
                 } else {
                     // TGHub: the edited mark of the message history settings, upstream's when empty.
                     let tghubEditedMark = tghubSettings.editedMark

@@ -292,9 +292,11 @@ func _internal_deleteReaction(account: Account, messageId: MessageId, authorId: 
     }
 }
 
-/// TGHub: `tghubKeepingCopies`: the clear is the other side's (a secret chat's "clear history"), so the deleted
-/// message history's kept copies stay, files and all, as they do for any deletion of theirs.
-func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, threadId: Int64?, namespaces: MessageIdNamespaces, tghubKeepingCopies: Bool = false) {
+/// TGHub: `tghubKeepingCopies`: the deleted message history's kept copies stay, files and all. Every clear keeps
+/// them: the other side's (a secret chat's "clear history") as any deletion of theirs, and the user's own "Clear
+/// history", "Delete chat" and leaving as AyuGram does (owner's decision 2026-12-21). They go only by TGHub's own
+/// "Clear deleted", the storage screen, retention or logging out.
+func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, threadId: Int64?, namespaces: MessageIdNamespaces, tghubKeepingCopies: Bool = true) {
     var namespaces = namespaces
     if tghubKeepingCopies {
         switch namespaces {

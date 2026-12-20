@@ -409,11 +409,11 @@ private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMe
     entries.append(.footer(strings.messageHistoryFooter))
     entries.append(.appearanceHeader(strings.appearance.uppercased()))
     entries.append(.useIcons(strings.useIcons, settings.useIcons))
-    // The icons stand for "deleted" and "burnt" only; the edited mark is text either way.
+    // The text marks are used while the icons are off (as AyuGram Desktop).
     if !settings.useIcons {
         entries.append(.deletedMark(strings.deletedMark, settings.deletedMark))
+        entries.append(.editedMark(strings.editedMark, settings.editedMark, strings.editedMarkPlaceholder))
     }
-    entries.append(.editedMark(strings.editedMark, settings.editedMark, strings.editedMarkPlaceholder))
     entries.append(.semiTransparent(strings.semiTransparent, settings.semiTransparent))
     entries.append(.storageHeader(strings.storage.uppercased()))
     for kind in TGHubChatKind.allCases {

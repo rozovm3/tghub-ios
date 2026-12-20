@@ -459,7 +459,7 @@ public final class TGHubMessageHistoryContext {
                 if let entities = version.entities {
                     attributes.append(entities)
                 }
-                return EngineMessage(Message(stableId: UInt32(index + 1), stableVersion: 0, id: raw.id, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: raw.threadId, timestamp: version.date, flags: raw.flags, tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: raw.forwardInfo, author: raw.author, text: version.text, attributes: attributes, media: version.media, peers: raw.peers, associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:]))
+                return EngineMessage(Message(stableId: UInt32(index + 1), stableVersion: 0, id: raw.id, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: raw.threadId, timestamp: version.replacedAt != 0 ? version.replacedAt : version.date, flags: raw.flags, tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: raw.forwardInfo, author: raw.author, text: version.text, attributes: attributes, media: version.media, peers: raw.peers, associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:]))
             }
         }
     }

@@ -246,9 +246,9 @@ public func stringForMessageTimestampStatus(
         } else if !settings.deletedMark.isEmpty {
             dateText = "\(settings.deletedMark) \(dateText)"
         }
-        // Self-destructing media kept when it burnt: "burnt" goes first, as 🔥 with icons.
+        // Self-destructing media kept when it burnt: "burnt" goes first, always as 🔥 (as AyuGram Desktop's icon).
         if message.tghubIsBurnt {
-            dateText = "\(settings.useIcons ? "🔥" : TGHubStrings(languageCode: strings.baseLanguageCode).burntMark) \(dateText)"
+            dateText = "🔥 \(dateText)"
         }
     }
     

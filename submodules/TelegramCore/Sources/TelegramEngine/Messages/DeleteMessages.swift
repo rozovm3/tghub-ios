@@ -77,6 +77,11 @@ public func _internal_deleteMessages(transaction: Transaction, mediaBox: MediaBo
 
 func _internal_deleteAllMessagesWithAuthor(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, authorId: PeerId, namespace: MessageId.Namespace) {
     var resourceIds: [MediaResourceId] = []
+    // TGHub: my own deletion (an admin's "delete all from this user") is not kept by the deleted message history.
+    transaction.tghubSetIgnoringMessageChanges(true)
+    defer {
+        transaction.tghubSetIgnoringMessageChanges(false)
+    }
     transaction.removeAllMessagesWithAuthor(peerId, authorId: authorId, namespace: namespace, forEachMedia: { media in
         addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
     })
@@ -87,6 +92,11 @@ func _internal_deleteAllMessagesWithAuthor(transaction: Transaction, mediaBox: M
 
 func _internal_deleteAllMessagesWithForwardAuthor(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, forwardAuthorId: PeerId, namespace: MessageId.Namespace) {
     var resourceIds: [MediaResourceId] = []
+    // TGHub: my own deletion (an admin's "delete all from this user") is not kept by the deleted message history.
+    transaction.tghubSetIgnoringMessageChanges(true)
+    defer {
+        transaction.tghubSetIgnoringMessageChanges(false)
+    }
     transaction.removeAllMessagesWithForwardAuthor(peerId, forwardAuthorId: forwardAuthorId, namespace: namespace, forEachMedia: { media in
         addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
     })
@@ -282,10 +292,26 @@ func _internal_deleteReaction(account: Account, messageId: MessageId, authorId: 
     }
 }
 
-func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, threadId: Int64?, namespaces: MessageIdNamespaces) {
+/// TGHub: `tghubKeepingCopies`: the clear is the other side's (a secret chat's "clear history"), so the deleted
+/// message history's kept copies stay, files and all, as they do for any deletion of theirs.
+func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, threadId: Int64?, namespaces: MessageIdNamespaces, tghubKeepingCopies: Bool = false) {
+    var namespaces = namespaces
+    if tghubKeepingCopies {
+        switch namespaces {
+        case .all:
+            namespaces = .not(Set([Namespaces.Message.TGHubDeleted]))
+        case let .just(values):
+            namespaces = .just(values.subtracting([Namespaces.Message.TGHubDeleted]))
+        case let .not(values):
+            namespaces = .not(values.union([Namespaces.Message.TGHubDeleted]))
+        }
+    }
     if peerId.namespace == Namespaces.Peer.SecretChat {
         var resourceIds: [MediaResourceId] = []
         transaction.withAllMessages(peerId: peerId, { message in
+            if tghubKeepingCopies && message.id.namespace == Namespaces.Message.TGHubDeleted {
+                return true
+            }
             // TGHub: as in _internal_deleteMessages.
             if !tghubKeepsFilesOfDeletedMessage(transaction: transaction, message: message) {
                 addMessageMediaResourceIdsToRemove(message: message, resourceIds: &resourceIds)

@@ -604,6 +604,14 @@ extension ChatControllerImpl {
                 canDisplayContextMenu = false
                 alertText = self.presentationData.strings.Chat_UnsendMyMessagesAlertTitle(personalPeerName ?? "").string
                 displayUnsendPersonalMessagesCheck = true
+                // TGHub: "Delete for everyone, keep for me" here too (TGHubMessageHistory.swift).
+                alertActions.append(AlertScreen.Action(title: TGHubStrings(languageCode: self.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
+                    let _ = self.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                }))
             } else if options.contains(.deleteGlobally) {
                 let globalTitle: String
                 if isChannel {

@@ -227,6 +227,16 @@ public final class TGHubGhostModeContext {
         return self.currentValue.with { $0 } ?? .default
     }
 
+    /// Whether the settings and the chat exceptions have been read since the account started.
+    var isLoaded: Bool {
+        return self.currentValue.with { $0 != nil } && self.chatExceptions.isLoaded
+    }
+
+    /// Whether views of stories are held: "Don't read stories", or the settings not read yet.
+    var holdsStoryViews: Bool {
+        return !self.isLoaded || self.current.dontReadStories
+    }
+
     /// The settings, from the first time they are read: a hook built on this sends nothing the
     /// settings might forbid while the app starts.
     public var loaded: Signal<TGHubGhostModeSettings, NoError> {
@@ -255,7 +265,12 @@ public final class TGHubGhostModeContext {
     /// Whether automatic read marks are held back in this chat: "Don't read messages", or the chat's
     /// exception ("never read", "always read"). Secret chats too, as in AyuGram Android (owner, 2026-12-21):
     /// their self-destruct timers start only once they are read.
+    /// Until the settings and exceptions are read, right after the account starts, reads are held: a read sent then
+    /// could not be taken back.
     public func hidesAutomaticRead(peerId: PeerId) -> Bool {
+        if !self.isLoaded {
+            return true
+        }
         return self.chatExceptions.current.holdsReads(peerId: peerId, dontReadMessages: self.current.dontReadMessages)
     }
 }

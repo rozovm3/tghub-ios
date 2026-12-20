@@ -49,7 +49,7 @@ extension ChatControllerImpl {
 
         let _ = combineLatest(
             queue: Queue.mainQueue(),
-            contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: self.presentationInterfaceState, context: self.context, messages: [message], controllerInteraction: self.controllerInteraction, selectAll: false, interfaceInteraction: self.interfaceInteraction, messageNode: messageItemView),
+            contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: self.presentationInterfaceState, context: self.context, messages: [message], controllerInteraction: self.controllerInteraction, selectAll: false, interfaceInteraction: self.interfaceInteraction, messageNode: messageItemView, tghubChatLocationContextHolder: self.chatLocationContextHolder),
             addedByPeer
         ).start(next: { [weak self] actions, addedByPeer in
             guard let self else {

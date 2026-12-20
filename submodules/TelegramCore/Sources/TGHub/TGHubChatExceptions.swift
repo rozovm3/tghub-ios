@@ -177,6 +177,11 @@ public final class TGHubChatExceptionsContext {
         return self.currentValue.with { $0 } ?? .empty
     }
 
+    /// Whether the exceptions have been read since the account started.
+    var isLoaded: Bool {
+        return self.currentValue.with { $0 != nil }
+    }
+
     /// The exceptions, from the first time they are read.
     public var loaded: Signal<TGHubChatExceptions, NoError> {
         return self.loadedPromise.get()

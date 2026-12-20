@@ -34,6 +34,14 @@ public enum TGHubMessageHistoryKeys {
     }()
     /// The item cache collection of edited messages' previous versions; upstream's go up to 61.
     public static let versionsCollection: ItemCacheCollectionId = 101
+    /// A chat's messages that have previous versions ("TGH" 07 and the chat): the item cache cannot list its entries,
+    /// so retention and clearing find them here.
+    static func versionsIndex(_ peerId: PeerId) -> ValueBoxKey {
+        let key = ValueBoxKey(length: 4 + 8)
+        key.setInt32(0, value: 0x5447_4807)
+        key.setInt64(4, value: peerId.toInt64())
+        return key
+    }
 }
 
 /// The kinds of chats saving is chosen for.
@@ -195,6 +203,9 @@ public extension Message {
     /// TGHub: the id the message had before it was deleted, for the edit history.
     var tghubOriginalId: MessageId {
         if let deleted = self.tghubDeleted {
+            if deleted.originalNamespace == Namespaces.Message.Local {
+                return MessageId(peerId: self.id.peerId, namespace: deleted.originalNamespace, id: self.id.id & ~tghubLocalCopyIdBit)
+            }
             return MessageId(peerId: self.id.peerId, namespace: deleted.originalNamespace, id: self.id.id)
         }
         return self.id
@@ -244,6 +255,24 @@ public final class TGHubMessageVersion {
     }
 }
 
+/// A kept copy of my own secret chat message (Local namespace, whose ids are counted apart from the incoming ones)
+/// gets this bit in its id, so that it never takes the place of a copy of an incoming message with the same id.
+let tghubLocalCopyIdBit: Int32 = 0x4000_0000
+
+/// The id a kept copy of this message gets.
+func tghubCopyId(_ id: MessageId) -> MessageId {
+    if id.namespace == Namespaces.Message.Local {
+        return MessageId(peerId: id.peerId, namespace: Namespaces.Message.TGHubDeleted, id: id.id | tghubLocalCopyIdBit)
+    }
+    return MessageId(peerId: id.peerId, namespace: Namespaces.Message.TGHubDeleted, id: id.id)
+}
+
+/// My own secret chat message that went out: the only Local namespace messages the history keeps. Other Local ones are
+/// messages still being sent in any chat, which are replaced (removed) when they reach the server.
+func tghubIsSentSecretChatMessage(_ message: Message) -> Bool {
+    return message.id.namespace == Namespaces.Message.Local && message.id.peerId.namespace == Namespaces.Peer.SecretChat && message.flags.intersection([.Unsent, .Failed, .Sending]).isEmpty
+}
+
 /// TGHub: whether the deleted message history will keep the files of this secret chat message when it is deleted. A
 /// secret chat's deletion starts removing the files before the message goes; for such a message it leaves them to the
 /// history, which copies them and then removes them.
@@ -251,7 +280,7 @@ func tghubKeepsFilesOfDeletedMessage(transaction: Transaction, message: Message)
     if transaction.tghubIsIgnoringMessageChanges {
         return false
     }
-    if message.id.namespace != Namespaces.Message.SecretIncoming || !message.flags.contains(.Incoming) {
+    if !(message.id.namespace == Namespaces.Message.SecretIncoming && message.flags.contains(.Incoming)) && !tghubIsSentSecretChatMessage(message) {
         return false
     }
     for media in message.media {
@@ -264,7 +293,7 @@ func tghubKeepsFilesOfDeletedMessage(transaction: Transaction, message: Message)
     return settings.saveDeleted && settings.deletedIn.contains(kind) && settings.saveMedia && settings.mediaIn.contains(TGHubMediaChatKind.privateChats.rawValue)
 }
 
-private func tghubVersionsEntryId(_ id: MessageId) -> ItemCacheEntryId {
+func tghubVersionsEntryId(_ id: MessageId) -> ItemCacheEntryId {
     let key = ValueBoxKey(length: 8 + 4 + 4)
     key.setInt64(0, value: id.peerId.toInt64())
     key.setInt32(8, value: id.namespace)
@@ -272,7 +301,7 @@ private func tghubVersionsEntryId(_ id: MessageId) -> ItemCacheEntryId {
     return ItemCacheEntryId(collectionId: TGHubMessageHistoryKeys.versionsCollection, key: key)
 }
 
-private func tghubDecodeVersions(_ entry: CodableEntry?) -> [TGHubMessageVersion] {
+func tghubDecodeVersions(_ entry: CodableEntry?) -> [TGHubMessageVersion] {
     guard let entry else {
         return []
     }
@@ -287,7 +316,7 @@ private func tghubDecodeVersions(_ entry: CodableEntry?) -> [TGHubMessageVersion
     return result
 }
 
-private func tghubEncodeVersions(_ versions: [TGHubMessageVersion]) -> CodableEntry {
+func tghubEncodeVersions(_ versions: [TGHubMessageVersion]) -> CodableEntry {
     let encoder = PostboxEncoder()
     encoder.encodeInt32(Int32(versions.count), forKey: "c")
     for (i, version) in versions.enumerated() {
@@ -318,7 +347,8 @@ public final class TGHubMessageHistoryContext {
         }).start(next: { value in
             let _ = currentValue.swap(value)
         })
-        postbox.tghubSetMessageChangeObserver(namespaces: Set([Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming]), prepare: { [weak self] change in
+        // Local: my own secret chat messages (`tghubIsSentSecretChatMessage`); the rest of that namespace is left alone.
+        postbox.tghubSetMessageChangeObserver(namespaces: Set([Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming, Namespaces.Message.Local]), prepare: { [weak self] change in
             return self?.prepare(change) ?? change
         }, { [weak self] transaction, changes in
             self?.process(transaction: transaction, changes: changes)
@@ -360,7 +390,12 @@ public final class TGHubMessageHistoryContext {
     public func versions(of message: EngineMessage) -> Signal<[TGHubMessageVersion], NoError> {
         let id = message._asMessage().tghubOriginalId
         return self.postbox.transaction { transaction -> [TGHubMessageVersion] in
-            return tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: tghubVersionsEntryId(id)))
+            let versions = tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: tghubVersionsEntryId(id)))
+            // Versions stored before the index existed join it when they are looked at.
+            if !versions.isEmpty {
+                self.indexVersions(of: id, transaction: transaction)
+            }
+            return versions
         }
     }
 
@@ -380,10 +415,11 @@ public final class TGHubMessageHistoryContext {
         }
     }
 
-    /// Removes kept copies of deleted messages here; nothing is sent.
+    /// Removes kept copies of deleted messages here, with their files and previous versions; nothing is sent.
     public func removeCopies(_ ids: [EngineMessage.Id]) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in
-            transaction.deleteMessages(ids.filter { $0.namespace == Namespaces.Message.TGHubDeleted }, forEachMedia: nil)
+            let messages = ids.filter { $0.namespace == Namespaces.Message.TGHubDeleted }.compactMap { transaction.getMessage($0) }
+            self.removeKeptCopies(messages, transaction: transaction)
         }
         |> ignoreValues
     }
@@ -394,6 +430,12 @@ public final class TGHubMessageHistoryContext {
     /// settings as they apply to the chat; nil when it is not saved.
     private func savedKinds(_ change: TGHubMessageChange, peer: Peer?, settings: TGHubMessageHistorySettings, exceptions: TGHubChatExceptions) -> (kind: TGHubChatKind, mediaKind: TGHubMediaChatKind, settings: TGHubMessageHistorySettings)? {
         let message = change.message
+        // Of the Local namespace, only my own secret chat messages that went out, and only their deletion.
+        if message.id.namespace == Namespaces.Message.Local {
+            guard tghubIsSentSecretChatMessage(message), case .removed = change.kind else {
+                return nil
+            }
+        }
         let settings = settings.forChat(exceptions.exception(message.id.peerId).save)
         guard let peer, let kinds = self.chatKinds(peer: peer), self.isSaved(message: message, isBot: kinds.isBot, settings: settings) else {
             return nil
@@ -504,7 +546,10 @@ public final class TGHubMessageHistoryContext {
         var copies: [StoreMessage] = []
         var peerIds = Set<PeerId>()
         for id in ids {
-            guard id.namespace == Namespaces.Message.Cloud || id.namespace == Namespaces.Message.SecretIncoming, let message = transaction.getMessage(id) else {
+            guard id.namespace == Namespaces.Message.Cloud || id.namespace == Namespaces.Message.SecretIncoming || id.namespace == Namespaces.Message.Local, let message = transaction.getMessage(id) else {
+                continue
+            }
+            if id.namespace == Namespaces.Message.Local && !tghubIsSentSecretChatMessage(message) {
                 continue
             }
             if message.media.contains(where: { $0 is TelegramMediaAction }) {
@@ -637,7 +682,7 @@ public final class TGHubMessageHistoryContext {
         attributes.append(TGHubDeletedMessageAttribute(deletedAt: deletedAt, originalNamespace: message.id.namespace, burnt: burnt))
         let media = keptMedia ?? message.media
         return StoreMessage(
-            id: MessageId(peerId: message.id.peerId, namespace: Namespaces.Message.TGHubDeleted, id: message.id.id),
+            id: tghubCopyId(message.id),
             customStableId: nil,
             globallyUniqueId: nil,
             groupingKey: message.groupingKey,
@@ -662,6 +707,7 @@ public final class TGHubMessageHistoryContext {
         let entities = settings.saveFormatting ? message.textEntitiesAttribute : nil
         versions.append(TGHubMessageVersion(text: message.text, entities: entities, media: media, date: message.editedTime ?? message.timestamp, replacedAt: replacedAt))
         transaction.putItemCacheEntry(id: entryId, entry: tghubEncodeVersions(versions))
+        self.indexVersions(of: message.id, transaction: transaction)
     }
 
     // MARK: - Media

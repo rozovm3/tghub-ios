@@ -163,7 +163,7 @@ public func tghubDeletedMessagesController(context: AccountContext, peerId: Engi
         presentControllerImpl?(textAlertController(context: context, title: nil, text: strings.clearDeletedConfirmation, actions: [
             TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
             TextAlertAction(type: .destructiveAction, title: strings.clearDeleted, action: {
-                let _ = (messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases))
+                let _ = (messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases), includingVersions: false)
                 |> deliverOnMainQueue).start(completed: {
                     reload()
                 })
@@ -301,7 +301,7 @@ public func tghubPeerContextMenuItem(context: AccountContext, peerId: EnginePeer
                 present(textAlertController(context: context, title: nil, text: strings.clearDeletedConfirmation, actions: [
                     TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
                     TextAlertAction(type: .destructiveAction, title: strings.clearDeleted, action: {
-                        let _ = messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases)).start()
+                        let _ = messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases), includingVersions: false).start()
                     })
                 ]))
             })))

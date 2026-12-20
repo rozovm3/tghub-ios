@@ -5101,7 +5101,13 @@ extension ChatControllerImpl {
                 
                     self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [(peerId, nil)])
                     self.chatUnreadMentionCountDisposable?.dispose()
-                    self.chatUnreadMentionCountDisposable = (self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: nil) |> deliverOnMainQueue).startStrict(next: { [weak self] mentionCount, reactionCount, pollVoteCount in
+                    // TGHub Ghost Mode v1.1: the counts without the mentions and reactions "Hide read on my side" hides.
+                    self.chatUnreadMentionCountDisposable = (combineLatest(self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: nil), self.context.account.tghubGhostMode.readMarks.hiddenRead)
+                    |> map { counts, tghubHiddenRead -> (mentionCount: Int32, reactionCount: Int32, pollVoteCount: Int32) in
+                        let unseenCounts = tghubHiddenRead.unseenCounts(peerId: peerId, threadId: nil, mentionCount: counts.mentionCount, reactionCount: counts.reactionCount)
+                        return (unseenCounts.mentionCount, unseenCounts.reactionCount, counts.pollVoteCount)
+                    }
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] mentionCount, reactionCount, pollVoteCount in
                         if let strongSelf = self {
                             if case .standard(.previewing) = strongSelf.presentationInterfaceState.mode {
                                 strongSelf.chatDisplayNode.navigateButtons.mentionCount = 0
@@ -5122,7 +5128,13 @@ extension ChatControllerImpl {
                         self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [])
                     }
                     self.chatUnreadMentionCountDisposable?.dispose()
-                    self.chatUnreadMentionCountDisposable = (self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: threadId) |> deliverOnMainQueue).startStrict(next: { [weak self] mentionCount, reactionCount, pollVoteCount in
+                    // TGHub Ghost Mode v1.1: the counts without the mentions and reactions "Hide read on my side" hides.
+                    self.chatUnreadMentionCountDisposable = (combineLatest(self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: threadId), self.context.account.tghubGhostMode.readMarks.hiddenRead)
+                    |> map { counts, tghubHiddenRead -> (mentionCount: Int32, reactionCount: Int32, pollVoteCount: Int32) in
+                        let unseenCounts = tghubHiddenRead.unseenCounts(peerId: peerId, threadId: threadId, mentionCount: counts.mentionCount, reactionCount: counts.reactionCount)
+                        return (unseenCounts.mentionCount, unseenCounts.reactionCount, counts.pollVoteCount)
+                    }
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] mentionCount, reactionCount, pollVoteCount in
                         if let strongSelf = self {
                             if case .standard(.previewing) = strongSelf.presentationInterfaceState.mode {
                                 strongSelf.chatDisplayNode.navigateButtons.mentionCount = 0

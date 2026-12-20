@@ -31,6 +31,17 @@ func _internal_nextUnseenMessage(postbox: Postbox, network: Network, accountPeer
             return .answer(.none)
         }
         let holes = transaction.getMessageCounterHoles(key)
+        // TGHub: v1.1, "Hide read on my side": the mentions and reactions at or below the mark are skipped.
+        switch tghubFirstVisibleCounterMember(transaction: transaction, key: key) {
+        case .notHidden, .unknown:
+            break
+        case .allHidden:
+            return .answer(.none)
+        case let .member(id, holesFloor):
+            if !holes.contains(where: { $0.upperBound > holesFloor && $0.lowerBound < id }) {
+                return .answer(.message(MessageId(peerId: key.peerId, namespace: Namespaces.Message.Cloud, id: id)))
+            }
+        }
         if let lowest = stats.lowest, !holes.contains(where: { $0.lowerBound < lowest }) {
             return .answer(.message(MessageId(peerId: key.peerId, namespace: Namespaces.Message.Cloud, id: lowest)))
         }

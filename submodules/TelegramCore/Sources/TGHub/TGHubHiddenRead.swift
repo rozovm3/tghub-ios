@@ -77,6 +77,11 @@ public struct TGHubReadMarks: Codable, Equatable {
         return self.marks[TGHubReadMarkKey(peerId: peerId, threadId: threadId)]
     }
 
+    /// Every key with a mark (chats, topics and threads), in the order they were first recorded.
+    public var keys: [TGHubReadMarkKey] {
+        return self.order
+    }
+
     /// The chats (not topics or threads) with a mark. A secret chat's mark is a date, not a message id: its read state
     /// is by date (`tghubSecretChatReadState`).
     public var chatPeerIds: [PeerId] {
@@ -118,7 +123,7 @@ public struct TGHubReadMarks: Codable, Equatable {
     }
 }
 
-/// What the UI hides for one chat.
+/// What the UI hides for one chat, or for one topic or comment thread.
 public struct TGHubHiddenReadPeer: Equatable {
     public let mark: Int32
     /// The server's read edge when this was counted.
@@ -131,10 +136,43 @@ public struct TGHubHiddenReadPeer: Equatable {
     public let groupId: PeerGroupId?
     public let summaryTags: PeerSummaryCounterTags
     public let isRemovedFromTotalUnreadCount: Bool
+    /// A topic's or thread's incoming messages after the mark, counted from the stored history; nil when that cannot be
+    /// told (a hole, too many messages).
+    public let visibleUnreadCount: Int32?
+    /// The unseen mentions and reactions the counters hold, and how many of them are at or below the mark.
+    public let mentionCount: Int32
+    public let hiddenMentionCount: Int32
+    public let reactionCount: Int32
+    public let hiddenReactionCount: Int32
+
+    init(mark: Int32, maxIncomingReadId: Int32, serverCount: Int32, hiddenCount: Int32, groupId: PeerGroupId?, summaryTags: PeerSummaryCounterTags, isRemovedFromTotalUnreadCount: Bool, visibleUnreadCount: Int32? = nil, mentionCount: Int32 = 0, hiddenMentionCount: Int32 = 0, reactionCount: Int32 = 0, hiddenReactionCount: Int32 = 0) {
+        self.mark = mark
+        self.maxIncomingReadId = maxIncomingReadId
+        self.serverCount = serverCount
+        self.hiddenCount = hiddenCount
+        self.groupId = groupId
+        self.summaryTags = summaryTags
+        self.isRemovedFromTotalUnreadCount = isRemovedFromTotalUnreadCount
+        self.visibleUnreadCount = visibleUnreadCount
+        self.mentionCount = mentionCount
+        self.hiddenMentionCount = hiddenMentionCount
+        self.reactionCount = reactionCount
+        self.hiddenReactionCount = hiddenReactionCount
+    }
 
     /// Everything unread is at or below the mark: the chat shows as read.
     public var isFullyHidden: Bool {
-        return self.hiddenCount >= self.serverCount
+        return self.serverCount > 0 && self.hiddenCount >= self.serverCount
+    }
+
+    /// Every unseen mention is at or below the mark.
+    public var hidesMentions: Bool {
+        return self.hiddenMentionCount > 0 && self.hiddenMentionCount >= self.mentionCount
+    }
+
+    /// Every unseen reaction is at or below the mark.
+    public var hidesReactions: Bool {
+        return self.hiddenReactionCount > 0 && self.hiddenReactionCount >= self.reactionCount
     }
 
     /// `combinedState` as the UI shows it: read up to the mark. Nil when nothing changes (the server read reached the
@@ -185,22 +223,38 @@ private func tghubApplyHiddenRead(_ combinedState: CombinedPeerReadState, mark: 
     return CombinedPeerReadState(states: states)
 }
 
-/// What the UI hides now, for every chat with a mark. Empty while "Hide read on my side" or "Don't read messages" is off.
+/// What the UI hides now, for every chat, topic and thread with a mark. Empty while "Hide read on my side" or "Don't read
+/// messages" is off.
 public struct TGHubHiddenReadState: Equatable {
     public static let empty = TGHubHiddenReadState(peers: [:])
 
+    /// The chats. A forum is one too: its row reads as read when every unmuted unread topic the chat list looks at is.
     public let peers: [PeerId: TGHubHiddenReadPeer]
+    /// The forum topics and the comment (reply) threads.
+    public let threads: [TGHubReadMarkKey: TGHubHiddenReadPeer]
+    /// The channel posts whose comments are all at or below the mark, with the mark: the post's id in its channel.
+    public let commentMarks: [MessageId: Int32]
 
-    public init(peers: [PeerId: TGHubHiddenReadPeer]) {
+    public init(peers: [PeerId: TGHubHiddenReadPeer], threads: [TGHubReadMarkKey: TGHubHiddenReadPeer] = [:], commentMarks: [MessageId: Int32] = [:]) {
         self.peers = peers
+        self.threads = threads
+        self.commentMarks = commentMarks
     }
 
     public var isEmpty: Bool {
-        return self.peers.isEmpty
+        return self.peers.isEmpty && self.threads.isEmpty && self.commentMarks.isEmpty
     }
 
     public func isFullyHidden(peerId: PeerId) -> Bool {
         return self.peers[peerId]?.isFullyHidden ?? false
+    }
+
+    private func entry(peerId: PeerId, threadId: Int64?) -> TGHubHiddenReadPeer? {
+        if let threadId {
+            return self.threads[TGHubReadMarkKey(peerId: peerId, threadId: threadId)]
+        } else {
+            return self.peers[peerId]
+        }
     }
 
     /// A chat's unread count as the UI shows it.
@@ -219,9 +273,37 @@ public struct TGHubHiddenReadState: Equatable {
         return max(0, count - peer.hiddenCount)
     }
 
+    /// A topic's or comment thread's unread count as the UI shows it: not more than what lies after the mark.
+    public func unreadCount(peerId: PeerId, threadId: Int64, count: Int32) -> Int32 {
+        guard let thread = self.threads[TGHubReadMarkKey(peerId: peerId, threadId: threadId)], let visibleUnreadCount = thread.visibleUnreadCount else {
+            return count
+        }
+        return max(0, min(count, visibleUnreadCount))
+    }
+
+    /// A chat's or topic's unseen mention and reaction counts as the UI shows them: without those at or below the mark.
+    public func unseenCounts(peerId: PeerId, threadId: Int64?, mentionCount: Int32, reactionCount: Int32) -> (mentionCount: Int32, reactionCount: Int32) {
+        guard let entry = self.entry(peerId: peerId, threadId: threadId) else {
+            return (mentionCount, reactionCount)
+        }
+        return (max(0, mentionCount - entry.hiddenMentionCount), max(0, reactionCount - entry.hiddenReactionCount))
+    }
+
+    /// Whether the comments of a channel post, whose newest comment is `maxMessageId`, are all at or below the mark.
+    public func areCommentsSeen(postId: MessageId, maxMessageId: Int32) -> Bool {
+        guard let mark = self.commentMarks[postId] else {
+            return false
+        }
+        return mark >= maxMessageId
+    }
+
     /// A chat's read counters as the UI shows them.
     public func readCounters(peerId: PeerId, _ readCounters: EnginePeerReadCounters) -> EnginePeerReadCounters {
-        guard let peer = self.peers[peerId], let state = readCounters._asReadCounters(), let updatedState = peer.apply(state) else {
+        return self.readCounters(entry: self.peers[peerId], readCounters)
+    }
+
+    private func readCounters(entry: TGHubHiddenReadPeer?, _ readCounters: EnginePeerReadCounters) -> EnginePeerReadCounters {
+        guard let entry, let state = readCounters._asReadCounters(), let updatedState = entry.apply(state) else {
             return readCounters
         }
         return EnginePeerReadCounters(state: updatedState, isMuted: readCounters.isMuted)
@@ -258,22 +340,54 @@ public struct TGHubHiddenReadState: Equatable {
         return EngineTotalReadCounters(state: self.totalUnreadState(counters._asCounters(), groupId: .root))
     }
 
-    /// A chat list page as the UI shows it: chat rows and the archive row.
+    /// A topic of a forum's row as the UI shows it: read when everything unread in it is at or below the mark.
+    private func forumTopicData(peerId: PeerId, _ data: EngineChatList.ForumTopicData) -> EngineChatList.ForumTopicData {
+        guard data.isUnread, self.threads[TGHubReadMarkKey(peerId: peerId, threadId: data.id)]?.isFullyHidden == true else {
+            return data
+        }
+        return EngineChatList.ForumTopicData(id: data.id, title: data.title, iconFileId: data.iconFileId, iconColor: data.iconColor, maxOutgoingReadMessageId: data.maxOutgoingReadMessageId, isUnread: false, threadPeer: data.threadPeer)
+    }
+
+    /// A chat list page as the UI shows it: chat rows, the rows of a forum's topics and the archive row.
     public func chatList(_ list: EngineChatList) -> EngineChatList {
-        if self.peers.isEmpty {
+        if self.peers.isEmpty && self.threads.isEmpty {
             return list
         }
         var changed = false
         let items = list.items.map { item -> EngineChatList.Item in
-            guard case let .chatList(peerId) = item.id, let readCounters = item.readCounters else {
-                return item
+            let entry: TGHubHiddenReadPeer?
+            let peerId = item.renderedPeer.peerId
+            switch item.id {
+            case let .chatList(chatPeerId):
+                entry = self.peers[chatPeerId]
+            case let .forum(threadId):
+                entry = self.threads[TGHubReadMarkKey(peerId: peerId, threadId: threadId)]
             }
-            let updatedReadCounters = self.readCounters(peerId: peerId, readCounters)
-            if updatedReadCounters == readCounters {
+            var updatedReadCounters = item.readCounters
+            if let readCounters = item.readCounters {
+                updatedReadCounters = self.readCounters(entry: entry, readCounters)
+            }
+            let hasUnseenMentions = item.hasUnseenMentions && !(entry?.hidesMentions ?? false)
+            let hasUnseenReactions = item.hasUnseenReactions && !(entry?.hidesReactions ?? false)
+            var forumTopicData = item.forumTopicData
+            if let data = item.forumTopicData {
+                forumTopicData = self.forumTopicData(peerId: peerId, data)
+            }
+            let topForumTopicItems = item.topForumTopicItems.map { self.forumTopicData(peerId: peerId, $0) }
+            var topicsChanged = forumTopicData !== item.forumTopicData
+            if !topicsChanged {
+                for index in 0 ..< min(topForumTopicItems.count, item.topForumTopicItems.count) {
+                    if topForumTopicItems[index] !== item.topForumTopicItems[index] {
+                        topicsChanged = true
+                        break
+                    }
+                }
+            }
+            if updatedReadCounters == item.readCounters && hasUnseenMentions == item.hasUnseenMentions && hasUnseenReactions == item.hasUnseenReactions && !topicsChanged {
                 return item
             }
             changed = true
-            return item.tghubWithReadCounters(updatedReadCounters)
+            return item.tghubWith(readCounters: updatedReadCounters, hasUnseenMentions: hasUnseenMentions, hasUnseenReactions: hasUnseenReactions, forumTopicData: forumTopicData, topForumTopicItems: topForumTopicItems)
         }
         let groupItems = list.groupItems.map { groupItem -> EngineChatList.GroupItem in
             let groupId = groupItem.id._asGroup()
@@ -314,7 +428,7 @@ public struct TGHubHiddenReadState: Equatable {
 }
 
 extension EngineChatList.Item {
-    func tghubWithReadCounters(_ readCounters: EnginePeerReadCounters) -> EngineChatList.Item {
+    func tghubWith(readCounters: EnginePeerReadCounters?, hasUnseenMentions: Bool, hasUnseenReactions: Bool, forumTopicData: EngineChatList.ForumTopicData?, topForumTopicItems: [EngineChatList.ForumTopicData]) -> EngineChatList.Item {
         return EngineChatList.Item(
             id: self.id,
             index: self.index,
@@ -325,11 +439,11 @@ extension EngineChatList.Item {
             threadData: self.threadData,
             renderedPeer: self.renderedPeer,
             presence: self.presence,
-            hasUnseenMentions: self.hasUnseenMentions,
-            hasUnseenReactions: self.hasUnseenReactions,
+            hasUnseenMentions: hasUnseenMentions,
+            hasUnseenReactions: hasUnseenReactions,
             hasUnseenPollVotes: self.hasUnseenPollVotes,
-            forumTopicData: self.forumTopicData,
-            topForumTopicItems: self.topForumTopicItems,
+            forumTopicData: forumTopicData,
+            topForumTopicItems: topForumTopicItems,
             hasFailed: self.hasFailed,
             isContact: self.isContact,
             autoremoveTimeout: self.autoremoveTimeout,
@@ -450,24 +564,229 @@ private func tghubHiddenReadCount(transaction: Transaction, peer: Peer, mark: In
     return TGHubHiddenReadCount(maxIncomingReadId: maxIncomingReadId, serverCount: serverCount, hiddenCount: hiddenCount, state: state)
 }
 
-private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMarks, summaryTags: (Peer, Bool) -> PeerSummaryCounterTags) -> TGHubHiddenReadState {
+/// A topic's or thread's incoming messages after the mark, counted from the stored thread. Nil when that cannot be told
+/// (the newest message is unknown, a hole lies after the mark, the thread is too long to count): then nothing is hidden,
+/// unless the newest message itself is at or below the mark.
+private func tghubThreadVisibleUnreadCount(transaction: Transaction, peerId: PeerId, threadId: Int64, mark: Int32) -> Int32? {
+    guard let top = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])) else {
+        return nil
+    }
+    if top.id.id <= mark {
+        return 0
+    }
+    let range: ClosedRange<Int32> = (mark + 1) ... top.id.id
+    if !transaction.getHoles(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, in: range).isEmpty {
+        return nil
+    }
+    let limit = 300
+    let messages = tghubThreadMessages(transaction: transaction, peerId: peerId, threadId: threadId, limit: limit)
+    var count: Int32 = 0
+    var reachedMark = false
+    for message in messages {
+        if message.id.id > mark {
+            if !message.flags.intersection(.IsIncomingMask).isEmpty {
+                count += 1
+            }
+        } else {
+            reachedMark = true
+        }
+    }
+    if !reachedMark && messages.count >= limit {
+        return nil
+    }
+    return count
+}
+
+/// A thread's stored messages, newest first.
+private func tghubThreadMessages(transaction: Transaction, peerId: PeerId, threadId: Int64, limit: Int) -> [Message] {
+    return transaction.getMessagesWithThreadId(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, from: MessageIndex.upperBound(peerId: peerId, namespace: Namespaces.Message.Cloud), includeFrom: true, to: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: limit)
+}
+
+/// What the mark hides in a forum topic now. Nil when it hides nothing.
+private func tghubHiddenThreadReadCount(transaction: Transaction, peerId: PeerId, threadId: Int64, mark: Int32) -> TGHubHiddenReadCount? {
+    guard let data = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) else {
+        return nil
+    }
+    let combinedState = CombinedPeerReadState(states: [(Namespaces.Message.Cloud, .idBased(maxIncomingReadId: data.maxIncomingReadId, maxOutgoingReadId: data.maxOutgoingReadId, maxKnownId: data.maxKnownMessageId, count: data.incomingUnreadCount, markedUnread: data.isMarkedUnread))])
+    var serverCount: Int32 = 0
+    var hiddenCount: Int32 = 0
+    guard let state = tghubApplyHiddenRead(combinedState, mark: mark, hiddenCount: { count in
+        serverCount = count
+        let visibleCount = tghubThreadVisibleUnreadCount(transaction: transaction, peerId: peerId, threadId: threadId, mark: mark) ?? count
+        hiddenCount = count - min(count, visibleCount)
+        return hiddenCount
+    }) else {
+        return nil
+    }
+    return TGHubHiddenReadCount(maxIncomingReadId: data.maxIncomingReadId, serverCount: serverCount, hiddenCount: hiddenCount, state: state)
+}
+
+/// How many unseen mentions or reactions a counter key holds, and how many of its known members `isHidden` takes out.
+/// Members it does not know of (a hole, too many) count as visible.
+private func tghubCounterHiddenCount(transaction: Transaction, peerId: PeerId, threadId: Int64?, kind: MessageCounterKind, isHidden: (MessageId.Id) -> Bool) -> (count: Int32, hidden: Int32) {
+    let key = MessageCounterKey(peerId: peerId, threadId: threadId, kind: kind)
+    guard let stats = transaction.getMessageCounterStats(key), stats.count > 0, stats.knownMembers > 0 else {
+        return (0, 0)
+    }
+    var hidden: Int32 = 0
+    for id in transaction.getMessageCounterMembers(key, from: 0, limit: 200) {
+        if isHidden(id) {
+            hidden += 1
+        }
+    }
+    return (stats.count, min(hidden, stats.count))
+}
+
+/// Whether the chat's unread count is a count of its topics (a forum shown as a topic list), as the chat list takes it.
+private func tghubIsThreadBasedPeer(transaction: Transaction, seedConfiguration: SeedConfiguration, peer: Peer) -> Bool {
+    let associatedPeer = peer.associatedPeerId.flatMap({ transaction.getPeer($0) })
+    if !seedConfiguration.peerSummaryIsThreadBased(peer, associatedPeer).value {
+        return false
+    }
+    if let cachedData = transaction.getPeerCachedData(peerId: peer.id), seedConfiguration.decodeDisplayPeerAsRegularChat(cachedData) {
+        return false
+    }
+    return true
+}
+
+private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMarks, seedConfiguration: SeedConfiguration) -> TGHubHiddenReadState {
     var peers: [PeerId: TGHubHiddenReadPeer] = [:]
+    var threads: [TGHubReadMarkKey: TGHubHiddenReadPeer] = [:]
+    var commentMarks: [MessageId: Int32] = [:]
     let globalSettings = transaction.getGlobalNotificationSettings()
+    let summaryTags = seedConfiguration.peerSummaryCounterTags
+
+    // The chats. A forum's own mark means nothing: its topics' do.
     for peerId in marks.chatPeerIds {
-        guard let mark = marks.mark(peerId: peerId, threadId: nil), let peer = transaction.getPeer(peerId), let count = tghubHiddenReadCount(transaction: transaction, peer: peer, mark: mark) else {
+        guard let mark = marks.mark(peerId: peerId, threadId: nil), let peer = transaction.getPeer(peerId) else {
+            continue
+        }
+        if let channel = peer as? TelegramChannel, channel.isForumOrMonoForum {
+            continue
+        }
+        let count = tghubHiddenReadCount(transaction: transaction, peer: peer, mark: mark)
+        let mentions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .mention, isHidden: { $0 <= mark })
+        let reactions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .reaction, isHidden: { $0 <= mark })
+        if count == nil && mentions.hidden == 0 && reactions.hidden == 0 {
             continue
         }
         peers[peerId] = TGHubHiddenReadPeer(
             mark: mark,
-            maxIncomingReadId: count.maxIncomingReadId,
-            serverCount: count.serverCount,
-            hiddenCount: count.hiddenCount,
+            maxIncomingReadId: count?.maxIncomingReadId ?? 0,
+            serverCount: count?.serverCount ?? 0,
+            hiddenCount: count?.hiddenCount ?? 0,
             groupId: transaction.getPeerChatListIndex(peerId)?.0,
             summaryTags: summaryTags(peer, transaction.isPeerContact(peerId: peerId)),
-            isRemovedFromTotalUnreadCount: resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalSettings, peer: peer, peerSettings: transaction.getPeerNotificationSettings(id: peerId))
+            isRemovedFromTotalUnreadCount: resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalSettings, peer: peer, peerSettings: transaction.getPeerNotificationSettings(id: peerId)),
+            mentionCount: mentions.count,
+            hiddenMentionCount: mentions.hidden,
+            reactionCount: reactions.count,
+            hiddenReactionCount: reactions.hidden
         )
     }
-    return TGHubHiddenReadState(peers: peers)
+
+    // The forum topics and the comment threads.
+    var forumPeerIds: [PeerId] = []
+    for key in marks.keys {
+        guard let threadId = key.threadId, let mark = marks.marks[key], let peer = transaction.getPeer(key.peerId) else {
+            continue
+        }
+        if let channel = peer as? TelegramChannel, channel.isForumOrMonoForum {
+            if !forumPeerIds.contains(key.peerId) {
+                forumPeerIds.append(key.peerId)
+            }
+            let count = tghubHiddenThreadReadCount(transaction: transaction, peerId: key.peerId, threadId: threadId, mark: mark)
+            let mentions = tghubCounterHiddenCount(transaction: transaction, peerId: key.peerId, threadId: threadId, kind: .mention, isHidden: { $0 <= mark })
+            let reactions = tghubCounterHiddenCount(transaction: transaction, peerId: key.peerId, threadId: threadId, kind: .reaction, isHidden: { $0 <= mark })
+            if count == nil && mentions.hidden == 0 && reactions.hidden == 0 {
+                continue
+            }
+            threads[key] = TGHubHiddenReadPeer(
+                mark: mark,
+                maxIncomingReadId: count?.maxIncomingReadId ?? 0,
+                serverCount: count?.serverCount ?? 0,
+                hiddenCount: count?.hiddenCount ?? 0,
+                groupId: nil,
+                summaryTags: PeerSummaryCounterTags(rawValue: 0),
+                isRemovedFromTotalUnreadCount: false,
+                visibleUnreadCount: tghubThreadVisibleUnreadCount(transaction: transaction, peerId: key.peerId, threadId: threadId, mark: mark),
+                mentionCount: mentions.count,
+                hiddenMentionCount: mentions.hidden,
+                reactionCount: reactions.count,
+                hiddenReactionCount: reactions.hidden
+            )
+        } else {
+            // A reply thread: a channel post's comments or a group's thread.
+            threads[key] = TGHubHiddenReadPeer(
+                mark: mark,
+                maxIncomingReadId: 0,
+                serverCount: 0,
+                hiddenCount: 0,
+                groupId: nil,
+                summaryTags: PeerSummaryCounterTags(rawValue: 0),
+                isRemovedFromTotalUnreadCount: false,
+                visibleUnreadCount: tghubThreadVisibleUnreadCount(transaction: transaction, peerId: key.peerId, threadId: threadId, mark: mark)
+            )
+            // The channel post the thread belongs to, found by its root in the discussion group.
+            if let root = transaction.getMessage(MessageId(peerId: key.peerId, namespace: Namespaces.Message.Cloud, id: Int32(clamping: threadId))) {
+                for attribute in root.attributes {
+                    if let attribute = attribute as? SourceReferenceMessageAttribute {
+                        commentMarks[attribute.messageId] = mark
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    // A forum shown as a topic list counts as one unread chat when one of the newest topics, which the chat list looks
+    // at, is unread and not muted: it reads as read when every such topic does.
+    for peerId in forumPeerIds {
+        guard let peer = transaction.getPeer(peerId), tghubIsThreadBasedPeer(transaction: transaction, seedConfiguration: seedConfiguration, peer: peer) else {
+            continue
+        }
+        var unreadTopicCount = 0
+        var visibleTopicCount = 0
+        for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: 20) {
+            if item.info.summary.totalUnreadCount > 0 && item.info.summary.mutedUntil == nil {
+                unreadTopicCount += 1
+                if threads[TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)]?.isFullyHidden != true {
+                    visibleTopicCount += 1
+                }
+            }
+        }
+        let isFullyHidden = unreadTopicCount > 0 && visibleTopicCount == 0
+        // The forum's own counters hold the mentions and reactions of all its topics.
+        let isHidden: (MessageId.Id) -> Bool = { id in
+            guard let message = transaction.getMessage(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id)), let threadId = message.threadId, let mark = marks.mark(peerId: peerId, threadId: threadId) else {
+                return false
+            }
+            return id <= mark
+        }
+        let mentions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .mention, isHidden: isHidden)
+        let reactions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .reaction, isHidden: isHidden)
+        if !isFullyHidden && mentions.hidden == 0 && reactions.hidden == 0 {
+            continue
+        }
+        var peerMark: Int32 = 0
+        for key in marks.keys where key.peerId == peerId && key.threadId != nil {
+            peerMark = max(peerMark, marks.marks[key] ?? 0)
+        }
+        peers[peerId] = TGHubHiddenReadPeer(
+            mark: peerMark,
+            maxIncomingReadId: 0,
+            serverCount: isFullyHidden ? 1 : 0,
+            hiddenCount: isFullyHidden ? 1 : 0,
+            groupId: transaction.getPeerChatListIndex(peerId)?.0,
+            summaryTags: summaryTags(peer, transaction.isPeerContact(peerId: peerId)),
+            isRemovedFromTotalUnreadCount: resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalSettings, peer: peer, peerSettings: transaction.getPeerNotificationSettings(id: peerId)),
+            mentionCount: mentions.count,
+            hiddenMentionCount: mentions.hidden,
+            reactionCount: reactions.count,
+            hiddenReactionCount: reactions.hidden
+        )
+    }
+    return TGHubHiddenReadState(peers: peers, threads: threads, commentMarks: commentMarks)
 }
 
 /// The marks of the chats whose reads are held back now, which are the ones it hides: with "Don't read messages",
@@ -486,6 +805,64 @@ private func tghubHeldReadMarks(ghost: PreferencesEntry?, exceptions: Preference
     return result
 }
 
+private func tghubCurrentHeldReadMarks(transaction: Transaction) -> TGHubReadMarks? {
+    return tghubHeldReadMarks(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account), marks: transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account))
+}
+
+/// The first unseen mention or reaction of a counter key that "Hide read on my side" leaves visible.
+enum TGHubVisibleCounterMember {
+    /// Nothing of the key is hidden: the jump goes as upstream's.
+    case notHidden
+    /// Every member is hidden.
+    case allHidden
+    /// It cannot be told (a hole, too many members): the jump goes as upstream's.
+    case unknown
+    /// The first visible member. A hole above `holesFloor` and below it may hide an earlier one.
+    case member(id: MessageId.Id, holesFloor: MessageId.Id)
+}
+
+/// The key's first unseen member after what the mark hides, for the jump buttons. Reads the held marks itself: no
+/// marks held, nothing hidden.
+func tghubFirstVisibleCounterMember(transaction: Transaction, key: MessageCounterKey) -> TGHubVisibleCounterMember {
+    guard let marks = tghubCurrentHeldReadMarks(transaction: transaction), let peer = transaction.getPeer(key.peerId) else {
+        return .notHidden
+    }
+    var holesFloor: MessageId.Id = 0
+    let isHidden: (MessageId.Id) -> Bool
+    if key.threadId == nil, let channel = peer as? TelegramChannel, channel.isForumOrMonoForum {
+        // A forum's own key holds the members of all its topics, each hidden by its own topic's mark.
+        if !marks.keys.contains(where: { $0.peerId == key.peerId && $0.threadId != nil }) {
+            return .notHidden
+        }
+        let peerId = key.peerId
+        isHidden = { id in
+            guard let message = transaction.getMessage(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id)), let threadId = message.threadId, let mark = marks.mark(peerId: peerId, threadId: threadId) else {
+                return false
+            }
+            return id <= mark
+        }
+    } else {
+        guard let mark = marks.mark(peerId: key.peerId, threadId: key.threadId) else {
+            return .notHidden
+        }
+        holesFloor = mark
+        isHidden = { id in
+            return id <= mark
+        }
+    }
+    let limit = 300
+    let members = transaction.getMessageCounterMembers(key, from: 0, limit: limit)
+    for id in members {
+        if !isHidden(id) {
+            return .member(id: id, holesFloor: holesFloor)
+        }
+    }
+    if members.count >= limit || !transaction.getMessageCounterHoles(key).isEmpty {
+        return .unknown
+    }
+    return .allHidden
+}
+
 /// A chat list group's totals without what "Hide read on my side" hides, read inside a transaction: for the
 /// notification service's app badge, which has no running account.
 public func tghubVisibleTotalUnreadState(postbox: Postbox, transaction: Transaction, groupId: PeerGroupId) -> ChatListTotalUnreadState {
@@ -493,7 +870,7 @@ public func tghubVisibleTotalUnreadState(postbox: Postbox, transaction: Transact
     guard let marks = tghubHeldReadMarks(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account), marks: transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)) else {
         return state
     }
-    return tghubComputeHiddenRead(transaction: transaction, marks: marks, summaryTags: postbox.seedConfiguration.peerSummaryCounterTags).totalUnreadState(state, groupId: groupId)
+    return tghubComputeHiddenRead(transaction: transaction, marks: marks, seedConfiguration: postbox.seedConfiguration).totalUnreadState(state, groupId: groupId)
 }
 
 /// Raises a mark inside a transaction and drops the marks the server's own read has reached.
@@ -547,7 +924,7 @@ public final class TGHubReadMarksContext {
 
         let currentHiddenReadValue = self.currentHiddenReadValue
         let hiddenReadPromise = self.hiddenReadPromise
-        let summaryTags = postbox.seedConfiguration.peerSummaryCounterTags
+        let seedConfiguration = postbox.seedConfiguration
         let hiddenRead: Signal<TGHubHiddenReadState, NoError> = postbox.preferencesView(keys: [TGHubGhostModeKeys.account, TGHubChatExceptionsKeys.account, TGHubReadMarksKeys.account])
         |> map { view -> TGHubReadMarks? in
             return tghubHeldReadMarks(ghost: view.values[TGHubGhostModeKeys.account], exceptions: view.values[TGHubChatExceptionsKeys.account], marks: view.values[TGHubReadMarksKeys.account])
@@ -558,20 +935,50 @@ public final class TGHubReadMarksContext {
                 return .single(.empty)
             }
             let peerIds = marks.chatPeerIds
-            if peerIds.isEmpty {
+            let threadKeys = marks.keys.filter { $0.threadId != nil }
+            if peerIds.isEmpty && threadKeys.isEmpty {
                 return .single(.empty)
             }
-            // Recounted whenever one of these chats' read state or count, its notification settings or the global
-            // ones change.
-            let keys: [PostboxViewKey] = [
-                .unreadCounts(items: peerIds.map { UnreadMessageCountsItem.peer(id: $0, handleThreads: false) }),
-                .peerNotificationSettings(peerIds: Set(peerIds)),
-                .preferences(keys: Set([PreferencesKeys.globalNotifications]))
+            // The peers whose topics have marks: their unread count is a count of topics.
+            var threadPeerIds = Set<PeerId>()
+            for key in threadKeys {
+                threadPeerIds.insert(key.peerId)
+            }
+            var counterKeys = Set<MessageCounterKey>()
+            for peerId in Set(peerIds).union(threadPeerIds) {
+                counterKeys.insert(MessageCounterKey(peerId: peerId, threadId: nil, kind: .mention))
+                counterKeys.insert(MessageCounterKey(peerId: peerId, threadId: nil, kind: .reaction))
+            }
+            for key in threadKeys {
+                counterKeys.insert(MessageCounterKey(peerId: key.peerId, threadId: key.threadId, kind: .mention))
+                counterKeys.insert(MessageCounterKey(peerId: key.peerId, threadId: key.threadId, kind: .reaction))
+            }
+            // Recounted whenever one of these chats' read state or count, one of these topics' or threads' read state
+            // or newest message, their unseen mentions and reactions, their notification settings or the global ones
+            // change.
+            var unreadCountItems: [UnreadMessageCountsItem] = []
+            for peerId in peerIds {
+                unreadCountItems.append(UnreadMessageCountsItem.peer(id: peerId, handleThreads: false))
+            }
+            for peerId in threadPeerIds {
+                unreadCountItems.append(UnreadMessageCountsItem.peer(id: peerId, handleThreads: true))
+            }
+            var keys: [PostboxViewKey] = [
+                .unreadCounts(items: unreadCountItems),
+                .peerNotificationSettings(peerIds: Set(peerIds).union(threadPeerIds)),
+                .preferences(keys: Set([PreferencesKeys.globalNotifications])),
+                .messageCounterStats(keys: counterKeys)
             ]
+            for key in threadKeys {
+                if let threadId = key.threadId {
+                    keys.append(.messageHistoryThreadInfo(peerId: key.peerId, threadId: threadId))
+                    keys.append(.messageHistoryThreadHoles(peerId: key.peerId, threadId: threadId, namespace: Namespaces.Message.Cloud))
+                }
+            }
             return postbox.combinedView(keys: keys)
             |> mapToSignal { _ -> Signal<TGHubHiddenReadState, NoError> in
                 return postbox.transaction { transaction -> TGHubHiddenReadState in
-                    return tghubComputeHiddenRead(transaction: transaction, marks: marks, summaryTags: summaryTags)
+                    return tghubComputeHiddenRead(transaction: transaction, marks: marks, seedConfiguration: seedConfiguration)
                 }
             }
         }
@@ -674,5 +1081,55 @@ public final class TGHubReadMarksContext {
             }
             return TGHubHiddenReadHistoryAnchor(index: index, readStates: .peer([peerId: count.state]))
         })
+    }
+
+    /// Where a forum topic's history opens while the mark hides some of its unread messages, with the read state to draw
+    /// it with. Nil when nothing is hidden: the history opens as upstream's.
+    public func historyAnchor(peerId: PeerId, threadId: Int64) -> Signal<TGHubHiddenReadHistoryAnchor?, NoError> {
+        return self.postbox.transaction(userInteractive: true, { transaction -> TGHubHiddenReadHistoryAnchor? in
+            guard let mark = tghubCurrentHeldReadMarks(transaction: transaction)?.mark(peerId: peerId, threadId: threadId) else {
+                return nil
+            }
+            guard let count = tghubHiddenThreadReadCount(transaction: transaction, peerId: peerId, threadId: threadId, mark: mark) else {
+                return nil
+            }
+            let index: MessageHistoryAnchorIndex
+            if count.hiddenCount < count.serverCount {
+                // At the newest stored message of the topic up to the mark.
+                guard let message = tghubThreadMessages(transaction: transaction, peerId: peerId, threadId: threadId, limit: 300).first(where: { $0.id.id <= mark }) else {
+                    return nil
+                }
+                index = .message(message.index)
+            } else {
+                // Everything is hidden: as a read topic, at the bottom.
+                index = .upperBound
+            }
+            return TGHubHiddenReadHistoryAnchor(index: index, readStates: .peer([peerId: count.state]))
+        })
+    }
+
+    /// `chatLocationInput` of a comment thread as the history opens it while the mark hides some of its unread comments:
+    /// the thread's read edge is raised to the mark, so the history opens there and the "Unread messages" separator
+    /// follows it. Any other input, and a thread without a mark, come back as they are.
+    public func hidingRead(chatLocationInput: ChatLocationInput) -> Signal<ChatLocationInput, NoError> {
+        guard case let .thread(peerId, threadId, data) = chatLocationInput else {
+            return .single(chatLocationInput)
+        }
+        return self.postbox.transaction(userInteractive: true, { transaction -> Int32? in
+            return tghubCurrentHeldReadMarks(transaction: transaction)?.mark(peerId: peerId, threadId: threadId)
+        })
+        |> map { mark -> ChatLocationInput in
+            guard let mark else {
+                return chatLocationInput
+            }
+            let raisedData = data
+            |> map { input -> MessageHistoryViewExternalInput in
+                if let current = input.maxReadIncomingMessageId, current.id >= mark {
+                    return input
+                }
+                return MessageHistoryViewExternalInput(content: input.content, maxReadIncomingMessageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: mark), maxReadOutgoingMessageId: input.maxReadOutgoingMessageId)
+            }
+            return .thread(peerId: peerId, threadId: threadId, data: raisedData)
+        }
     }
 }

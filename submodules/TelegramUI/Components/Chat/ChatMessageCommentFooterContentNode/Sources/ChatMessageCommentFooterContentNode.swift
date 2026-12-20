@@ -168,6 +168,10 @@ public final class ChatMessageCommentFooterContentNode: ChatMessageBubbleContent
                         if let maxMessageId = attribute.maxMessageId, let maxReadMessageId = attribute.maxReadMessageId {
                             hasUnseenReplies = maxMessageId > maxReadMessageId
                         }
+                        // TGHub Ghost Mode v1.1: comments up to the mark of "Hide read on my side" read as seen.
+                        if hasUnseenReplies, let maxMessageId = attribute.maxMessageId, item.context.account.tghubGhostMode.readMarks.currentHiddenRead.areCommentsSeen(postId: item.message.id, maxMessageId: maxMessageId) {
+                            hasUnseenReplies = false
+                        }
                     }
                 }
                 

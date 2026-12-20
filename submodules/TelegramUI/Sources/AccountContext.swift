@@ -835,10 +835,14 @@ public final class AccountContextImpl: AccountContext {
             }
         case let .replyThread(data):
             if data.isForumPost {
-                return self.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.ThreadInfo(peerId: data.peerId, threadId: data.threadId))
-                |> map { threadData -> Int in
+                // TGHub Ghost Mode v1.1: the topic's count without what "Hide read on my side" hides.
+                return combineLatest(
+                    self.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.ThreadInfo(peerId: data.peerId, threadId: data.threadId)),
+                    self.account.tghubGhostMode.readMarks.hiddenRead
+                )
+                |> map { threadData, tghubHiddenRead -> Int in
                     if let threadData {
-                        return Int(threadData.incomingUnreadCount)
+                        return Int(tghubHiddenRead.unreadCount(peerId: data.peerId, threadId: data.threadId, count: threadData.incomingUnreadCount))
                     } else {
                         return 0
                     }
@@ -847,7 +851,14 @@ public final class AccountContextImpl: AccountContext {
                 return .single(0)
             } else {
                 let context = chatLocationContext(holder: contextHolder, account: self.account, data: data)
-                return context.unreadCount
+                // TGHub Ghost Mode v1.1: the thread's count without what "Hide read on my side" hides.
+                return combineLatest(
+                    context.unreadCount,
+                    self.account.tghubGhostMode.readMarks.hiddenRead
+                )
+                |> map { count, tghubHiddenRead -> Int in
+                    return Int(tghubHiddenRead.unreadCount(peerId: data.peerId, threadId: data.threadId, count: Int32(clamping: count)))
+                }
             }
         case .customChatContents:
             return .single(0)

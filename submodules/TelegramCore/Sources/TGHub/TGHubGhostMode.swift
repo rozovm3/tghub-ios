@@ -370,6 +370,12 @@ public struct TGHubStrings {
     public func messagesCount(_ count: Int) -> String { return self.pick("Сообщений: \(count)", "Messages: \(count)") }
     public var deletedMessages: String { return self.pick("Удалённые сообщения", "Deleted messages") }
     public var deletedMessagesEmpty: String { return self.pick("В этом чате нет сохранённых удалённых сообщений.", "No deleted messages kept in this chat.") }
+    public var kindTextAndVersions: String { return self.pick("Текст и версии изменений", "Text and edit versions") }
+    public var storageTabPrivate: String { return self.pick("Личные", "Private") }
+    public var storageTabGroups: String { return self.pick("Группы", "Groups") }
+    public var storageTabChannels: String { return self.pick("Каналы", "Channels") }
+    public var storageTotalTitle: String { return self.pick("Всего сохранено", "Total kept") }
+    public var storageNoChatsInTab: String { return self.pick("В этой вкладке ничего не сохранено.", "Nothing is kept in this tab.") }
     public var deletedMessagesNotFound: String { return self.pick("Ничего не найдено.", "Nothing found.") }
     public var search: String { return self.pick("Поиск", "Search") }
     public var clearDeleted: String { return self.pick("Очистить удалённые", "Clear deleted") }

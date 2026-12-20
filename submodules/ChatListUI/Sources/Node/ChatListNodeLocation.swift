@@ -446,6 +446,10 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             isFirst = false
             return ChatListNodeViewUpdate(list: list, type: type, scrollPosition: nil)
         }
+        // TGHub Ghost Mode v1.1: the topics' rows as "Hide read on my side" shows them.
+        |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
+            return tghubChatListNodeViewUpdateHidingRead(account: account, update: update)
+        }
     case let .savedMessagesChats(peerId):
         let viewKey: PostboxViewKey = .savedMessagesIndex(peerId: peerId)
         let interfaceStateKey: PostboxViewKey = .chatInterfaceState(peerId: peerId)

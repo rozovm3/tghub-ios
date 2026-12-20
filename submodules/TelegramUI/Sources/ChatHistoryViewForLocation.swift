@@ -122,6 +122,26 @@ func chatHistoryViewForLocation(
                             return account.viewTracker.aroundMessageOfInterestHistoryViewForLocation(chatLocationInput, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, trackHoles: trackHoles, tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, additionalData: additionalData, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
                         }
                     }
+                } else if tag == nil, case let .replyThread(message) = chatLocation, message.isForumPost {
+                    // TGHub Ghost Mode v1.1: a topic opens after the mark (or as a read topic) while "Hide read on my
+                    // side" hides some of its unread messages.
+                    let chatLocationInput = context.chatLocationInput(for: chatLocation, contextHolder: chatLocationContextHolder)
+                    signal = account.tghubGhostMode.readMarks.historyAnchor(peerId: message.peerId, threadId: message.threadId)
+                    |> mapToSignal { tghubAnchor -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> in
+                        if let tghubAnchor {
+                            return account.viewTracker.aroundMessageHistoryViewForLocation(chatLocationInput, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, index: tghubAnchor.index, anchorIndex: tghubAnchor.index, count: count, trackHoles: trackHoles, fixedCombinedReadStates: tghubAnchor.readStates, tag: nil, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, additionalData: additionalData, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
+                        } else {
+                            return account.viewTracker.aroundMessageOfInterestHistoryViewForLocation(chatLocationInput, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, trackHoles: trackHoles, tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, additionalData: additionalData, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
+                        }
+                    }
+                } else if tag == nil, case let .replyThread(message) = chatLocation, !message.isForumPost {
+                    // TGHub Ghost Mode v1.1: a comment thread opens after the mark while "Hide read on my side" hides
+                    // some of its unread comments: its read edge is raised to the mark.
+                    let chatLocationInput = context.chatLocationInput(for: chatLocation, contextHolder: chatLocationContextHolder)
+                    signal = account.tghubGhostMode.readMarks.hidingRead(chatLocationInput: chatLocationInput)
+                    |> mapToSignal { tghubChatLocationInput -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> in
+                        return account.viewTracker.aroundMessageOfInterestHistoryViewForLocation(tghubChatLocationInput, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, trackHoles: trackHoles, tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, additionalData: additionalData, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
+                    }
                 } else {
                     signal = account.viewTracker.aroundMessageOfInterestHistoryViewForLocation(context.chatLocationInput(for: chatLocation, contextHolder: chatLocationContextHolder), ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, trackHoles: trackHoles, tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, orderStatistics: orderStatistics, additionalData: additionalData, useRootInterfaceStateForThread: useRootInterfaceStateForThread)
                 }

@@ -541,6 +541,24 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             isFirst = false
             return ChatListNodeViewUpdate(list: list, type: type, scrollPosition: nil)
         }
+        // TGHub Ghost Mode v1.1: a channel's direct messages, as "Hide read on my side" shows them to its admin.
+        |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
+            if peerId == accountPeerId {
+                return .single(update)
+            }
+            var isFirstHidden = true
+            return account.tghubGhostMode.readMarks.hiddenRead
+            |> map { hiddenRead -> ChatListNodeViewUpdate in
+                let updatedType: ViewUpdateType
+                if isFirstHidden {
+                    isFirstHidden = false
+                    updatedType = update.type
+                } else {
+                    updatedType = .Generic
+                }
+                return ChatListNodeViewUpdate(list: hiddenRead.monoforumChatList(peerId: peerId, update.list), type: updatedType, scrollPosition: update.scrollPosition)
+            }
+        }
     }
 }
 

@@ -348,6 +348,30 @@ public struct TGHubHiddenReadState: Equatable {
         return EngineChatList.ForumTopicData(id: data.id, title: data.title, iconFileId: data.iconFileId, iconColor: data.iconColor, maxOutgoingReadMessageId: data.maxOutgoingReadMessageId, isUnread: false, threadPeer: data.threadPeer)
     }
 
+    /// A monoforum's list of chats (a channel's direct messages, one row per user, `peerId` the monoforum) as the
+    /// admin sees it: a row reads as read when everything unread in it is at or below its mark.
+    public func monoforumChatList(peerId: PeerId, _ list: EngineChatList) -> EngineChatList {
+        if self.threads.isEmpty {
+            return list
+        }
+        var changed = false
+        let items = list.items.map { item -> EngineChatList.Item in
+            guard case let .chatList(threadPeerId) = item.id, let readCounters = item.readCounters, let entry = self.threads[TGHubReadMarkKey(peerId: peerId, threadId: threadPeerId.toInt64())] else {
+                return item
+            }
+            let updatedReadCounters = self.readCounters(entry: entry, readCounters)
+            if updatedReadCounters == readCounters {
+                return item
+            }
+            changed = true
+            return item.tghubWith(readCounters: updatedReadCounters, hasUnseenMentions: item.hasUnseenMentions, hasUnseenReactions: item.hasUnseenReactions, forumTopicData: item.forumTopicData, topForumTopicItems: item.topForumTopicItems)
+        }
+        if !changed {
+            return list
+        }
+        return EngineChatList(items: items, groupItems: list.groupItems, additionalItems: list.additionalItems, hasEarlier: list.hasEarlier, hasLater: list.hasLater, isLoading: list.isLoading)
+    }
+
     /// A chat list page as the UI shows it: chat rows, the rows of a forum's topics and the archive row.
     public func chatList(_ list: EngineChatList) -> EngineChatList {
         if self.peers.isEmpty && self.threads.isEmpty {
@@ -523,7 +547,25 @@ private func tghubSecretChatVisibleUnreadCount(transaction: Transaction, peerId:
     return min(count, visible)
 }
 
-/// What the mark hides in a chat now. Nil when it hides nothing. Forums and monoforums are left alone (their rows count
+/// Whether a chat reads by its topics: a forum, or a monoforum (a channel's direct messages) seen by the channel's
+/// admin, as a list of chats with users. A user writing to a channel sees its monoforum as one chat, read as a whole.
+private func tghubReadsByTopic(transaction: Transaction, peer: Peer) -> Bool {
+    guard let channel = peer as? TelegramChannel else {
+        return false
+    }
+    if channel.isForum {
+        return true
+    }
+    if channel.isMonoForum {
+        if let linkedId = channel.linkedMonoforumId, let mainChannel = transaction.getPeer(linkedId) as? TelegramChannel {
+            return mainChannel.hasPermission(.manageDirect)
+        }
+        return false
+    }
+    return false
+}
+
+/// What the mark hides in a chat now. Nil when it hides nothing. Chats read by topic are left alone (their rows count
 /// topics).
 private func tghubHiddenReadCount(transaction: Transaction, peer: Peer, mark: Int32) -> TGHubHiddenReadCount? {
     let peerId = peer.id
@@ -540,7 +582,7 @@ private func tghubHiddenReadCount(transaction: Transaction, peer: Peer, mark: In
         }
         return TGHubHiddenReadCount(maxIncomingReadId: secret.maxIncomingReadIndex.timestamp, serverCount: secret.count, hiddenCount: hiddenCount, state: state)
     }
-    if let channel = peer as? TelegramChannel, channel.isForumOrMonoForum {
+    if tghubReadsByTopic(transaction: transaction, peer: peer) {
         return nil
     }
     guard let combinedState = transaction.getCombinedPeerReadState(peerId) else {
@@ -661,7 +703,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
         guard let mark = marks.mark(peerId: peerId, threadId: nil), let peer = transaction.getPeer(peerId) else {
             continue
         }
-        if let channel = peer as? TelegramChannel, channel.isForumOrMonoForum {
+        if tghubReadsByTopic(transaction: transaction, peer: peer) {
             continue
         }
         let count = tghubHiddenReadCount(transaction: transaction, peer: peer, mark: mark)
@@ -829,7 +871,7 @@ func tghubFirstVisibleCounterMember(transaction: Transaction, key: MessageCounte
     }
     var holesFloor: MessageId.Id = 0
     let isHidden: (MessageId.Id) -> Bool
-    if key.threadId == nil, let channel = peer as? TelegramChannel, channel.isForumOrMonoForum {
+    if key.threadId == nil, tghubReadsByTopic(transaction: transaction, peer: peer) {
         // A forum's own key holds the members of all its topics, each hidden by its own topic's mark.
         if !marks.keys.contains(where: { $0.peerId == key.peerId && $0.threadId != nil }) {
             return .notHidden

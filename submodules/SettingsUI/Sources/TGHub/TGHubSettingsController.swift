@@ -9,6 +9,7 @@ import PresentationDataUtils
 import AccountContext
 import AppBundle
 import ContextUI
+import TGHubSyncCore
 
 // TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode, Message history,
 // the app icon.
@@ -50,12 +51,13 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
     case messageHistory(String)
     case appIconHeader(String)
     case appIcon(PresentationTheme, PresentationStrings, [PresentationAppIcon], String?)
+    case syncCore(String)
 
     var section: ItemListSectionId {
         switch self {
         case .ghostMode, .messageHistory:
             return TGHubSettingsSection.ghostMode.rawValue
-        case .appIconHeader, .appIcon:
+        case .appIconHeader, .appIcon, .syncCore:
             return TGHubSettingsSection.appIcon.rawValue
         }
     }
@@ -70,6 +72,8 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
             return 2
         case .appIcon:
             return 3
+        case .syncCore:
+            return 4
         }
     }
 
@@ -92,6 +96,11 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
             return false
         case let .appIcon(lhsTheme, lhsStrings, lhsIcons, lhsCurrent):
             if case let .appIcon(rhsTheme, rhsStrings, rhsIcons, rhsCurrent) = rhs, lhsTheme === rhsTheme, lhsStrings === rhsStrings, lhsIcons == rhsIcons, lhsCurrent == rhsCurrent {
+                return true
+            }
+            return false
+        case let .syncCore(text):
+            if case .syncCore(text) = rhs {
                 return true
             }
             return false
@@ -119,6 +128,8 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
             return ThemeSettingsAppIconItem(theme: theme, strings: strings, systemStyle: .glass, sectionId: self.section, icons: icons, isPremium: true, currentIconName: current, updated: { icon in
                 arguments.selectAppIcon(icon)
             })
+        case let .syncCore(text):
+            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         }
     }
 }
@@ -163,6 +174,7 @@ public func tghubSettingsController(context: AccountContext) -> ViewController {
             entries.append(.appIconHeader(strings.appIcon.uppercased()))
             entries.append(.appIcon(presentationData.theme, presentationData.strings, appIcons, currentAppIconName))
         }
+        entries.append(.syncCore(tghubSyncCoreStatus))
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("TGHub"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, animateChanges: false)
@@ -175,6 +187,18 @@ public func tghubSettingsController(context: AccountContext) -> ViewController {
     }
     return controller
 }
+
+/// TGHub: the TGHub Sync client core (third-party/tghub-sync), for now only its version and a known-answer self-test
+/// of its primitives, run once: "TGHub Sync core 0.1.0 · self-test OK".
+private let tghubSyncCoreStatus: String = {
+    let abi = tgsync_abi_version()
+    if abi != UInt32(TGSYNC_ABI_VERSION) {
+        return "TGHub Sync core: ABI \(abi) != \(TGSYNC_ABI_VERSION)"
+    }
+    let version = String(cString: tgsync_version())
+    let failure = tgsync_selftest()
+    return "TGHub Sync core \(version) · " + (failure == 0 ? "self-test OK" : "self-test failed: \(failure)")
+}()
 
 /// TGHub: "Turn Ghost Mode on/off" for the Settings tab's long-press menu, a quick switch outside the settings
 /// (AyuGram keeps one in its side menu). It does what the "Ghost Mode" switch does: locked options stay.

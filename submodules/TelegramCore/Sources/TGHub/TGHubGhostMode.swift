@@ -382,6 +382,8 @@ public struct TGHubStrings {
     public var clearDeletedConfirmation: String { return self.pick("Удалить все сохранённые удалённые сообщения этого чата? Это нельзя отменить.", "Delete all kept deleted messages of this chat? This cannot be undone.") }
     public var markAsViewed: String { return self.pick("Отметить просмотренным", "Mark as viewed") }
     public var burntMark: String { return self.pick("сгорело", "burnt") }
+    public var keptPhotoTooltip: String { return self.pick("Это фото можно смотреть сколько угодно.", "This photo can be viewed as many times as you like.") }
+    public var keptVideoTooltip: String { return self.pick("Это видео можно смотреть сколько угодно.", "This video can be viewed as many times as you like.") }
 
     // Per-chat exceptions (TGHubChatExceptions.swift).
     public var exceptionSaving: String { return self.pick("Сохранение", "Saving") }

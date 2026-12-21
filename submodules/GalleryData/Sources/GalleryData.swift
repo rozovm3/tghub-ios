@@ -320,6 +320,19 @@ public func chatMessageGalleryControllerData(
                 }, baseNavigationController: navigationController, actionInteraction: actionInteraction)
                 gallery.temporaryDoNotWaitForReady = autoplayingVideo
                 return .gallery(.single(gallery))
+            } else if message.containsSecretMedia, message.id.peerId.namespace != Namespaces.Peer.SecretChat, context.account.tghubMessageHistory.keepsSelfDestructingMediaUnviewed(EngineMessage(message)) {
+                // TGHub: self-destructing media the message history keeps opens in the normal gallery outside secret
+                // chats and saves like any media (as AyuGram Desktop; owner, 2026-12-21). The gallery is shown a copy
+                // without the view timer, which every restriction there reads; forwarding stays closed in the chat.
+                // Opening counts as opening: the "burnt" mark (nothing goes to the server while the media is kept).
+                let _ = context.engine.messages.markMessageContentAsConsumedInteractively(messageId: message.id).startStandalone()
+                let shownMessage = message.withUpdatedAttributes(message.attributes.filter { attribute in
+                    return !(attribute is AutoclearTimeoutMessageAttribute) && !(attribute is AutoremoveTimeoutMessageAttribute)
+                })
+                let gallery = GalleryController(context: context, source: .standaloneMessage(shownMessage, mediaSubject), invertItemOrder: reverseMessageGalleryOrder, streamSingleVideo: stream, fromPlayingVideo: autoplayingVideo, landscape: landscape, timecode: timecode, synchronousLoad: synchronousLoad, replaceRootController: { [weak navigationController] controller, ready in
+                    navigationController?.replaceTopController(controller, animated: false, ready: ready)
+                }, baseNavigationController: navigationController, actionInteraction: actionInteraction)
+                return .gallery(.single(gallery))
             } else if message.containsSecretMedia {
                 let gallery = SecretMediaPreviewController(context: context, messageId: message.id)
                 return .secretGallery(gallery)

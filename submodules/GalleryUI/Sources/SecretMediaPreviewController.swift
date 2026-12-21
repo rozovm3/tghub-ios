@@ -618,11 +618,16 @@ public final class SecretMediaPreviewController: ViewController {
         
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         let iconName = "anim_autoremove_on"
-        let text: String
+        var text: String
         if self.currentNodeMessageIsVideo {
             text = presentationData.strings.Gallery_ViewOnceVideoTooltip
         } else {
             text = presentationData.strings.Gallery_ViewOncePhotoTooltip
+        }
+        // TGHub: media the message history keeps does not burn (a secret chat's, which opens here): it says so.
+        if let message = self.messageView?.message, self.context.account.tghubMessageHistory.keepsSelfDestructingMediaUnviewed(EngineMessage(message)) {
+            let tghubStrings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+            text = self.currentNodeMessageIsVideo ? tghubStrings.keptVideoTooltip : tghubStrings.keptPhotoTooltip
         }
         
         let tooltipController = TooltipScreen(

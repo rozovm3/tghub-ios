@@ -675,6 +675,17 @@ public final class TGHubMessageHistoryContext {
         })
     }
 
+    /// Notes at once that kept self-destructing media is being opened in the normal gallery, which is shown a copy
+    /// without its view timer: the gallery leaves sharing (and so forwarding) closed for it.
+    public func noteOpeningSelfDestructingMedia(_ id: EngineMessage.Id) {
+        let _ = self.openedIds.modify { $0.union([id]) }
+    }
+
+    /// Whether this message is self-destructing media opened kept (the gallery's copy no longer says it is).
+    public func wasOpenedAsSelfDestructingMedia(_ id: EngineMessage.Id) -> Bool {
+        return self.openedIds.with { $0.contains(id) }
+    }
+
     /// Whether self-destructing media was opened and is still kept unburnt: the chat shows it as "burnt".
     public func isOpenedSelfDestructingMedia(_ message: EngineMessage) -> Bool {
         if !self.openedIds.with({ $0.contains(message.id) }) {

@@ -325,6 +325,7 @@ public func chatMessageGalleryControllerData(
                 // chats and saves like any media (as AyuGram Desktop; owner, 2026-12-21). The gallery is shown a copy
                 // without the view timer, which every restriction there reads; forwarding stays closed in the chat.
                 // Opening counts as opening: the "burnt" mark (nothing goes to the server while the media is kept).
+                context.account.tghubMessageHistory.noteOpeningSelfDestructingMedia(message.id)
                 let _ = context.engine.messages.markMessageContentAsConsumedInteractively(messageId: message.id).startStandalone()
                 let shownMessage = message.withUpdatedAttributes(message.attributes.filter { attribute in
                     return !(attribute is AutoclearTimeoutMessageAttribute) && !(attribute is AutoremoveTimeoutMessageAttribute)

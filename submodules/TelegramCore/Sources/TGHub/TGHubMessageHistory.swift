@@ -42,6 +42,44 @@ public enum TGHubMessageHistoryKeys {
         key.setInt64(4, value: peerId.toInt64())
         return key
     }
+    /// Self-destructing media opened while the history keeps it unburnt ("TGH" 08): it shows the "burnt" mark.
+    static let openedSelfDestructing: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: 0x5447_4808)
+        return key
+    }()
+}
+
+/// The self-destructing media opened and kept unburnt, newest last, at most `maxCount`.
+struct TGHubOpenedSelfDestructingMedia: Codable, Equatable {
+    static let maxCount = 500
+
+    var ids: [MessageId]
+
+    init(ids: [MessageId] = []) {
+        self.ids = ids
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: StringCodingKey.self)
+        let peerIds: [Int64] = (try? container.decodeIfPresent([Int64].self, forKey: "p")) ?? []
+        let namespaces: [Int32] = (try? container.decodeIfPresent([Int32].self, forKey: "n")) ?? []
+        let ids: [Int32] = (try? container.decodeIfPresent([Int32].self, forKey: "i")) ?? []
+        var result: [MessageId] = []
+        if peerIds.count == namespaces.count && peerIds.count == ids.count {
+            for i in 0 ..< peerIds.count {
+                result.append(MessageId(peerId: PeerId(peerIds[i]), namespace: namespaces[i], id: ids[i]))
+            }
+        }
+        self.ids = result
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: StringCodingKey.self)
+        try container.encode(self.ids.map { $0.peerId.toInt64() }, forKey: "p")
+        try container.encode(self.ids.map { $0.namespace }, forKey: "n")
+        try container.encode(self.ids.map { $0.id }, forKey: "i")
+    }
 }
 
 /// The kinds of chats saving is chosen for.
@@ -354,17 +392,23 @@ public final class TGHubMessageHistoryContext {
     /// The messages with previous versions, for the message menu, which asks at once; kept with the versions index
     /// (TGHubMessageHistoryStorage.swift).
     let versionedIds = Atomic<Set<MessageId>>(value: Set())
+    /// Self-destructing media opened and kept unburnt, for the "burnt" mark the chat draws at once.
+    private let openedIds = Atomic<Set<MessageId>>(value: Set())
 
     init(postbox: Postbox, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext) {
         self.postbox = postbox
         self.accountPeerId = accountPeerId
         self.chatExceptions = chatExceptions
         let currentValue = self.currentValue
-        self.disposable = (postbox.preferencesView(keys: [TGHubMessageHistoryKeys.account])
-        |> map { view -> TGHubMessageHistorySettings in
-            return view.values[TGHubMessageHistoryKeys.account]?.get(TGHubMessageHistorySettings.self) ?? .default
-        }).start(next: { value in
-            let _ = currentValue.swap(value)
+        let openedIds = self.openedIds
+        self.disposable = (postbox.preferencesView(keys: [TGHubMessageHistoryKeys.account, TGHubMessageHistoryKeys.openedSelfDestructing])
+        |> map { view -> (TGHubMessageHistorySettings, Set<MessageId>) in
+            let settings = view.values[TGHubMessageHistoryKeys.account]?.get(TGHubMessageHistorySettings.self) ?? .default
+            let opened = view.values[TGHubMessageHistoryKeys.openedSelfDestructing]?.get(TGHubOpenedSelfDestructingMedia.self)?.ids ?? []
+            return (settings, Set(opened))
+        }).start(next: { settings, opened in
+            let _ = currentValue.swap(settings)
+            let _ = openedIds.swap(opened)
         })
         // Local: my own secret chat messages (`tghubIsSentSecretChatMessage`); the rest of that namespace is left alone.
         postbox.tghubSetMessageChangeObserver(namespaces: Set([Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming, Namespaces.Message.Local]), mayBeEdit: { attributes in
@@ -612,6 +656,33 @@ public final class TGHubMessageHistoryContext {
 
     /// Self-destructing media (view-once, timed or a secret chat's) not opened yet, in a chat whose deleted messages
     /// and media are kept: opening it does not start its timer (AyuGram's "keep self-destructing media").
+    /// Records that kept self-destructing media was opened, so it shows the "burnt" mark (as AyuGram Desktop), and
+    /// redraws the message.
+    func recordOpenedSelfDestructingMedia(messageId: MessageId, transaction: Transaction) {
+        var opened = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.openedSelfDestructing)?.get(TGHubOpenedSelfDestructingMedia.self) ?? TGHubOpenedSelfDestructingMedia()
+        if opened.ids.contains(messageId) {
+            return
+        }
+        opened.ids.append(messageId)
+        if opened.ids.count > TGHubOpenedSelfDestructingMedia.maxCount {
+            opened.ids.removeFirst(opened.ids.count - TGHubOpenedSelfDestructingMedia.maxCount)
+        }
+        transaction.setPreferencesEntry(key: TGHubMessageHistoryKeys.openedSelfDestructing, value: PreferencesEntry(opened))
+        let _ = self.openedIds.modify { $0.union([messageId]) }
+        // The message itself does not change: written again as it is, so the chat draws the mark.
+        transaction.updateMessage(messageId, update: { current in
+            return .update(StoreMessage(id: current.id, customStableId: nil, globallyUniqueId: current.globallyUniqueId, groupingKey: current.groupingKey, threadId: current.threadId, timestamp: current.timestamp, flags: StoreMessageFlags(current.flags), tags: current.tags, globalTags: current.globalTags, localTags: current.localTags, forwardInfo: current.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: current.author?.id, text: current.text, attributes: current.attributes, media: current.media))
+        })
+    }
+
+    /// Whether self-destructing media was opened and is still kept unburnt: the chat shows it as "burnt".
+    public func isOpenedSelfDestructingMedia(_ message: EngineMessage) -> Bool {
+        if !self.openedIds.with({ $0.contains(message.id) }) {
+            return false
+        }
+        return self.keepsSelfDestructingMediaUnviewed(message)
+    }
+
     func keepsSelfDestructingMediaUnviewed(messageId: MessageId, transaction: Transaction) -> Bool {
         guard let message = transaction.getMessage(messageId) else {
             return false
@@ -648,7 +719,8 @@ public final class TGHubMessageHistoryContext {
         if kinds.isBot && !settings.saveInBots {
             return false
         }
-        return settings.saveDeleted && settings.deletedIn.contains(kinds.kind.rawValue) && settings.saveMedia && settings.mediaIn.contains(kinds.mediaKind.rawValue)
+        // Only "Save deleted" for the chat decides (owner, 2026-12-21): "Save media" plays no part.
+        return settings.saveDeleted && settings.deletedIn.contains(kinds.kind.rawValue)
     }
 
     func chatKinds(peer: Peer) -> (kind: TGHubChatKind, mediaKind: TGHubMediaChatKind, isBot: Bool)? {

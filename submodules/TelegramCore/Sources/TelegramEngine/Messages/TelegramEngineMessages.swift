@@ -462,7 +462,11 @@ public extension TelegramEngine {
             // TGHub: self-destructing media the message history keeps does not burn when opened: no timer, no read
             // report; "Mark as viewed" (tghubMarkMessageContentAsViewed) does it on purpose.
             return account.postbox.transaction { transaction -> Bool in
-                return account.tghubMessageHistory.keepsSelfDestructingMediaUnviewed(messageId: messageId, transaction: transaction)
+                let keep = account.tghubMessageHistory.keepsSelfDestructingMediaUnviewed(messageId: messageId, transaction: transaction)
+                if keep {
+                    account.tghubMessageHistory.recordOpenedSelfDestructingMedia(messageId: messageId, transaction: transaction)
+                }
+                return keep
             }
             |> mapToSignal { keep -> Signal<Void, NoError> in
                 if keep {

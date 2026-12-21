@@ -250,6 +250,9 @@ public func stringForMessageTimestampStatus(
         if message.tghubIsBurnt {
             dateText = "🔥 \(dateText)"
         }
+    } else if context.account.tghubMessageHistory.isOpenedSelfDestructingMedia(message) {
+        // TGHub: self-destructing media opened and kept unburnt shows "burnt" beside its time, always as 🔥.
+        dateText = "🔥 \(dateText)"
     }
     
     var authorTitle = messageTimestampStatusAuthorTitle(context: context, message: message, strings: strings, nameDisplayOrder: nameDisplayOrder)

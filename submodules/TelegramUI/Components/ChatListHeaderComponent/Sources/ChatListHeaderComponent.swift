@@ -466,11 +466,13 @@ public final class ChatListHeaderComponent: Component {
                 var primaryTitleHasLock = false
                 var primaryTitleHasActivity = false
                 var primaryTitlePeerStatus: StoryPeerListComponent.PeerStatus?
+                var tghubGhost: TGHubTitleGhost?
                 if let primaryContent = component.primaryContent {
                     if let chatListTitle = primaryContent.chatListTitle {
                         primaryTitle = chatListTitle.text
                         primaryTitleHasLock = chatListTitle.isPasscodeSet
                         primaryTitleHasActivity = chatListTitle.activity
+                        tghubGhost = chatListTitle.tghubGhost
                         if let peerStatus = chatListTitle.peerStatus {
                             switch peerStatus {
                             case .premium:
@@ -497,6 +499,7 @@ public final class ChatListHeaderComponent: Component {
                         titleHasLock: primaryTitleHasLock,
                         titleHasActivity: primaryTitleHasActivity,
                         titlePeerStatus: primaryTitlePeerStatus,
+                        tghubGhost: tghubGhost,
                         minTitleX: navigationBarView.primaryCenterContentInsets.left,
                         maxTitleX: centeredContentFrame.width - navigationBarView.primaryCenterContentInsets.right,
                         useHiddenList: component.storiesIncludeHidden,

@@ -261,7 +261,10 @@ func chatHistoryEntriesForView(
         }
     
         if groupMessages || reverseGroupedMessages {
-            if let messageGroupingKey = message.groupingKey {
+            // TGHub: a kept copy whose photo or video was not downloaded is an "expired" placeholder, a message of its own:
+            // in the album it would stand in place of the whole of it.
+            let tghubIsPlaceholder = message.id.namespace == Namespaces.Message.TGHubDeleted && message.media.contains(where: { $0 is TelegramMediaExpiredContent })
+            if let messageGroupingKey = message.groupingKey, !tghubIsPlaceholder {
                 let selection: ChatHistoryMessageSelection
                 if let selectedMessages = selectedMessages {
                     selection = .selectable(selected: selectedMessages.contains(message.id), num: nil)
@@ -339,6 +342,20 @@ func chatHistoryEntriesForView(
             }
             
             entries.append(.MessageEntry(message, presentationData, isRead, entry.location, selection, ChatMessageEntryAttributes(rank: adminRank, isContact: entry.attributes.authorIsContact, contentTypeHint: contentTypeHint, updatingMedia: updatingMedia[message.id], isPlaying: message.index == associatedData.currentlyPlayingMessageId, isCentered: false, authorStoryStats: message.author.flatMap { view.peerStoryStats[$0.id] }, displayContinueThreadFooter: false, pinToTop: pinToTop)))
+        }
+    }
+    
+    // TGHub: the kept copies of an album's deleted messages stay where they were among the rest of the album. The history
+    // view puts them after its other messages of the same second.
+    for i in 0 ..< entries.count {
+        if case let .MessageGroupEntry(groupStableId, messages, presentationData) = entries[i], messages.contains(where: { $0.0.id.namespace == Namespaces.Message.TGHubDeleted }), messages.contains(where: { $0.0.id.namespace != Namespaces.Message.TGHubDeleted }) {
+            let sorted = messages.sorted(by: { lhs, rhs in
+                if lhs.0.timestamp != rhs.0.timestamp {
+                    return lhs.0.timestamp < rhs.0.timestamp
+                }
+                return lhs.0.tghubOriginalId.id < rhs.0.tghubOriginalId.id
+            })
+            entries[i] = .MessageGroupEntry(groupStableId, reverseGroupedMessages ? Array(sorted.reversed()) : sorted, presentationData)
         }
     }
     

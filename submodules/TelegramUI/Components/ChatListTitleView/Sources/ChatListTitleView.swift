@@ -13,6 +13,8 @@ import ComponentDisplayAdapters
 import AccountContext
 
 private let titleFont = Font.with(size: 17.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers])
+private let tghubStatusSpacing: CGFloat = 2.0
+private let tghubGhostSpacing: CGFloat = 4.0
 
 public struct NetworkStatusTitle: Equatable {
     public enum Status: Equatable {
@@ -27,6 +29,8 @@ public struct NetworkStatusTitle: Equatable {
     public var isPasscodeSet: Bool
     public var isManuallyLocked: Bool
     public var peerStatus: Status?
+    /// TGHub: the ghost between the title and the status, while Ghost Mode is on.
+    public var tghubGhost: TGHubTitleGhost?
     
     public init(
         text: String,
@@ -57,6 +61,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     private let proxyNode: ChatTitleProxyNode
     private let proxyButton: HighlightTrackingButton
     private var titleCredibilityIconView: ComponentHostView<Empty>?
+    private var tghubGhostView: TGHubTitleGhostView?
     private let animationCache: AnimationCache
     private let animationRenderer: MultiAnimationRenderer
     
@@ -355,7 +360,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         
         let lockLeadingWidth: CGFloat = 6.0 + 12.0
         let activityIndicatorSpacing: CGFloat = 4.0
-        let statusSpacing: CGFloat = 2.0
+        let statusSpacing: CGFloat = tghubStatusSpacing
         let statusSize = CGSize(width: 22.0, height: 22.0)
         // The status is hidden while the title shows activity.
         let hasVisibleStatus = self.title.peerStatus != nil && !self.title.activity
@@ -385,7 +390,10 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         if !self.activityIndicator.isHidden {
             contentLeadingWidth = max(contentLeadingWidth, indicatorSize.width + activityIndicatorSpacing)
         }
-        let contentTrailingWidth: CGFloat = hasVisibleStatus ? (statusSpacing + statusSize.width) : 0.0
+        // TGHub: the ghost is hidden with the status.
+        let tghubVisibleGhost = self.title.activity ? nil : self.title.tghubGhost
+        let tghubGhostWidth: CGFloat = tghubVisibleGhost != nil ? (tghubGhostSpacing + TGHubTitleGhostView.ghostSize.width) : 0.0
+        let contentTrailingWidth: CGFloat = tghubGhostWidth + (hasVisibleStatus ? (statusSpacing + statusSize.width) : 0.0)
         maxTitleWidth = min(maxTitleWidth, maxContentWidth - contentLeadingWidth - contentTrailingWidth)
         
         let titleSize = self.titleNode.updateLayout(CGSize(width: max(1.0, maxTitleWidth), height: size.height))
@@ -421,6 +429,24 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         
         let activityIndicatorFrame = CGRect(origin: CGPoint(x: titleFrame.minX - indicatorSize.width - activityIndicatorSpacing, y: titleFrame.minY - 1.0), size: indicatorSize)
         transition.updateFrame(node: self.activityIndicator, frame: activityIndicatorFrame)
+        
+        if let tghubVisibleGhost {
+            let tghubGhostView: TGHubTitleGhostView
+            var tghubGhostTransition = transition
+            if let current = self.tghubGhostView {
+                tghubGhostView = current
+            } else {
+                tghubGhostTransition = .immediate
+                tghubGhostView = TGHubTitleGhostView(frame: CGRect())
+                self.tghubGhostView = tghubGhostView
+                self.addSubview(tghubGhostView)
+            }
+            tghubGhostView.update(ghost: tghubVisibleGhost, color: self.theme.list.itemAccentColor)
+            tghubGhostTransition.updateFrame(view: tghubGhostView, frame: CGRect(origin: CGPoint(x: titleFrame.maxX + tghubGhostSpacing, y: floorToScreenPixels(titleFrame.midY - TGHubTitleGhostView.ghostSize.height / 2.0)), size: TGHubTitleGhostView.ghostSize))
+        } else if let tghubGhostView = self.tghubGhostView {
+            self.tghubGhostView = nil
+            tghubGhostView.removeFromSuperview()
+        }
         
         if let peerStatus = self.title.peerStatus {
             let statusContent: EmojiStatusComponent.Content
@@ -460,7 +486,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                 environment: {},
                 containerSize: statusSize
             )
-            titleCredibilityIconTransition.setFrame(view: titleCredibilityIconView, frame: CGRect(origin: CGPoint(x: titleFrame.maxX + statusSpacing, y: floorToScreenPixels(titleFrame.midY - titleIconSize.height / 2.0)), size: titleIconSize))
+            titleCredibilityIconTransition.setFrame(view: titleCredibilityIconView, frame: CGRect(origin: CGPoint(x: titleFrame.maxX + tghubGhostWidth + statusSpacing, y: floorToScreenPixels(titleFrame.midY - titleIconSize.height / 2.0)), size: titleIconSize))
             titleCredibilityIconView.alpha = self.title.activity ? 0.0 : 1.0
         } else {
             if let titleCredibilityIconView = self.titleCredibilityIconView {
@@ -483,6 +509,9 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         }
         if !self.activityIndicator.isHidden {
             resultFrame = resultFrame.union(activityIndicatorFrame)
+        }
+        if let tghubGhostView = self.tghubGhostView {
+            resultFrame = resultFrame.union(tghubGhostView.frame)
         }
         if hasVisibleStatus, let titleCredibilityIconView = self.titleCredibilityIconView {
             resultFrame = resultFrame.union(titleCredibilityIconView.frame)
@@ -526,6 +555,11 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // TGHub: first, the areas of the status and of the passcode lock are wider than what they show.
+        if let tghubGhostView = self.tghubGhostView, tghubGhostView.takesTap(at: self.convert(point, to: tghubGhostView), trailing: tghubStatusSpacing) {
+            return tghubGhostView
+        }
+        
         if let titleCredibilityIconView = self.titleCredibilityIconView, !titleCredibilityIconView.isHidden, titleCredibilityIconView.alpha != 0.0 {
             if titleCredibilityIconView.bounds.insetBy(dx: -8.0, dy: -8.0).contains(self.convert(point, to: titleCredibilityIconView)) {
                 if let result = titleCredibilityIconView.hitTest(titleCredibilityIconView.bounds.center, with: event) {

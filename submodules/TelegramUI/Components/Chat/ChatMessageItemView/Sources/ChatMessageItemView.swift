@@ -755,8 +755,9 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     open func setupItem(_ item: ChatMessageItem, synchronousLoad: Bool) {
         self.item = item
         
-        // TGHub: "Semi-transparent deleted" of the message history settings; the alpha is touched only for such copies.
-        let tghubTranslucent = item.message.id.namespace == Namespaces.Message.TGHubDeleted && item.context.account.tghubMessageHistory.current.semiTransparent
+        // TGHub: "Semi-transparent deleted" of the message history settings; the alpha is touched only for such copies
+        // (not for an album with some of its messages still there).
+        let tghubTranslucent = item.content.allSatisfy({ $0.0.id.namespace == Namespaces.Message.TGHubDeleted }) && item.context.account.tghubMessageHistory.current.semiTransparent
         if tghubTranslucent {
             self.alpha = 0.5
             self.tghubIsTranslucent = true

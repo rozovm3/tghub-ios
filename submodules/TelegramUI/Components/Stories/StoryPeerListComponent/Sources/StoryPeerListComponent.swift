@@ -49,6 +49,8 @@ public final class StoryPeerListComponent: Component {
     public let titleHasLock: Bool
     public let titleHasActivity: Bool
     public let titlePeerStatus: PeerStatus?
+    /// TGHub: the ghost between the title and the status, while Ghost Mode is on.
+    public let tghubGhost: TGHubTitleGhost?
     public let minTitleX: CGFloat
     public let maxTitleX: CGFloat
     public let useHiddenList: Bool
@@ -73,6 +75,7 @@ public final class StoryPeerListComponent: Component {
         titleHasLock: Bool,
         titleHasActivity: Bool,
         titlePeerStatus: PeerStatus?,
+        tghubGhost: TGHubTitleGhost? = nil,
         minTitleX: CGFloat,
         maxTitleX: CGFloat,
         useHiddenList: Bool,
@@ -96,6 +99,7 @@ public final class StoryPeerListComponent: Component {
         self.titleHasLock = titleHasLock
         self.titleHasActivity = titleHasActivity
         self.titlePeerStatus = titlePeerStatus
+        self.tghubGhost = tghubGhost
         self.minTitleX = minTitleX
         self.maxTitleX = maxTitleX
         self.useHiddenList = useHiddenList
@@ -136,6 +140,9 @@ public final class StoryPeerListComponent: Component {
             return false
         }
         if lhs.titlePeerStatus != rhs.titlePeerStatus {
+            return false
+        }
+        if lhs.tghubGhost != rhs.tghubGhost {
             return false
         }
         if lhs.minTitleX != rhs.minTitleX {
@@ -348,6 +355,7 @@ public final class StoryPeerListComponent: Component {
         private var disappearingTitleViews: [TitleAnimationState] = []
         
         private var titleIconView: ComponentView<Empty>?
+        private var tghubGhostView: TGHubTitleGhostView?
         
         private var component: StoryPeerListComponent?
         private weak var state: EmptyComponentState?
@@ -748,6 +756,12 @@ public final class StoryPeerListComponent: Component {
                 titleLockOffset = 20.0
             }
             realTitleContentWidth += titleLockOffset
+            
+            // TGHub: the ghost is hidden with the status.
+            let tghubGhostSpacing: CGFloat = 4.0
+            if component.tghubGhost != nil && !component.titleHasActivity {
+                realTitleContentWidth += tghubGhostSpacing + TGHubTitleGhostView.ghostSize.width
+            }
             
             var titleIconSize: CGSize?
             if let peerStatus = component.titlePeerStatus {
@@ -1615,6 +1629,29 @@ public final class StoryPeerListComponent: Component {
                 }
             }
             
+            if let tghubGhost = component.tghubGhost {
+                let tghubGhostView: TGHubTitleGhostView
+                if let current = self.tghubGhostView {
+                    tghubGhostView = current
+                } else {
+                    tghubGhostView = TGHubTitleGhostView(frame: CGRect())
+                    self.tghubGhostView = tghubGhostView
+                    self.addSubview(tghubGhostView)
+                }
+                tghubGhostView.update(ghost: tghubGhost, color: component.theme.list.itemAccentColor)
+                let tghubGhostFrame = CGRect(origin: CGPoint(x: titleFrame.minX + titleSize.width * titleTextFraction + tghubGhostSpacing, y: collapsedItemOffsetY + 14.0 + floor((56.0 - TGHubTitleGhostView.ghostSize.height) * 0.5)), size: TGHubTitleGhostView.ghostSize)
+                tghubGhostView.center = tghubGhostFrame.center
+                tghubGhostView.bounds = CGRect(origin: CGPoint(), size: tghubGhostFrame.size)
+                // As the status below.
+                let tghubGhostFraction = 1.0 - collapsedState.activityFraction
+                tghubGhostView.alpha = tghubGhostFraction
+                let tghubGhostScale: CGFloat = tghubGhostFraction * 1.0 + (1.0 - tghubGhostFraction) * 0.1
+                tghubGhostView.layer.transform = CATransform3DMakeScale(tghubGhostScale, tghubGhostScale, 1.0)
+            } else if let tghubGhostView = self.tghubGhostView {
+                self.tghubGhostView = nil
+                tghubGhostView.removeFromSuperview()
+            }
+            
             if let titleIconSize, let titleIconView = self.titleIconView?.view {
                 titleContentOffset += titleIconSpacing
                 
@@ -1641,6 +1678,11 @@ public final class StoryPeerListComponent: Component {
         override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             if self.alpha.isZero {
                 return nil
+            }
+            
+            // TGHub: the status starts where the ghost's area ends.
+            if let tghubGhostView = self.tghubGhostView, tghubGhostView.takesTap(at: self.convert(point, to: tghubGhostView), trailing: 4.0) {
+                return tghubGhostView
             }
             
             if let titleIconView = self.titleIconView?.view {

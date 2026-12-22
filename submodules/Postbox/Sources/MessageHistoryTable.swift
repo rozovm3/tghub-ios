@@ -895,6 +895,16 @@ final class MessageHistoryTable: Table {
         return topIndex
     }
     
+    /// TGHub: the newest messages of one namespace, newest first.
+    func tghubTopIndices(peerId: PeerId, namespace: MessageId.Namespace, limit: Int) -> [MessageIndex] {
+        var indices: [MessageIndex] = []
+        self.valueBox.range(self.table, start: self.upperBound(peerId: peerId, namespace: namespace), end: self.lowerBound(peerId: peerId, namespace: namespace), keys: { key in
+            indices.append(extractKey(key))
+            return true
+        }, limit: limit)
+        return indices
+    }
+    
     func topMessage(peerId: PeerId) -> IntermediateMessage? {
         return self.topIndex(peerId: peerId).flatMap(self.getMessage)
     }

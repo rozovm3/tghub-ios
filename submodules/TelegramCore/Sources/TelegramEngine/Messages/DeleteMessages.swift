@@ -307,6 +307,15 @@ func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId
         case let .not(values):
             namespaces = .not(values.union([Namespaces.Message.TGHubDeleted]))
         }
+        // The user's own clear empties the chat's row as well: the copies stay in the chat only. (Clearing the
+        // scheduled messages is not one.)
+        var clearsChat = true
+        if case let .just(values) = namespaces, values.isSubset(of: Namespaces.Message.allScheduled) {
+            clearsChat = false
+        }
+        if clearsChat && transaction.tghubIsIgnoringMessageChanges {
+            transaction.tghubHideKeptMessagesFromChatList(peerId: peerId, threadId: threadId)
+        }
     }
     if peerId.namespace == Namespaces.Peer.SecretChat {
         var resourceIds: [MediaResourceId] = []

@@ -401,7 +401,11 @@ final class ChatListTable: Table {
                 self.ensureInitialized(groupId: groupId)
             }
             
-            let topMessage = messageHistoryTable.topIndex(peerId: peerId)
+            var topMessage = messageHistoryTable.topIndex(peerId: peerId)
+            // TGHub: the kept copy of a deleted last message stays in the row until a newer message comes.
+            if let keptIndex = postbox.tghubKeptChatListIndex(peerId: peerId, topIndex: topMessage) {
+                topMessage = keptIndex
+            }
             let embeddedChatStateOverrideTimestamp = peerChatInterfaceStateTable.get(peerId)?.overrideChatTimestamp
             
             var rawTopMessageIndex: MessageIndex?
@@ -972,6 +976,9 @@ final class ChatListTable: Table {
                 if let pinningIndex = keyComponents.pinningIndex {
                     if keyComponents.index.id.namespace == namespace {
                         peerIndex = ChatListIndex(pinningIndex: pinningIndex, messageIndex: keyComponents.index)
+                    } else if keyComponents.index.id.namespace == tghubKeptMessagesNamespace, let index = messageIndexTable.top(keyComponents.index.id.peerId, namespace: namespace) {
+                        // TGHub: a pinned chat whose row shows a kept copy is still pinned here.
+                        peerIndex = ChatListIndex(pinningIndex: pinningIndex, messageIndex: index)
                     }
                 } else if keyComponents.index.id.namespace == namespace {
                     peerIndex = ChatListIndex(pinningIndex: nil, messageIndex: keyComponents.index)

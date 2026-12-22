@@ -2728,6 +2728,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return proxySettingsController(context: context)
     }
     
+    public func makeTGHubGhostModeController(context: AccountContext) -> ViewController {
+        return tghubGhostModeController(context: context)
+    }
+    
     public func makeLocalizationListController(context: AccountContext) -> ViewController {
         return LocalizationListController(context: context)
     }

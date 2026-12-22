@@ -30,6 +30,11 @@ import MultilineTextWithEntitiesComponent
 import ShimmerEffect
 import GlassBackgroundComponent
 
+/// TGHub: where the read state has a message of the row: a kept copy of a deleted one, under the id it had.
+private func tghubReadIndex(_ message: EngineMessage) -> EngineMessage.Index {
+    return EngineMessage.Index(id: message._asMessage().tghubOriginalId, timestamp: message.timestamp)
+}
+
 public enum ChatListItemContent {
     public final class ThreadInfo: Equatable {
         public let id: Int64
@@ -1852,7 +1857,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         if message.flags.contains(.Incoming), !initialHideAuthor, let author = message.author, case .user = author {
                             result += "\n\(item.presentationData.strings.VoiceOver_ChatList_MessageFrom(author.displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder)).string)"
                         }
-                        if !message.flags.contains(.Incoming), let combinedReadState = peerData.combinedReadState, combinedReadState.isOutgoingMessageIndexRead(message.index) {
+                        if !message.flags.contains(.Incoming), let combinedReadState = peerData.combinedReadState, combinedReadState.isOutgoingMessageIndexRead(tghubReadIndex(message)) {
                             result += "\n\(item.presentationData.strings.VoiceOver_ChatList_MessageRead)"
                         }
                         result += "\n\(messageText)"
@@ -3770,13 +3775,13 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         // `tintsText`: the checkmark states are drawn white and tinted in the apply (`statusIsChecks`,
                         // which must name the same states).
                         if let forumTopicData = forumTopicData {
-                            if message.id.namespace == forumTopicData.maxOutgoingReadMessageId.namespace, message.id.id >= forumTopicData.maxOutgoingReadMessageId.id {
+                            if tghubReadIndex(message).id.namespace == forumTopicData.maxOutgoingReadMessageId.namespace, message.id.id >= forumTopicData.maxOutgoingReadMessageId.id {
                                 statusState = .read(item.tintsText ? .white : item.presentationData.theme.chatList.checkmarkColor)
                             } else {
                                 statusState = .delivered(item.tintsText ? .white : item.presentationData.theme.chatList.checkmarkColor)
                             }
                         } else {
-                            if let combinedReadState = combinedReadState, combinedReadState.isOutgoingMessageIndexRead(message.index) {
+                            if let combinedReadState = combinedReadState, combinedReadState.isOutgoingMessageIndexRead(tghubReadIndex(message)) {
                                 statusState = .read(item.tintsText ? .white : item.presentationData.theme.chatList.checkmarkColor)
                             } else {
                                 statusState = .delivered(item.tintsText ? .white : item.presentationData.theme.chatList.checkmarkColor)
@@ -3827,7 +3832,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
 
             if !isPeerGroup {
                 let hasUnreadIncomingGramTransfer = messages.last.map { message in
-                    guard let combinedReadState, combinedReadState.count > 0, !combinedReadState.isIncomingMessageIndexRead(message.index) else {
+                    guard let combinedReadState, combinedReadState.count > 0, !combinedReadState.isIncomingMessageIndexRead(tghubReadIndex(message)) else {
                         return false
                     }
                     return message.effectivelyIncoming(account.peerId) && message.media.contains(where: { media in

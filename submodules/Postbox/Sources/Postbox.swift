@@ -227,6 +227,13 @@ public final class Transaction {
     public var tghubIsIgnoringMessageChanges: Bool {
         return self.postbox?.tghubIgnoresMessageChanges ?? false
     }
+
+    /// TGHub: takes the kept copies there are now out of the chat list, for the user's own "Clear history" and "Delete
+    /// chat". They stay in the chat; copies kept later show in the list again.
+    public func tghubHideKeptMessagesFromChatList(peerId: PeerId, threadId: Int64?) {
+        assert(!self.disposed)
+        self.postbox?.tghubHideKeptMessagesFromChatList(peerId: peerId, threadId: threadId)
+    }
     
     public func deleteMessagesInRange(peerId: PeerId, namespace: MessageId.Namespace, minId: MessageId.Id, maxId: MessageId.Id, forEachMedia: ((Media) -> Void)?) {
         assert(!self.disposed)
@@ -3892,6 +3899,15 @@ final class PostboxImpl {
         let updatedState = state
         let _ = self.peerChatThreadInterfaceStateTable.set(PeerChatThreadId(peerId: id, threadId: threadId), state: updatedState)
         self.currentUpdatedPeerChatListEmbeddedStates.insert(id)
+    }
+    
+    fileprivate func tghubHideKeptMessagesFromChatList(peerId: PeerId, threadId: Int64?) {
+        guard let (id, entry) = self.tghubKeptFloorsHidingAll(peerId: peerId, threadId: threadId) else {
+            return
+        }
+        self.putItemCacheEntry(id: id, entry: entry)
+        // The row is made again from what is left.
+        self.currentUpdatedPeerChatListEmbeddedStates.insert(peerId)
     }
     
     fileprivate func replaceRemoteContactCount(_ count: Int32) {

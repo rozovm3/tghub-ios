@@ -110,13 +110,16 @@ final class MutableMessageHistoryThreadIndexView: MutablePostboxView {
                 var embeddedInterfaceState: StoredPeerChatInterfaceState?
                 embeddedInterfaceState = postbox.peerChatThreadInterfaceStateTable.get(PeerChatThreadId(peerId: self.peerId, threadId: item.threadId))
                 
+                // TGHub: the kept copy of a topic's deleted last message, as in the chat list.
+                let itemIndex = postbox.tghubKeptThreadIndex(peerId: self.peerId, threadId: item.threadId, topIndex: item.index) ?? item.index
+                
                 self.items.append(MessageHistoryThreadIndexItem(
                     id: item.threadId,
                     pinnedIndex: pinnedIndex,
-                    index: item.index,
+                    index: itemIndex,
                     info: item.info.data,
                     messageCounters: messageCounterStats(postbox: postbox, peerId: self.peerId, threadId: item.threadId, kinds: self.summaryComponents.counterKinds),
-                    topMessage: postbox.getMessage(item.index.id),
+                    topMessage: postbox.getMessage(itemIndex.id),
                     embeddedInterfaceState: embeddedInterfaceState
                 ))
             }
@@ -140,7 +143,7 @@ final class MutableMessageHistoryThreadIndexView: MutablePostboxView {
     func replay(postbox: PostboxImpl, transaction: PostboxTransaction) -> Bool {
         var updated = false
         
-        if transaction.updatedMessageThreadPeerIds.contains(self.peerId) || transaction.updatedPinnedThreads.contains(self.peerId) || transaction.updatedPeerThreadCombinedStates.contains(self.peerId) || (!self.summaryComponents.counterKinds.isEmpty && transaction.currentUpdatedMessageCounterStats.contains(where: { $0.key.peerId == self.peerId && $0.key.threadId != nil && self.summaryComponents.counterKinds.contains($0.key.kind) })) || transaction.currentUpdatedPeerChatListEmbeddedStates.contains(self.peerId) || transaction.currentUpdatedPeerNotificationSettings[self.peerId] != nil || transaction.updatedPinnedThreads.contains(self.peerId) {
+        if transaction.updatedMessageThreadPeerIds.contains(self.peerId) || transaction.updatedPinnedThreads.contains(self.peerId) || transaction.updatedPeerThreadCombinedStates.contains(self.peerId) || (!self.summaryComponents.counterKinds.isEmpty && transaction.currentUpdatedMessageCounterStats.contains(where: { $0.key.peerId == self.peerId && $0.key.threadId != nil && self.summaryComponents.counterKinds.contains($0.key.kind) })) || transaction.currentUpdatedPeerChatListEmbeddedStates.contains(self.peerId) || transaction.currentUpdatedPeerNotificationSettings[self.peerId] != nil || transaction.updatedPinnedThreads.contains(self.peerId) || transaction.tghubChangesKeptMessages(peerId: self.peerId) {
             self.reload(postbox: postbox)
             updated = true
         }

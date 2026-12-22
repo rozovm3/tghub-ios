@@ -42,6 +42,9 @@ final class ChatListV2HeaderModel {
     var rightButton: NavigationBarComponent.Button?
     var proxyButton: NavigationBarComponent.Button?
     var storyButton: NavigationBarComponent.Button?
+    /// TGHub: a ghost while Ghost Mode is on; a tap opens its settings.
+    private var tghubGhostButton: NavigationBarComponent.Button?
+    private var tghubGhostDisposable: Disposable?
     private(set) var toolbar: Toolbar?
 
     var rightButtons: [NavigationBarComponent.Button] {
@@ -57,6 +60,10 @@ final class ChatListV2HeaderModel {
         #endif
         if let proxyButton = self.proxyButton {
             result.append(proxyButton)
+        }
+        // TGHub: beside the title, where the usual buttons are (not while chats are edited or folders reordered).
+        if let tghubGhostButton = self.tghubGhostButton, self.rightButton?.id == AnyHashable("compose") {
+            result.append(tghubGhostButton)
         }
         return result
     }
@@ -168,6 +175,17 @@ final class ChatListV2HeaderModel {
             }
         }
 
+        if case .chatList(.root) = location, let ghostMode = context.account.tghubGhostMode {
+            self.tghubGhostDisposable = (ghostMode.settings()
+            |> map { settings -> Bool in
+                return settings.isGhostModeActive
+            }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { [weak self] isActive in
+                self?.updateTGHubGhostButton(isActive: isActive)
+            })
+        }
+        
         switch location {
         case .chatList:
             if !hideNetworkActivityStatus {
@@ -538,6 +556,7 @@ final class ChatListV2HeaderModel {
     deinit {
         self.titleDisposable?.dispose()
         self.stateDisposable?.dispose()
+        self.tghubGhostDisposable?.dispose()
         self.networkStatusAnnouncementTimer?.invalidate()
     }
 
@@ -622,6 +641,31 @@ final class ChatListV2HeaderModel {
         return (node, node.avatarNode.view)
     }
 
+    private func updateTGHubGhostButton(isActive: Bool) {
+        if isActive == (self.tghubGhostButton != nil) {
+            return
+        }
+        if isActive {
+            let strings = TGHubStrings(languageCode: self.context.sharedContext.currentPresentationData.with({ $0 }).strings.baseLanguageCode)
+            self.tghubGhostButton = NavigationBarComponent.Button(id: "tghubGhost",
+                content: .icon(imageName: "Chat List/TGHubGhost"),
+                action: { [weak self] _ in
+                    guard let self, let screen = self.screen else {
+                        return
+                    }
+                    (screen.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeTGHubGhostModeController(context: self.context))
+                },
+                accessibilityLabel: strings.ghostMode
+            )
+        } else {
+            self.tghubGhostButton = nil
+        }
+        // Before the first title the header takes the button with it.
+        if self.didSetReady {
+            self.screen?.headerContentUpdated(transition: self.parentIsShown ? .animated(duration: 0.45, curve: .spring) : .immediate)
+        }
+    }
+    
     private func updateChatList(
         networkState: AccountNetworkState,
         proxy: (Bool, Bool),

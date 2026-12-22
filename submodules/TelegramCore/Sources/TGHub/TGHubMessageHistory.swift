@@ -191,36 +191,81 @@ public struct TGHubMessageHistorySettings: Codable, Equatable {
 
 /// Marks a copy of a deleted message.
 public final class TGHubDeletedMessageAttribute: MessageAttribute {
-    /// When the deletion was seen.
+    /// When the copy was made, or the deletion was seen if it came later; by Telegram's clock (by the phone's in what
+    /// was saved before 2026-12-23).
     public let deletedAt: Int32
     /// The namespace the message had (cloud or secret).
     public let originalNamespace: Int32
-    /// Self-destructing media kept when its timer ran out, rather than a deletion.
+    // Three facts, the same on all platforms (docs/spec/message-history.md).
+    /// Self-destructing media I opened, or whose timer ran out, but kept.
     public let burnt: Bool
+    /// The sender was told that the self-destructing media was viewed.
+    public let viewed: Bool
+    /// The message was deleted. Not so when its media burnt and only the media was gone.
+    public let isDeleted: Bool
 
-    public init(deletedAt: Int32, originalNamespace: Int32, burnt: Bool = false) {
+    public init(deletedAt: Int32, originalNamespace: Int32, burnt: Bool = false, viewed: Bool = false, isDeleted: Bool = true) {
         self.deletedAt = deletedAt
         self.originalNamespace = originalNamespace
         self.burnt = burnt
+        self.viewed = viewed
+        self.isDeleted = isDeleted
     }
 
     public init(decoder: PostboxDecoder) {
         self.deletedAt = decoder.decodeInt32ForKey("d", orElse: 0)
         self.originalNamespace = decoder.decodeInt32ForKey("n", orElse: Namespaces.Message.Cloud)
-        self.burnt = decoder.decodeInt32ForKey("b", orElse: 0) != 0
+        let burnt = decoder.decodeInt32ForKey("b", orElse: 0) != 0
+        self.burnt = burnt
+        // Before these two were stored, only media whose timer ran out was burnt: viewed and not deleted.
+        self.viewed = decoder.decodeInt32ForKey("v", orElse: burnt ? 1 : 0) != 0
+        self.isDeleted = decoder.decodeInt32ForKey("x", orElse: burnt ? 0 : 1) != 0
     }
 
     public func encode(_ encoder: PostboxEncoder) {
         encoder.encodeInt32(self.deletedAt, forKey: "d")
         encoder.encodeInt32(self.originalNamespace, forKey: "n")
         encoder.encodeInt32(self.burnt ? 1 : 0, forKey: "b")
+        encoder.encodeInt32(self.viewed ? 1 : 0, forKey: "v")
+        encoder.encodeInt32(self.isDeleted ? 1 : 0, forKey: "x")
+    }
+
+    /// The same copy with what was learnt later: a fact once known stays.
+    func adding(burnt: Bool, viewed: Bool, isDeleted: Bool, at timestamp: Int32) -> TGHubDeletedMessageAttribute {
+        return TGHubDeletedMessageAttribute(
+            deletedAt: isDeleted && !self.isDeleted ? timestamp : self.deletedAt,
+            originalNamespace: self.originalNamespace,
+            burnt: self.burnt || burnt,
+            viewed: self.viewed || viewed,
+            isDeleted: self.isDeleted || isDeleted
+        )
     }
 }
 
 public extension EngineMessage {
-    /// TGHub: a kept copy of self-destructing media whose timer ran out.
+    /// TGHub: a kept copy of self-destructing media that was opened or whose timer ran out.
     var tghubIsBurnt: Bool {
         return self._asMessage().tghubDeleted?.burnt ?? false
+    }
+
+    /// TGHub: a kept copy of a message that was deleted, not only of media that burnt.
+    var tghubIsDeletedCopy: Bool {
+        return self._asMessage().tghubDeleted?.isDeleted ?? false
+    }
+}
+
+public extension MessageTextEntity {
+    /// TGHub: Telegram's cashtag ("$TON"). Telegram for iOS stores it as a hashtag, and TGHub leaves that as it is: a
+    /// kind of our own would make every stored message with a cashtag look edited when it is loaded again. The server
+    /// makes a cashtag only of "$", and a hashtag only of "#", so nothing is lost: whoever passes the formatting to
+    /// another platform asks here.
+    func tghubIsCashtag(in text: String) -> Bool {
+        guard case .Hashtag = self.type else {
+            return false
+        }
+        let string = text as NSString
+        let start = self.range.lowerBound
+        return start >= 0 && start < string.length && string.character(at: start) == 0x24
     }
 }
 
@@ -383,6 +428,7 @@ func tghubEncodeVersions(_ versions: [TGHubMessageVersion]) -> CodableEntry {
 
 public final class TGHubMessageHistoryContext {
     let postbox: Postbox
+    private let network: Network
     let accountPeerId: PeerId
     private let currentValue = Atomic<TGHubMessageHistorySettings>(value: .default)
     private var disposable: Disposable?
@@ -395,8 +441,14 @@ public final class TGHubMessageHistoryContext {
     /// Self-destructing media opened and kept unburnt, for the "burnt" mark the chat draws at once.
     private let openedIds = Atomic<Set<MessageId>>(value: Set())
 
-    init(postbox: Postbox, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext) {
+    /// Now by Telegram's clock, as on Windows and Android: what is saved is dated by it, whatever the phone's shows.
+    var serverTime: Int32 {
+        return self.network.getApproximateRemoteTimestamp()
+    }
+
+    init(postbox: Postbox, network: Network, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext) {
         self.postbox = postbox
+        self.network = network
         self.accountPeerId = accountPeerId
         self.chatExceptions = chatExceptions
         let currentValue = self.currentValue
@@ -584,7 +636,9 @@ public final class TGHubMessageHistoryContext {
         if !settings.saveDeleted && !settings.saveEdits && !exceptions.hasAlwaysSaved {
             return
         }
-        let now = Int32(Date().timeIntervalSince1970)
+        let now = self.serverTime
+        let opened = self.openedSelfDestructingMedia(transaction: transaction)
+        var deletedLater: [MessageId] = []
         var copies: [StoreMessage] = []
         var copiedPeerIds = Set<PeerId>()
         var secretResourceIds: [MediaResourceId] = []
@@ -595,16 +649,20 @@ public final class TGHubMessageHistoryContext {
             if case .removed = change.kind, tghubKeepsFilesOfDeletedMessage(transaction: transaction, message: message) {
                 addMessageMediaResourceIdsToRemove(message: message, resourceIds: &secretResourceIds)
             }
+            // Media that burnt left "expired" in the chat, which is not saved: its copy learns of the deletion.
+            if case .removed = change.kind, message.media.contains(where: { $0 is TelegramMediaExpiredContent }) {
+                deletedLater.append(tghubCopyId(message.id))
+            }
             guard let kinds = self.savedKinds(change, peer: message.peers[message.id.peerId] ?? transaction.getPeer(message.id.peerId), settings: settings, exceptions: exceptions) else {
                 continue
             }
             let settings = kinds.settings
             switch change.kind {
             case .removed:
-                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, deletedAt: now))
+                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
                 copiedPeerIds.insert(message.id.peerId)
             case .replaced where self.isBurning(change):
-                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, deletedAt: now, burnt: true))
+                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: TGHubDeletedMessageAttribute(deletedAt: now, originalNamespace: message.id.namespace, burnt: true, viewed: message.flags.contains(.Incoming), isDeleted: false)))
                 copiedPeerIds.insert(message.id.peerId)
             case .replaced:
                 self.storeVersion(of: message, keptMedia: change.keptMedia, transaction: transaction, settings: settings, replacedAt: now)
@@ -614,14 +672,66 @@ public final class TGHubMessageHistoryContext {
             let _ = self.postbox.mediaBox.removeCachedResources(Array(Set(secretResourceIds)), force: true).start()
         }
         self.storeCopies(copies, peerIds: copiedPeerIds, transaction: transaction)
+        for copyId in deletedLater {
+            self.updateFacts(copyId: copyId, transaction: transaction, { $0.adding(burnt: false, viewed: false, isDeleted: true, at: now) })
+        }
+    }
+
+    private func openedSelfDestructingMedia(transaction: Transaction) -> Set<MessageId> {
+        let stored = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.openedSelfDestructing)?.get(TGHubOpenedSelfDestructingMedia.self)?.ids ?? []
+        return self.openedIds.with({ $0 }).union(stored)
+    }
+
+    /// What is known of a message being deleted: self-destructing media opened before, or whose timer was running, is
+    /// burnt; the timer starts when the sender is told.
+    private func deletedFacts(_ message: Message, opened: Set<MessageId>, at timestamp: Int32) -> TGHubDeletedMessageAttribute {
+        var burnt = false
+        var viewed = false
+        if message.containsSecretMedia {
+            let begin: Int32?
+            if let attribute = message.autoclearAttribute {
+                begin = attribute.countdownBeginTime
+            } else {
+                begin = message.autoremoveAttribute?.countdownBeginTime
+            }
+            let timerStarted = (begin ?? 0) != 0
+            burnt = timerStarted || opened.contains(message.id)
+            viewed = timerStarted && message.flags.contains(.Incoming)
+        }
+        return TGHubDeletedMessageAttribute(deletedAt: timestamp, originalNamespace: message.id.namespace, burnt: burnt, viewed: viewed, isDeleted: true)
     }
 
     private func storeCopies(_ copies: [StoreMessage], peerIds: Set<PeerId>, transaction: Transaction) {
         if copies.isEmpty {
             return
         }
-        // A copy already stored for this id (the same message deleted twice) is replaced, not added again.
-        let _ = transaction.addMessages(copies, location: .Random)
+        // The first copy stays, as on Windows and Android: the same message deleted again only adds what was learnt
+        // since, and the files copied for it go.
+        var added: [StoreMessage] = []
+        var addedIds = Set<MessageId>()
+        var repeated: [(id: MessageId, copy: StoreMessage)] = []
+        for copy in copies {
+            guard case let .Id(id) = copy.id else {
+                continue
+            }
+            if addedIds.contains(id) || transaction.messageExists(id: id) {
+                repeated.append((id: id, copy: copy))
+            } else {
+                addedIds.insert(id)
+                added.append(copy)
+            }
+        }
+        if !added.isEmpty {
+            let _ = transaction.addMessages(added, location: .Random)
+        }
+        for (id, copy) in repeated {
+            for attribute in copy.attributes {
+                if let facts = attribute as? TGHubDeletedMessageAttribute {
+                    self.updateFacts(copyId: id, transaction: transaction, { $0.adding(burnt: facts.burnt, viewed: facts.viewed, isDeleted: facts.isDeleted, at: facts.deletedAt) })
+                }
+            }
+        }
+        self.removeFiles(of: repeated.map(\.copy))
         transaction.updatePreferencesEntry(key: TGHubMessageHistoryKeys.peers, { entry in
             var peers = Set(entry?.get([Int64].self) ?? [])
             for peerId in peerIds {
@@ -635,7 +745,8 @@ public final class TGHubMessageHistoryContext {
     /// downloaded files are copied whatever the media settings say.
     func keepCopies(of ids: [MessageId], transaction: Transaction) {
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
-        let now = Int32(Date().timeIntervalSince1970)
+        let now = self.serverTime
+        let opened = self.openedSelfDestructingMedia(transaction: transaction)
         var copies: [StoreMessage] = []
         var peerIds = Set<PeerId>()
         for id in ids {
@@ -648,7 +759,7 @@ public final class TGHubMessageHistoryContext {
             if message.media.contains(where: { $0 is TelegramMediaAction }) {
                 continue
             }
-            copies.append(self.copy(of: message, keptMedia: message.media.compactMap { self.copyMedia($0) }, settings: settings, deletedAt: now))
+            copies.append(self.copy(of: message, keptMedia: message.media.compactMap { self.copyMedia($0) }, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
             peerIds.insert(id.peerId)
         }
         self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
@@ -815,9 +926,9 @@ public final class TGHubMessageHistoryContext {
         return result
     }
 
-    private func copy(of message: Message, keptMedia: [Media]?, settings: TGHubMessageHistorySettings, deletedAt: Int32, burnt: Bool = false) -> StoreMessage {
+    private func copy(of message: Message, keptMedia: [Media]?, settings: TGHubMessageHistorySettings, facts: TGHubDeletedMessageAttribute) -> StoreMessage {
         var attributes = self.keptAttributes(message, settings: settings)
-        attributes.append(TGHubDeletedMessageAttribute(deletedAt: deletedAt, originalNamespace: message.id.namespace, burnt: burnt))
+        attributes.append(facts)
         let media = keptMedia ?? message.media.compactMap(tghubUnkeptMedia)
         return StoreMessage(
             id: tghubCopyId(message.id),

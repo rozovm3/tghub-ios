@@ -85,7 +85,7 @@ func tghubExpiredPlaceholder(_ media: Media) -> Media {
     return TelegramMediaExpiredContent(data: .image)
 }
 
-private func tghubStoreMessage(_ message: Message, media: [Media]) -> StoreMessage {
+private func tghubStoreMessage(_ message: Message, media: [Media], attributes: [MessageAttribute]? = nil) -> StoreMessage {
     return StoreMessage(
         id: message.id,
         customStableId: nil,
@@ -100,7 +100,7 @@ private func tghubStoreMessage(_ message: Message, media: [Media]) -> StoreMessa
         forwardInfo: message.forwardInfo.flatMap { StoreMessageForwardInfo($0) },
         authorId: message.author?.id,
         text: message.text,
-        attributes: message.attributes,
+        attributes: attributes ?? message.attributes,
         media: media
     )
 }
@@ -178,6 +178,27 @@ extension TGHubMessageHistoryContext {
         }
         self.removeResources(resourceIds)
         self.pruneKeptPeers(Set(messages.map(\.id.peerId)), transaction: transaction)
+    }
+
+    /// Writes what was learnt of a kept message after its copy was made; the copy itself stays as it is.
+    func updateFacts(copyId: MessageId, transaction: Transaction, _ f: (TGHubDeletedMessageAttribute) -> TGHubDeletedMessageAttribute) {
+        guard let facts = transaction.getMessage(copyId)?.tghubDeleted else {
+            return
+        }
+        let updated = f(facts)
+        if updated.burnt == facts.burnt && updated.viewed == facts.viewed && updated.isDeleted == facts.isDeleted {
+            return
+        }
+        transaction.updateMessage(copyId, update: { current in
+            var attributes = current.attributes.filter { !($0 is TGHubDeletedMessageAttribute) }
+            attributes.append(updated)
+            return .update(tghubStoreMessage(current, media: current.media, attributes: attributes))
+        })
+    }
+
+    /// The files copied for copies that were not stored.
+    func removeFiles(of copies: [StoreMessage]) {
+        self.removeResources(copies.flatMap(\.media).flatMap { tghubLocalResources($0).map(\.id) })
     }
 
     private func removeResources(_ resourceIds: [MediaResourceId]) {
@@ -319,7 +340,7 @@ extension TGHubMessageHistoryContext {
         if settings.retention.isEmpty {
             return
         }
-        let now = Int32(Date().timeIntervalSince1970)
+        let now = self.serverTime
         var expired: [Message] = []
         var resourceIds: [MediaResourceId] = []
         var touched = Set<PeerId>()

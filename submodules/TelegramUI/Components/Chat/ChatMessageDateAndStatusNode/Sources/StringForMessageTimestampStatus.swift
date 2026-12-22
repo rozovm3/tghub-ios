@@ -240,11 +240,14 @@ public func stringForMessageTimestampStatus(
     
     // TGHub: a kept copy of a deleted message shows the deleted mark beside its time.
     if message.id.namespace == Namespaces.Message.TGHubDeleted {
+        // Media that only burnt was not deleted: it has the fire alone.
         let settings = context.account.tghubMessageHistory.current
-        if settings.useIcons {
-            dateText = "\(tghubDeletedIconMarker)\(dateText)"
-        } else if !settings.deletedMark.isEmpty {
-            dateText = "\(settings.deletedMark) \(dateText)"
+        if message.tghubIsDeletedCopy {
+            if settings.useIcons {
+                dateText = "\(tghubDeletedIconMarker)\(dateText)"
+            } else if !settings.deletedMark.isEmpty {
+                dateText = "\(settings.deletedMark) \(dateText)"
+            }
         }
         // Self-destructing media kept when it burnt: "burnt" goes first, always as 🔥 (as AyuGram Desktop's icon).
         if message.tghubIsBurnt {

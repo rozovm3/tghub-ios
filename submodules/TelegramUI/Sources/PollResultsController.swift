@@ -11,6 +11,7 @@ import ItemListPeerItem
 import ItemListPeerActionItem
 import TextFormat
 import TelegramStringFormatting
+import TGHubInterface
 
 private let collapsedResultCount: Int = 10
 private let collapsedInitialLimit: Int = 10
@@ -540,7 +541,7 @@ private func formatTimeAndDate(timestamp: Int32, strings: PresentationStrings, d
     var timeinfoNow: tm = tm()
     localtime_r(&now, &timeinfoNow)
     
-    let timeString = stringForShortTimestamp(hours: timeinfo.tm_hour, minutes: timeinfo.tm_min, dateTimeFormat: dateTimeFormat)
+    let timeString = stringForShortTimestamp(hours: timeinfo.tm_hour, minutes: timeinfo.tm_min, seconds: tghubSeconds(timeinfo.tm_sec, ofEventAt: timestamp), dateTimeFormat: dateTimeFormat)
     let dateString: String?
     
     let dayDifference = timeinfo.tm_yday - timeinfoNow.tm_yday

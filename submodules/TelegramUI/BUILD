@@ -626,6 +626,7 @@ swift_library(
         "//submodules/WalletContext",
         "//submodules/PasscodeCore",
         "//submodules/MTProtoRustEngine:MTProtoRustEngine",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

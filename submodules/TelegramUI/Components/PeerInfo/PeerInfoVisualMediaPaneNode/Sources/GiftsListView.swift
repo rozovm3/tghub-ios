@@ -566,7 +566,7 @@ final class GiftsListView: UIView {
                     peer = product.fromPeer.flatMap { .peer($0) } ?? .anonymous
                     
                     if let availability = gift.availability {
-                        ribbonText = params.presentationData.strings.PeerInfo_Gifts_OneOf(compactNumericCountString(Int(availability.total), decimalSeparator: params.presentationData.dateTimeFormat.decimalSeparator)).string
+                        ribbonText = params.presentationData.strings.PeerInfo_Gifts_OneOf(officialCompactNumericCountString(Int(availability.total), decimalSeparator: params.presentationData.dateTimeFormat.decimalSeparator)).string
                     } else {
                         ribbonText = nil
                     }

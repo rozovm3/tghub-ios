@@ -50,6 +50,7 @@ import BundleIconComponent
 import EdgeEffect
 import GlassControls
 import AlertComponent
+import TGHubInterface
 
 private let mediaBadgeBackgroundColor = UIColor(white: 0.0, alpha: 0.6)
 private let mediaBadgeTextColor = UIColor.white
@@ -351,7 +352,10 @@ private final class DurationLayer: SimpleLayer {
             self.contents = nil
         } else {
             let countString: String
-            if viewCount > 1000000 {
+            if TGHubInterface.current.exactNumbers {
+                // TGHub: "Exact numbers"
+                countString = tghubExactNumber(Int64(viewCount))
+            } else if viewCount > 1000000 {
                 countString = "\(viewCount / 1000000)M"
             } else if viewCount > 1000 {
                 countString = "\(viewCount / 1000)K"

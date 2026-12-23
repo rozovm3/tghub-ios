@@ -1,8 +1,18 @@
 import Foundation
 import PresentationStrings
 import TelegramCore
+import TGHubInterface
 
 public func compactNumericCountString(_ count: Int, decimalSeparator: String = ".", showDecimalPart: Bool = true) -> String {
+    // TGHub: "Exact numbers"
+    if TGHubInterface.current.exactNumbers {
+        return tghubExactNumber(Int64(count))
+    }
+    return officialCompactNumericCountString(count, decimalSeparator: decimalSeparator, showDecimalPart: showDecimalPart)
+}
+
+/// TGHub: always rounded, for what "Exact numbers" leaves alone: statistics, sums of stars, gifts, limits.
+public func officialCompactNumericCountString(_ count: Int, decimalSeparator: String = ".", showDecimalPart: Bool = true) -> String {
     if count >= 1000 * 1000 {
         let remainder = (count % (1000 * 1000)) / (1000 * 100)
         if remainder != 0 && showDecimalPart {

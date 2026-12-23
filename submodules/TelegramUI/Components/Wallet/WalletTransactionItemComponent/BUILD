@@ -23,6 +23,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Wallet/WalletCollectibleImageComponent",
         "//submodules/TelegramUI/Components/Gifts/GiftItemComponent",
         "//submodules/WalletContext",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

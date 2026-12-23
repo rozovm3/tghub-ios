@@ -66,7 +66,7 @@ final class StarReactionButtonBadgeComponent: Component {
                 component: AnyComponent(AnimatedTextComponent(
                     font: Font.semibold(10.0),
                     color: component.theme.chat.inputPanel.panelControlColor,
-                    items: [AnimatedTextComponent.Item(id: AnyHashable(0), content: .text(countString(Int64(component.count))))],
+                    items: [AnimatedTextComponent.Item(id: AnyHashable(0), content: .text(officialCountString(Int64(component.count))))],
                     noDelay: true
                 )),
                 environment: {},

@@ -64,6 +64,7 @@ swift_library(
         "//submodules/TelegramUI/Components/DustEffect",
         "//submodules/TelegramUI/Components/MediaGrid",
         "//submodules/TelegramUI/Components/CoreList",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

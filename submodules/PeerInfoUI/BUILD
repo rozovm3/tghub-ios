@@ -87,6 +87,7 @@ swift_library(
         "//submodules/Components/ComponentDisplayAdapters",
         "//submodules/CounterControllerTitleView",
         "//submodules/TelegramUI/Components/ChatTimerScreen",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

@@ -9,6 +9,7 @@ import ItemListUI
 import PresentationDataUtils
 import TelegramStringFormatting
 import TextFormat
+import TGHubInterface
 
 public class ItemListCallListItem: ListViewItem, ItemListItem {
     let presentationData: ItemListPresentationData
@@ -270,7 +271,7 @@ public class ItemListCallListItemNode: ListViewItemNode {
             
             for message in item.messages {
                 let makeTimeLayout = makeNodesLayout[index].0
-                let time = stringForMessageTimestamp(timestamp: message.timestamp, dateTimeFormat: item.dateTimeFormat)
+                let time = stringForMessageTimestamp(timestamp: message.timestamp, dateTimeFormat: item.dateTimeFormat, withSeconds: tghubShowsSeconds(ofEventAt: message.timestamp))
                 let (timeLayout, timeApply) = makeTimeLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: time, font: font, textColor: item.presentationData.theme.list.itemPrimaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - params.rightInset - 20.0 - leftInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 
                 let makeTypeLayout = makeNodesLayout[index].1

@@ -462,7 +462,7 @@ private final class PeerPlaceComponent: Component {
             if let place = component.place {
                 placeString = presentationStringsFormattedNumber(place, component.groupingSeparator)
                 if component.placeIsApproximate {
-                    placeString = "\(compactNumericCountString(Int(place), decimalSeparator: ".", showDecimalPart: false))+"
+                    placeString = "\(officialCompactNumericCountString(Int(place), decimalSeparator: ".", showDecimalPart: false))+"
                 }
             } else {
                 placeString = "–"
@@ -2477,7 +2477,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 }
                 var minBidString: String
                 if minBidAmount > 99999 {
-                    minBidString = compactNumericCountString(Int(minBidAmount), decimalSeparator: environment.dateTimeFormat.decimalSeparator, showDecimalPart: false)
+                    minBidString = officialCompactNumericCountString(Int(minBidAmount), decimalSeparator: environment.dateTimeFormat.decimalSeparator, showDecimalPart: false)
                 } else {
                     minBidString = presentationStringsFormattedNumber(Int32(clamping: minBidAmount), environment.dateTimeFormat.groupingSeparator)
                 }
@@ -2566,7 +2566,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 }
                 
                 if dropsLeft >= 10000 {
-                    var compactString = compactNumericCountString(Int(dropsLeft), decimalSeparator: ".", showDecimalPart: false)
+                    var compactString = officialCompactNumericCountString(Int(dropsLeft), decimalSeparator: ".", showDecimalPart: false)
                     let suffix = String(compactString.suffix(1))
                     compactString.removeLast()
                     if let value = Int(compactString) {

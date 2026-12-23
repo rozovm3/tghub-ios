@@ -1,6 +1,7 @@
 import Foundation
 import AppBundle
 import PresentationStrings
+import TGHubInterface
 
 public typealias PresentationStrings = _PresentationStrings
 
@@ -134,6 +135,15 @@ private func compactDataSizeString(_ size: Int64, formatting: DataSizeStringForm
 }
 
 public func countString(_ count: Int64, forceDecimal: Bool = false) -> String {
+    // TGHub: "Exact numbers"
+    if TGHubInterface.current.exactNumbers {
+        return tghubExactNumber(count)
+    }
+    return officialCountString(count, forceDecimal: forceDecimal)
+}
+
+/// TGHub: always rounded, for sums of stars.
+public func officialCountString(_ count: Int64, forceDecimal: Bool = false) -> String {
     let decimalSeparator = "."
     if count >= 1000 * 1000 * 1000 {
         let remainder = Int64((Double(count % (1000 * 1000 * 1000)) / (1000 * 1000 * 100.0)).rounded(.down))

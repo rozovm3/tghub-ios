@@ -101,7 +101,7 @@ private func makePeerBadgeImage(engine: TelegramEngine, peer: EnginePeer, count:
     let iconSize: CGFloat = 10.0
     let rightInset: CGFloat = 5.0
     
-    let text = NSAttributedString(string: countString(Int64(count)), font: Font.semibold(10.0), textColor: .white)
+    let text = NSAttributedString(string: officialCountString(Int64(count)), font: Font.semibold(10.0), textColor: .white)
     var textSize = text.boundingRect(with: CGSize(width: 200.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil).size
     textSize.width = ceil(textSize.width)
     textSize.height = ceil(textSize.height)

@@ -279,7 +279,7 @@ private final class ItemListInviteLinkUsageLimitItemNode: ListViewItemNode {
             
             let customTextString: String
             if case let .custom(value) = item.value {
-                customTextString = compactNumericCountString(Int(value), decimalSeparator: item.dateTimeFormat.decimalSeparator)
+                customTextString = officialCompactNumericCountString(Int(value), decimalSeparator: item.dateTimeFormat.decimalSeparator)
             } else {
                 customTextString = ""
             }

@@ -41,6 +41,7 @@ import TelegramNotices
 import InvisibleInkDustNode
 import WalletAuthorizationUI
 import GiftAnimationComponent
+import TGHubInterface
 
 private struct WalletTransactionPreviewSource: Equatable {
     let id: String
@@ -5054,6 +5055,7 @@ private func walletTransactionDateText(
     let time = stringForShortTimestamp(
         hours: dateComponents.hour,
         minutes: dateComponents.minutes,
+        seconds: tghubSeconds(timestamp % 60, ofEventAt: timestamp),
         dateTimeFormat: dateTimeFormat
     )
     return strings.Time_MediumDate(date, time).string

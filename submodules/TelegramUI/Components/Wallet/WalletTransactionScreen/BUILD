@@ -51,6 +51,7 @@ swift_library(
         "//submodules/TooltipUI",
         "//submodules/UndoUI",
         "//submodules/PasscodeCore",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

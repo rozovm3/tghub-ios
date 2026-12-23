@@ -13,6 +13,7 @@ import StarsAvatarComponent
 import WalletContext
 import WalletCollectibleImageComponent
 import GiftItemComponent
+import TGHubInterface
 
 private final class WalletTransactionAddressTitleComponent: Component {
     let address: String
@@ -1503,6 +1504,7 @@ public final class WalletTransactionItemComponent: Component {
             let compactTime = stringForShortTimestamp(
                 hours: dateComponents.hour,
                 minutes: dateComponents.minutes,
+                seconds: tghubSeconds(transaction.timestamp % 60, ofEventAt: transaction.timestamp),
                 dateTimeFormat: component.dateTimeFormat
             )
             let dateText: String

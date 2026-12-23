@@ -843,7 +843,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                 if let availability = gift.availability {
                                     let availabilityString: String
                                     if availability.total > 9999 {
-                                        availabilityString = compactNumericCountString(Int(availability.total))
+                                        availabilityString = officialCompactNumericCountString(Int(availability.total))
                                     } else {
                                         availabilityString = "\(availability.total)"
                                     }

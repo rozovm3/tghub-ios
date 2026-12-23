@@ -843,7 +843,13 @@ public final class ReactionButtonAsyncNode: ContextControllerSourceView {
                 #if DEBUG && false
                 let compactString = "4K"
                 #else
-                let compactString = countString(Int64(spec.component.count))
+                let compactString: String
+                if case .stars = spec.component.reaction.value {
+                    // TGHub: a sum of stars is not one of "Exact numbers"
+                    compactString = officialCountString(Int64(spec.component.count))
+                } else {
+                    compactString = countString(Int64(spec.component.count))
+                }
                 #endif
                 
                 if spec.component.count != 0 {

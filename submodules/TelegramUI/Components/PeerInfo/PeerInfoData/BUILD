@@ -27,6 +27,7 @@ swift_library(
         "//submodules/WebUI",
         "//submodules/WalletContext",
         "//submodules/TemporaryCachedPeerDataManager",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

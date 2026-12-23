@@ -1,6 +1,7 @@
 import Foundation
 import SwiftSignalKit
 import TelegramCore
+import TGHubInterface
 
 private func suggestedUserPresenceStringRefreshTimeout(_ presence: EnginePeer.Presence, relativeTo timestamp: Int32, isOnline: Bool?) -> Double {
     switch presence.status {
@@ -16,6 +17,9 @@ private func suggestedUserPresenceStringRefreshTimeout(_ presence: EnginePeer.Pr
                     return Double((30 - difference) + 1)
                 } else if difference < 60 * 60 {
                     return Double((difference % 60) + 1)
+                } else if difference < 12 * 60 * 60 && TGHubInterface.current.relativeLastSeen {
+                    // TGHub: "Relative last seen" counts hours too, and after twelve of them the time is exact.
+                    return Double(60 * 60 - difference % (60 * 60) + 1)
                 } else {
                     return Double.infinity
                 }

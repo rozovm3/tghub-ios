@@ -16,6 +16,7 @@ import PhotoResources
 import PeerInfoPaneNode
 import WebUI
 import WalletContext
+import TGHubInterface
 
 public enum PeerInfoUpdatingAvatar {
     case none
@@ -1274,6 +1275,17 @@ public func peerInfoScreenData(
                     }
                     subscriber.putNext(data)
                 }
+                // TGHub: "Relative last seen" goes on after the first refresh.
+                let tghubRefresh: () -> Void = {
+                    notify()
+                    let _ = manager.with { manager -> Void in
+                        if let presence = manager.currentValue {
+                            manager.updateManager?.with { updateManager in
+                                updateManager.reset(presence: EnginePeer.Presence(presence))
+                            }
+                        }
+                    }
+                }
                 // TGHub Ghost Mode: while "Don't send online status" is on, the own profile shows the status others see.
                 let tghubOwnStatus: Signal<TelegramUserPresence?, NoError> = userPeerId == context.account.peerId ? context.account.tghubGhostMode.ownStatusWhileNotSendingOnline() : .single(nil)
                 let disposable = (combineLatest(context.account.viewTracker.peerView(userPeerId, updateData: false), tghubOwnStatus)
@@ -1325,9 +1337,13 @@ public func peerInfoScreenData(
                                 } else {
                                     updateManager = QueueLocalObject<PeerPresenceStatusManager>(queue: .mainQueue(), generate: {
                                         return PeerPresenceStatusManager(update: {
-                                            notify()
+                                            tghubRefresh()
                                         })
                                     })
+                                    // TGHub: officially nothing keeps the manager, and its timer never fires.
+                                    if TGHubInterface.current.relativeLastSeen {
+                                        manager.updateManager = updateManager
+                                    }
                                 }
                                 updateManager.with { updateManager in
                                     updateManager.reset(presence: EnginePeer.Presence(presence))
@@ -1339,7 +1355,13 @@ public func peerInfoScreenData(
                         notify()
                     }
                 })
-                return disposable
+                return ActionDisposable {
+                    disposable.dispose()
+                    // TGHub: the manager and its refresh hold each other: a closed profile would go on refreshing.
+                    let _ = manager.with { manager -> Void in
+                        manager.updateManager = nil
+                    }
+                }
             }
             |> distinctUntilChanged
             

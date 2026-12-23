@@ -1377,7 +1377,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             if !isExpired {
                 if !isPoll {
                     // TGHub: for a photo without text the official "Copy" copies the photo, so "Copy Photo" takes its place.
-                    let tghubCopiesPhotoOnly = messageText.isEmpty && richMessageMarkdown == nil && diceEmoji == nil && tghubCopyablePhoto(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message) != nil
+                    // Self-destructing media, which the history may keep here unburnt, has neither.
+                    let tghubCopiesPhotoOnly = messageText.isEmpty && richMessageMarkdown == nil && diceEmoji == nil && (message.containsSecretMedia || tghubCopyablePhoto(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message) != nil)
                     if !isCopyProtected && !tghubCopiesPhotoOnly {
                         actions.append(.action(ContextMenuActionItem(id: TGHubMessageMenuAction.copy, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)

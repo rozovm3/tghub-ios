@@ -316,7 +316,7 @@ public struct TGHubStrings {
     public var appIconStreaks: String { return self.pick("Острые полосы", "Speed lines") }
 
     // The history of deleted and edited messages (TGHubMessageHistory.swift).
-    public var messageHistory: String { return self.pick("Сохранение сообщений", "Message history") }
+    public var messageHistory: String { return self.pick("Сохранение сообщений", "Message saving") }
     public var saveDeleted: String { return self.pick("Сохранять удалённые сообщения", "Save deleted messages") }
     public var saveEdits: String { return self.pick("Сохранять историю изменений", "Save edit history") }
     public var inPrivateChats: String { return self.pick("Личные чаты", "Private chats") }

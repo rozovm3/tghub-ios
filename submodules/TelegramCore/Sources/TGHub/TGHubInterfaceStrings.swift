@@ -20,7 +20,7 @@ public extension TGHubStrings {
     var pollResultsBeforeVotingText: String { return self.pick("Голоса у каждого варианта опроса, пока вы не проголосовали", "Votes for each poll option before you vote") }
     var filterZalgo: String { return self.pick("Фильтр «zalgo»", "“Zalgo” filter") }
     var filterZalgoText: String { return self.pick("Убирает значки, которые наползают на соседние строки", "Removes marks that spill over other lines") }
-    var messagesFooter: String { return self.pick("Индикатор онлайна — точка на аватарах в группах. Метки «изменено» и «удалено» настраиваются в «Сохранении сообщений».", "The online indicator is a dot on avatars in groups. The “edited” and “deleted” marks are set in Message Saving.") }
+    var messagesFooter: String { return self.pick("Индикатор онлайна — точка на аватарах в группах. Метки «изменено» и «удалено» настраиваются в «Сохранении сообщений».", "The online indicator is a dot on avatars in groups. The “edited” and “deleted” marks are set in “Message saving”.") }
 
     // Appearance ▸ Time and numbers
     var sectionTimeAndNumbers: String { return self.pick("Время и числа", "Time and numbers") }

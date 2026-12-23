@@ -8,7 +8,7 @@ import ItemListUI
 import PresentationDataUtils
 import AccountContext
 
-// TGHub: Settings ▸ TGHub ▸ "Message history", the settings of the history of deleted and edited messages, as AyuGram
+// TGHub: Settings ▸ TGHub ▸ "Message saving", the settings of the history of deleted and edited messages, as AyuGram
 // Android lays them out. Per account. Behaviour: docs/spec/message-history.md in the TGHub repository.
 
 public let tghubMessageHistorySettingsIcon: UIImage? = renderSettingsIcon(name: "Item List/Icons/Delete", backgroundColors: [UIColor(rgb: 0xff9500)])

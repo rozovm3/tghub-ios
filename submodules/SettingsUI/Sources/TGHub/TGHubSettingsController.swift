@@ -10,7 +10,7 @@ import AccountContext
 import AppBundle
 import ContextUI
 
-// TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode and Message history,
+// TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode and Message saving,
 // each account's own, then Appearance and Behavior, one value for the whole app.
 
 public let tghubSettingsIcon: UIImage? = {

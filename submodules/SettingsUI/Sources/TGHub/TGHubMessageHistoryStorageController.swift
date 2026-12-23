@@ -9,7 +9,7 @@ import ItemListUI
 import PresentationDataUtils
 import AccountContext
 
-// TGHub: Settings ▸ TGHub ▸ Message history ▸ "Storage usage": what the deleted message history keeps, as a diagram by
+// TGHub: Settings ▸ TGHub ▸ Message saving ▸ "Storage usage": what the deleted message history keeps, as a diagram by
 // kind, the kinds with sizes and checkboxes, and below them tabs (private, groups, channels) with the chats by size. A
 // chat opens the same screen for itself alone. Clearing goes through TGHubMessageHistoryStorage.swift and touches only
 // TGHub's own copies, never the chats' messages.

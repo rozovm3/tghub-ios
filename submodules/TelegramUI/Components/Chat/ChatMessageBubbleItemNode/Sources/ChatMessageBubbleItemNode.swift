@@ -2230,6 +2230,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         if bubbleStyle.isBubbleless && !isAd {
             needsShareButton = false
         }
+        // TGHub: "Hide side Share button". Only a round video has its comments behind this button.
+        if needsShareButton && tghubHidesShareButton(chatLocation: item.chatLocation, subject: item.associatedData.subject, message: EngineMessage(item.message), accountPeerId: item.context.account.peerId, disableComments: !item.message.media.contains(where: { ($0 as? TelegramMediaFile)?.isInstantVideo == true })) {
+            needsShareButton = false
+        }
 
         var tmpWidth: CGFloat
         if allowFullWidth {
@@ -3224,7 +3228,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     // baseline. It is just the time: who signed a post and when a message was edited are at the top of
                     // its context menu. A post keeps its view count after it: an eye and a short number.
                     let dateFont = Font.regular(chatMessageBubblelessHeaderTimeFontSize(baseDisplaySize: item.presentationData.fontSize.baseDisplaySize))
-                    let timeText = stringForMessageTimestampStatus(context: item.context, message: EngineMessage(firstMessage), dateTimeFormat: item.presentationData.dateTimeFormat, nameDisplayOrder: item.presentationData.nameDisplayOrder, strings: item.presentationData.strings, format: item.presentationData.isPreview ? .full : .regular, associatedData: item.associatedData, ignoreAuthor: true)
+                    let timeText = tghubSplitForwardCount(stringForMessageTimestampStatus(context: item.context, message: EngineMessage(firstMessage), dateTimeFormat: item.presentationData.dateTimeFormat, nameDisplayOrder: item.presentationData.nameDisplayOrder, strings: item.presentationData.strings, format: item.presentationData.isPreview ? .full : .regular, associatedData: item.associatedData, ignoreAuthor: true)).dateText
                     let dateLayout = bubblelessHeaderDateLayout ?? TextNode.asyncLayout(nil)
                     let dateSizeAndApply = dateLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: timeText, font: dateFont, textColor: messageTheme.secondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, maximumNodeWidth * 0.5), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                     var rankSpace: CGFloat = 0.0
@@ -3237,7 +3241,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     
                     var views: (icon: UIImage, iconOrigin: CGPoint, size: CGSize, origin: CGPoint, apply: () -> TextNode)?
                     if let viewCount = firstMessage.attributes.first(where: { $0 is ViewCountMessageAttribute }) as? ViewCountMessageAttribute {
-                        let viewsText = compactNumericCountString(viewCount.count, decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator)
+                        let viewsText = compactNumericCountString(viewCount.count, decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator) + tghubForwardCountSuffix(message: EngineMessage(firstMessage), decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator)
                         let viewsLayout = bubblelessHeaderViewsLayout ?? TextNode.asyncLayout(nil)
                         let viewsSizeAndApply = viewsLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: viewsText, font: dateFont, textColor: messageTheme.secondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                         let viewsIcon = PresentationResourcesChat.principalGraphics(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper, bubbleCorners: item.presentationData.chatBubbleCorners).incomingDateAndStatusImpressionIcon

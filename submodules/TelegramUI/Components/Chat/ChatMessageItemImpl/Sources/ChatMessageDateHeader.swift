@@ -21,6 +21,7 @@ import ComponentFlow
 import EmojiStatusComponent
 import AppBundle
 import GlassBackgroundComponent
+import TGHubInterface
 
 private let timezoneOffset: Int32 = {
     let nowTimestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
@@ -550,7 +551,7 @@ private final class ChatMessagePeerContentNode: ASDisplayNode {
         case let .peer(peer):
             text = peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)
         case let .thread(_, info):
-            text = info.title
+            text = tghubWithoutZalgo(info.title) // TGHub: "zalgo" filter
         }
         self.text = text
         
@@ -1117,6 +1118,7 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
     private var hierarchyTrackingLayer: HierarchyTrackingLayer?
     
     private var backgroundContent: WallpaperBubbleBackgroundNode?
+    private var tghubOnlineDotNode: TGHubAvatarOnlineDotNode? // TGHub: online dot in groups
     
     private var isAvatarHidden: Bool = false
     
@@ -1179,10 +1181,34 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
         }
 
         self.updateSelectionState(animated: false)
+        self.tghubUpdateOnlineDot()
     }
     
     deinit {
         self.cachedDataDisposable.dispose()
+    }
+    
+    // TGHub: online dot in groups
+    private func tghubUpdateOnlineDot() {
+        guard tghubAvatarCanShowOnlineDot(context: self.context, peer: self.peer, chatPeerId: self.messageReference?.id?.peerId) else {
+            if let dotNode = self.tghubOnlineDotNode {
+                self.tghubOnlineDotNode = nil
+                dotNode.removeFromSupernode()
+            }
+            return
+        }
+        let dotNode: TGHubAvatarOnlineDotNode
+        if let current = self.tghubOnlineDotNode {
+            dotNode = current
+        } else {
+            dotNode = TGHubAvatarOnlineDotNode()
+            self.tghubOnlineDotNode = dotNode
+            self.avatarNode.addSubnode(dotNode)
+            dotNode.start(context: self.context, peerId: self.peerId)
+        }
+        dotNode.updateColors(theme: self.presentationData.theme.theme)
+        let dotSize = TGHubAvatarOnlineDotNode.dotSize
+        dotNode.frame = CGRect(origin: CGPoint(x: avatarHeaderSize() - dotSize.width + 1.0, y: avatarHeaderSize() - dotSize.height + 1.0), size: dotSize)
     }
 
     public func setCustomLetters(context: AccountContext, theme: PresentationTheme, synchronousLoad: Bool, letters: [String], emptyColor: UIColor) {
@@ -1364,6 +1390,7 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
         if self.presentationData !== presentationData {
             self.presentationData = presentationData
             self.setNeedsLayout()
+            self.tghubUpdateOnlineDot()
         }
     }
 

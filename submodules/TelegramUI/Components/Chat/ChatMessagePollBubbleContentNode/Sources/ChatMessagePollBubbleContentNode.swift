@@ -30,6 +30,7 @@ import PlainButtonComponent
 import LottieComponent
 import UndoUI
 import TelegramStringFormatting
+import TGHubInterface
 
 private final class ChatMessagePollOptionRadioNodeParameters: NSObject {
     let timestamp: Double
@@ -414,7 +415,8 @@ private func generatePercentageAnimationImages(presentationData: ChatPresentatio
 }
 
 private func generateCountImage(presentationData: ChatPresentationData, incoming: Bool, value: Int32, targetValue: Int32) -> UIImage {
-    let targetString = "\(targetValue)"
+    // TGHub: a number shown whole has separators, which take room too
+    let targetString = TGHubInterface.current.exactNumbers ? compactNumericCountString(Int(targetValue), decimalSeparator: presentationData.dateTimeFormat.decimalSeparator) : "\(targetValue)"
     let targetSize = (targetString as NSString).size(withAttributes: [.font: countFont])
     let imageSize = CGSize(width: ceil(targetSize.width) + 2.0, height: 20.0)
     return generateImage(imageSize, rotatedContext: { size, context in
@@ -443,11 +445,29 @@ private func generateCountAnimationImages(presentationData: ChatPresentationData
     return images
 }
 
+// TGHub: results before voting. The radio button stays where the percentage would be, so both numbers go to the right.
+private func tghubGenerateEarlyResultImage(presentationData: ChatPresentationData, incoming: Bool, percent: Int, count: Int32) -> UIImage {
+    let countString = compactNumericCountString(Int(count), decimalSeparator: presentationData.dateTimeFormat.decimalSeparator)
+    let string = NSAttributedString(
+        string: "\(percent)% · \(countString)",
+        font: countFont,
+        textColor: incoming ? presentationData.theme.theme.chat.message.incoming.primaryTextColor : presentationData.theme.theme.chat.message.outgoing.primaryTextColor
+    )
+    let imageSize = CGSize(width: ceil(string.size().width) + 2.0, height: 20.0)
+    return generateImage(imageSize, rotatedContext: { size, context in
+        UIGraphicsPushContext(context)
+        context.clear(CGRect(origin: CGPoint(), size: size))
+        string.draw(at: CGPoint(x: 0.0, y: 2.0))
+        UIGraphicsPopContext()
+    })!
+}
+
 private struct ChatMessagePollOptionResult: Equatable {
     let normalized: CGFloat
     let percent: Int
     let count: Int32
     let recentVoterPeerIds: [EnginePeer.Id]
+    var tghubIsBeforeVoting: Bool = false // TGHub: shown beside the radio button, the option can still be chosen
 }
 
 private struct ChatMessagePollOptionSelection: Equatable {
@@ -747,7 +767,7 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
             return
         }
         
-        if let _ = self.currentResult {
+        if let currentResult = self.currentResult, !currentResult.tghubIsBeforeVoting {
             self.resultPressed?()
             return
         }
@@ -888,7 +908,8 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
                 message: message
             )
 
-            let shouldHaveRadioNode = optionResult == nil
+            let isBeforeVoting = optionResult?.tghubIsBeforeVoting == true // TGHub
+            let shouldHaveRadioNode = optionResult == nil || isBeforeVoting
             let isSelectable: Bool
             if shouldHaveRadioNode, poll.kind.multipleAnswers, forceSelected == nil, !Namespaces.Message.allNonRegular.contains(message.id.namespace) {
                 isSelectable = true
@@ -908,7 +929,11 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
             var updatedCountImage: UIImage?
             if displayCount && (currentResult != optionResult || themeUpdated) {
                 let value = optionResult?.count ?? 0
-                updatedCountImage = generateCountImage(presentationData: presentationData, incoming: incoming, value: value, targetValue: value)
+                if let optionResult, isBeforeVoting {
+                    updatedCountImage = tghubGenerateEarlyResultImage(presentationData: presentationData, incoming: incoming, percent: optionResult.percent, count: optionResult.count)
+                } else {
+                    updatedCountImage = generateCountImage(presentationData: presentationData, incoming: incoming, value: value, targetValue: value)
+                }
             }
 //            let countInset: CGFloat
 //            if displayCount {
@@ -947,7 +972,7 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
             var updatedResultIcon = false
 
             var selection: ChatMessagePollOptionSelection?
-            if optionResult != nil {
+            if optionResult != nil && !isBeforeVoting { // TGHub: a quiz's right answer is not given away
                 if let voters = poll.results.voters {
                     for voter in voters {
                         if voter.opaqueIdentifier == option.opaqueIdentifier {
@@ -1182,7 +1207,9 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
                     if let image = node.countImage, displayCount {
                         let countFrame = CGRect(origin: CGPoint(x: trailingOriginX - image.size.width, y: floor((contentLayoutHeight - image.size.height) * 0.5)), size: image.size)
                         node.countNode.frame = countFrame
-                        if animated && previousResult?.count != optionResult?.count {
+                        if isBeforeVoting || previousResult?.tghubIsBeforeVoting == true {
+                            node.countNode.layer.removeAnimation(forKey: "image")
+                        } else if animated && previousResult?.count != optionResult?.count {
                             let countDuration = 0.27
                             let images = generateCountAnimationImages(presentationData: presentationData, incoming: incoming, from: previousResult?.count ?? 0, to: optionResult?.count ?? 0, duration: countDuration)
                             if !images.isEmpty {
@@ -1451,7 +1478,7 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
                     node.resultBarIconNode.frame = CGRect(origin: CGPoint(x: barFrame.minX - 6.0 - 16.0, y: barFrame.minY + floor((barFrame.height - 16.0) / 2.0)), size: CGSize(width: 16.0, height: 16.0))
                     node.resultBarBackgroundNode.alpha = optionResult != nil ? 1.0 : 0.0
                     node.resultBarNode.alpha = optionResult != nil ? 1.0 : 0.0
-                    node.percentageNode.alpha = optionResult != nil ? 1.0 : 0.0
+                    node.percentageNode.alpha = optionResult != nil && !isBeforeVoting ? 1.0 : 0.0
                     node.countNode.alpha = optionResult != nil ? 1.0 : 0.0
                     node.separatorNode.alpha = optionResult == nil ? 1.0 : 0.0
                     node.resultBarIconNode.alpha = optionResult != nil ? 1.0 : 0.0
@@ -1460,7 +1487,9 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
                             if optionResult != nil {
                                 node.resultBarBackgroundNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
                                 node.resultBarNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
-                                node.percentageNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                                if !isBeforeVoting {
+                                    node.percentageNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                                }
                                 node.countNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                                 if !recentVoterPeers.isEmpty {
                                     node.avatarsNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
@@ -1470,7 +1499,9 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
                             } else {
                                 node.resultBarBackgroundNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.4)
                                 node.resultBarNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.4)
-                                node.percentageNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2)
+                                if currentResult?.tghubIsBeforeVoting != true {
+                                    node.percentageNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2)
+                                }
                                 node.countNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2)
                                 node.avatarsNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2)
                                 node.separatorNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
@@ -2956,6 +2987,7 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
                         voters = poll.results.voters
                     }
                     var votedFor = Set<Data>()
+                    var isBeforeVoting = false // TGHub: results before voting
                     if let voters = voters, let totalVoters = poll.results.totalVoters {
                         var didVote = false
                         for voter in voters {
@@ -2965,7 +2997,10 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
                             }
                         }
                         totalVoterCount = totalVoters
-                        if didVote || isClosed || isPreviewingResults || isRestricted {
+                        if !didVote && !isClosed && !isPreviewingResults && !isRestricted && !poll.hideResultsUntilClose && TGHubInterface.current.showPollResults && voters.contains(where: { $0.count != nil }) {
+                            isBeforeVoting = true
+                        }
+                        if didVote || isClosed || isPreviewingResults || isRestricted || isBeforeVoting {
                             for i in 0 ..< poll.options.count {
                                 inner: for optionVoters in voters {
                                     if optionVoters.opaqueIdentifier == poll.options[i].opaqueIdentifier {
@@ -3004,7 +3039,7 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
                         }
                         if let count = optionVoterCount[i] {
                             if maxOptionVoterCount != 0 && totalVoterCount != 0 {
-                                optionResult = ChatMessagePollOptionResult(normalized: CGFloat(count) / CGFloat(maxOptionVoterCount), percent: optionVoterCounts[i], count: count, recentVoterPeerIds: recentVoterPeerIds)
+                                optionResult = ChatMessagePollOptionResult(normalized: CGFloat(count) / CGFloat(maxOptionVoterCount), percent: optionVoterCounts[i], count: count, recentVoterPeerIds: isBeforeVoting ? [] : recentVoterPeerIds, tghubIsBeforeVoting: isBeforeVoting)
                             } else if isClosed || isRestricted {
                                 optionResult = ChatMessagePollOptionResult(normalized: 0, percent: 0, count: 0, recentVoterPeerIds: recentVoterPeerIds)
                             }

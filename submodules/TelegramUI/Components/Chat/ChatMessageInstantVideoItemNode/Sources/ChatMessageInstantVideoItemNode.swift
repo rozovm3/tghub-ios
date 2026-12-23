@@ -398,6 +398,10 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
             if let subject = item.associatedData.subject, case .messageOptions = subject {
                 needsShareButton = false
             }
+            // TGHub: "Hide side Share button"
+            if needsShareButton && tghubHidesShareButton(chatLocation: item.chatLocation, subject: item.associatedData.subject, message: EngineMessage(item.message), accountPeerId: item.context.account.peerId, disableComments: false) {
+                needsShareButton = false
+            }
             
             var layoutInsets = layoutConstants.instantVideo.insets
             if dateHeaderAtBottom.hasDate && dateHeaderAtBottom.hasTopic {

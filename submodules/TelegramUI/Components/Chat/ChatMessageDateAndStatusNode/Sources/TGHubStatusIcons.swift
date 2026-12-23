@@ -2,6 +2,9 @@ import Foundation
 import UIKit
 import Display
 import AppBundle
+import TelegramCore
+import TelegramPresentationData
+import TGHubInterface
 
 // TGHub: the history of deleted and edited messages draws its marks as icons beside a message's time when
 // "Icons instead of marks" is on: a bin for a kept copy of a deleted message, a pen for an edited one.
@@ -59,4 +62,64 @@ func tghubStatusIcon(deleted: Bool, edited: Bool, color: UIColor, height: CGFloa
         return nil
     }
     return tghubStatusIconCache.image(deleted: deleted, edited: edited, color: color, height: height)
+}
+
+// MARK: - Forward count
+
+/// Stands on both sides of the forward count at the start of the date text.
+private let tghubForwardCountMarker: Character = "\u{E0D2}"
+
+/// The count of a message's forwards, when the server sent one and the setting shows it.
+public func tghubForwardCount(message: EngineMessage) -> Int? {
+    guard TGHubInterface.current.showForwardCount, message.adAttribute == nil else {
+        return nil
+    }
+    for attribute in message.attributes {
+        if let attribute = attribute as? ForwardCountMessageAttribute, attribute.count > 0 {
+            return attribute.count
+        }
+    }
+    return nil
+}
+
+func tghubMarkedForwardCount(_ count: Int) -> String {
+    return "\(tghubForwardCountMarker)\(count)\(tghubForwardCountMarker)"
+}
+
+/// The date text without the marked forward count, and that count.
+public func tghubSplitForwardCount(_ dateText: String) -> (dateText: String, forwardCount: Int?) {
+    guard dateText.first == tghubForwardCountMarker else {
+        return (dateText, nil)
+    }
+    let rest = dateText.dropFirst()
+    guard let end = rest.firstIndex(of: tghubForwardCountMarker) else {
+        return (dateText, nil)
+    }
+    return (String(rest[rest.index(after: end)...]), Int(rest[..<end]))
+}
+
+/// The forward count as text, after the views in the header of a message without a bubble.
+public func tghubForwardCountSuffix(message: EngineMessage, decimalSeparator: String) -> String {
+    guard let count = tghubForwardCount(message: message) else {
+        return ""
+    }
+    return "  \u{21AA}\u{FE0E} \(compactNumericCountString(count, decimalSeparator: decimalSeparator))"
+}
+
+/// The arrow and the number, drawn as one picture to the left of the views.
+func tghubForwardCountImage(text: String, font: UIFont, color: UIColor) -> UIImage? {
+    let string = NSAttributedString(string: text, font: font, textColor: color)
+    let bounds = string.boundingRect(with: CGSize(width: 200.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
+    let side = floor(font.pointSize)
+    let spacing: CGFloat = 1.0
+    let height = max(side, ceil(bounds.height))
+    let size = CGSize(width: side + spacing + ceil(bounds.width), height: height)
+    let icon = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: color)
+    return generateImage(size, rotatedContext: { size, context in
+        context.clear(CGRect(origin: CGPoint(), size: size))
+        UIGraphicsPushContext(context)
+        icon?.draw(in: CGRect(origin: CGPoint(x: 0.0, y: floor((size.height - side) / 2.0)), size: CGSize(width: side, height: side)))
+        string.draw(at: CGPoint(x: side + spacing, y: floor((size.height - bounds.height) / 2.0)))
+        UIGraphicsPopContext()
+    })
 }

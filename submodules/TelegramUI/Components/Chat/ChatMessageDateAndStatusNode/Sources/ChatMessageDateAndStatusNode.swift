@@ -13,6 +13,7 @@ import AnimationCache
 import MultiAnimationRenderer
 import TelegramStringFormatting
 import StaticGlassBackground
+import TGHubInterface
 
 private func maybeAddRotationAnimation(_ layer: CALayer, duration: Double) {
     if let _ = layer.animation(forKey: "clockFrameAnimation") {
@@ -336,6 +337,8 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
     private var impressionIcon: ASImageNode?
     /// TGHub: the deleted and edited icons (TGHubStatusIcons.swift).
     private var tghubIcon: ASImageNode?
+    /// TGHub: the arrow and the number of forwards, left of the views.
+    private var tghubForwardsNode: ASImageNode?
     private var reactionNodes: [MessageReaction.Reaction: StatusReactionNode] = [:]
     private let reactionButtonsContainer = ReactionButtonsAsyncLayoutContainer()
     private var reactionButtonNode: HighlightTrackingButtonNode?
@@ -398,6 +401,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
         var currentBackgroundNode = self.backgroundNode
         var currentImpressionIcon = self.impressionIcon
         var currentTGHubIcon = self.tghubIcon
+        var currentTGHubForwardsNode = self.tghubForwardsNode
         var currentRepliesIcon = self.repliesIcon
         var currentStarsIcon = self.starsIcon
 
@@ -609,7 +613,9 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                 }
             }
             
-            var updatedDateText = arguments.dateText
+            // TGHub: "Show forward count"
+            let tghubSplitDate = tghubSplitForwardCount(arguments.dateText)
+            var updatedDateText = tghubSplitDate.dateText
             // TGHub: the marks of the message history settings, as icons or as text.
             let tghubSettings = arguments.context.account.tghubMessageHistory.current
             var tghubDeletedIcon = false
@@ -648,6 +654,27 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             
             var impressionSize = CGSize()
             var impressionWidth: CGFloat = 0.0
+            
+            // TGHub: the forward count goes first and moves the views after it by its width, which goes with the
+            // impression icon's as well.
+            var tghubForwardsImage: UIImage?
+            var tghubForwardsWidth: CGFloat = 0.0
+            if let forwardCount = tghubSplitDate.forwardCount {
+                tghubForwardsImage = tghubForwardCountImage(text: compactNumericCountString(forwardCount, decimalSeparator: arguments.presentationData.dateTimeFormat.decimalSeparator), font: dateFont, color: dateColor)
+            }
+            if let tghubForwardsImage {
+                if currentTGHubForwardsNode == nil {
+                    let iconNode = ASImageNode()
+                    iconNode.isLayerBacked = true
+                    iconNode.displayWithoutProcessing = true
+                    iconNode.displaysAsynchronously = false
+                    currentTGHubForwardsNode = iconNode
+                }
+                tghubForwardsWidth = tghubForwardsImage.size.width + 5.0
+            } else {
+                currentTGHubForwardsNode = nil
+            }
+            
             if let impressionImage = impressionImage {
                 if currentImpressionIcon == nil {
                     let iconNode = ASImageNode()
@@ -661,6 +688,8 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             } else {
                 currentImpressionIcon = nil
             }
+            
+            impressionWidth += tghubForwardsWidth
             
             // TGHub: the icons stand right before the time; the width goes with the impression icon's, which every
             // position after it already counts.
@@ -830,7 +859,10 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             
             if arguments.replyCount > 0 {
                 let countString: String
-                if arguments.replyCount > 1000000 {
+                if TGHubInterface.current.exactNumbers {
+                    // TGHub: "Exact numbers"
+                    countString = tghubExactNumber(Int64(arguments.replyCount))
+                } else if arguments.replyCount > 1000000 {
                     countString = "\(arguments.replyCount / 1000000)M"
                 } else if arguments.replyCount > 1000 {
                     countString = "\(arguments.replyCount / 1000)K"
@@ -1238,7 +1270,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                         let _ = dateApply()
                         
                         if let currentImpressionIcon = currentImpressionIcon {
-                            let impressionIconFrame = CGRect(origin: CGPoint(x: leftOffset + leftInset + backgroundInsets.left, y: backgroundInsets.top + 1.0 + offset + verticalInset + floor((date.size.height - impressionSize.height) / 2.0)), size: impressionSize)
+                            let impressionIconFrame = CGRect(origin: CGPoint(x: leftOffset + leftInset + backgroundInsets.left + tghubForwardsWidth, y: backgroundInsets.top + 1.0 + offset + verticalInset + floor((date.size.height - impressionSize.height) / 2.0)), size: impressionSize)
                             currentImpressionIcon.displaysAsynchronously = false
                             if currentImpressionIcon.image !== impressionImage {
                                 currentImpressionIcon.image = impressionImage
@@ -1253,6 +1285,21 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                         } else if let impressionIcon = strongSelf.impressionIcon {
                             impressionIcon.removeFromSupernode()
                             strongSelf.impressionIcon = nil
+                        }
+                        
+                        if let currentTGHubForwardsNode = currentTGHubForwardsNode, let tghubForwardsImage {
+                            let forwardsFrame = CGRect(origin: CGPoint(x: leftOffset + leftInset + backgroundInsets.left, y: backgroundInsets.top + 1.0 + offset + verticalInset + floor((date.size.height - tghubForwardsImage.size.height) / 2.0)), size: tghubForwardsImage.size)
+                            currentTGHubForwardsNode.image = tghubForwardsImage
+                            if currentTGHubForwardsNode.supernode == nil {
+                                strongSelf.tghubForwardsNode = currentTGHubForwardsNode
+                                strongSelf.addSubnode(currentTGHubForwardsNode)
+                                currentTGHubForwardsNode.frame = forwardsFrame
+                            } else {
+                                animation.animator.updateFrame(layer: currentTGHubForwardsNode.layer, frame: forwardsFrame, completion: nil)
+                            }
+                        } else if let tghubForwardsNode = strongSelf.tghubForwardsNode {
+                            tghubForwardsNode.removeFromSupernode()
+                            strongSelf.tghubForwardsNode = nil
                         }
                         
                         if let currentTGHubIcon = currentTGHubIcon {

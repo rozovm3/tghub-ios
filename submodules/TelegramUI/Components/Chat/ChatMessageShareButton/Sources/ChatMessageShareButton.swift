@@ -11,6 +11,7 @@ import ChatMessageItemCommon
 import ContextUI
 import HierarchyTrackingLayer
 import StaticGlassBackground
+import TGHubInterface
 
 public class ChatMessageShareButton: ASDisplayNode {
     private let referenceNode: ContextReferenceContentNode
@@ -291,7 +292,10 @@ public class ChatMessageShareButton: ASDisplayNode {
             let textColor = bubbleVariableColor(variableColor: presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: presentationData.theme.wallpaper)
             
             let countString: String
-            if replyCount >= 1000 * 1000 {
+            if TGHubInterface.current.exactNumbers {
+                // TGHub: "Exact numbers"
+                countString = tghubExactNumber(Int64(replyCount))
+            } else if replyCount >= 1000 * 1000 {
                 countString = "\(replyCount / 1000_000)M"
             } else if replyCount >= 1000 {
                 countString = "\(replyCount / 1000)K"
@@ -300,7 +304,13 @@ public class ChatMessageShareButton: ASDisplayNode {
             }
             
             textNode.attributedText = NSAttributedString(string: countString, font: Font.regular(11.0), textColor: textColor)
-            let textSize = textNode.updateLayout(CGSize(width: 100.0, height: 100.0))
+            var textSize = textNode.updateLayout(CGSize(width: 100.0, height: 100.0))
+            if TGHubInterface.current.exactNumbers && textSize.width > size.width - 4.0 {
+                // TGHub: a whole number may be wider than the button, so its font gets smaller.
+                let fontSize = max(6.0, floor(11.0 * (size.width - 4.0) / textSize.width))
+                textNode.attributedText = NSAttributedString(string: countString, font: Font.regular(fontSize), textColor: textColor)
+                textSize = textNode.updateLayout(CGSize(width: 100.0, height: 100.0))
+            }
             size.height += textSize.height - 1.0
             textNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - textSize.width) / 2.0), y: size.height - textSize.height - 4.0), size: textSize)
         } else if let textNode = self.textNode {

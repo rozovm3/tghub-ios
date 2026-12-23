@@ -6,6 +6,7 @@ import TelegramStringFormatting
 import TextFormat
 import LocalizedPeerData
 import AccountContext
+import TGHubInterface
 
 public enum MessageTimestampStatusFormat {
     case full
@@ -114,7 +115,7 @@ public func messageTimestampStatusAuthorTitle(context: AccountContext, message: 
             }
         }
     }
-    return authorTitle
+    return authorTitle.flatMap { tghubWithoutZalgo($0) } // TGHub: "zalgo" filter
 }
 
 public func stringForMessageTimestampStatus(
@@ -163,7 +164,13 @@ public func stringForMessageTimestampStatus(
         timestamp = orignalDate
     }
     
-    var dateText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)
+    // TGHub: "Time with seconds". A scheduled message keeps the time official shows.
+    let isScheduled = message.scheduleTime != nil
+    func timeString(_ timestamp: Int32) -> String {
+        return stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat, withSeconds: !isScheduled && tghubShowsSeconds(ofEventAt: timestamp))
+    }
+    
+    var dateText = timeString(timestamp)
     if timestamp == scheduleWhenOnlineTimestamp {
         dateText = "         "
     }
@@ -227,15 +234,15 @@ public func stringForMessageTimestampStatus(
         }
         if isFullEditedDate {
             if dayText.isEmpty {
-                dateText = strings.Message_EditTodayFullDateFormat(stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
+                dateText = strings.Message_EditTodayFullDateFormat(timeString(timestamp)).string
             } else {
-                dateText = strings.Message_EditFullDateFormat(dayText, stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
+                dateText = strings.Message_EditFullDateFormat(dayText, timeString(timestamp)).string
             }
         } else {
-            dateText = strings.Message_FullDateFormat(dayText, stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
+            dateText = strings.Message_FullDateFormat(dayText, timeString(timestamp)).string
         }
     } else if let forwardInfo = message.forwardInfo, forwardInfo.flags.contains(.isImported) {
-        dateText = strings.Message_ImportedDateFormat(dateStringForDay(strings: strings, dateTimeFormat: dateTimeFormat, timestamp: forwardInfo.date), stringForMessageTimestamp(timestamp: forwardInfo.date, dateTimeFormat: dateTimeFormat), dateText).string
+        dateText = strings.Message_ImportedDateFormat(dateStringForDay(strings: strings, dateTimeFormat: dateTimeFormat, timestamp: forwardInfo.date), timeString(forwardInfo.date), dateText).string
     }
     
     // TGHub: a kept copy of a deleted message shows the deleted mark beside its time.
@@ -276,6 +283,11 @@ public func stringForMessageTimestampStatus(
         if let authorTitle = authorTitle, !authorTitle.isEmpty {
             dateText = "\(authorTitle), \(dateText)"
         }
+    }
+    
+    // TGHub: "Show forward count". The node takes the marked count out again and draws it with an arrow.
+    if let forwardCount = tghubForwardCount(message: message) {
+        dateText = tghubMarkedForwardCount(forwardCount) + dateText
     }
     
     return dateText

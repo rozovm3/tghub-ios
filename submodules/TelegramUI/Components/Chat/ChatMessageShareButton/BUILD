@@ -21,6 +21,7 @@ swift_library(
         "//submodules/ContextUI",
         "//submodules/Components/HierarchyTrackingLayer",
         "//submodules/TelegramUI/Components/StaticGlassBackground",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

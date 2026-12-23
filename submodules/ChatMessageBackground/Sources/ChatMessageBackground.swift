@@ -185,7 +185,8 @@ public class ChatMessageBackground: ASDisplayNode {
     }
     
     public func currentCorners(bubbleCorners: PresentationChatBubbleCorners) -> (topLeftRadius: CGFloat, topRightRadius: CGFloat, bottomLeftRadius: CGFloat, bottomRightRadius: CGFloat, drawTail: Bool)? {
-        if !bubbleCorners.bubbleMode {
+        // TGHub: so does "Remove message tails".
+        if !bubbleCorners.bubbleMode || bubbleCorners.tghubNoTails {
             // Bubble mode off draws bubbles without a tail (see PrincipalThemeEssentialGraphics).
             guard var corners = self.currentCornersWithTail(bubbleCorners: bubbleCorners) else {
                 return nil

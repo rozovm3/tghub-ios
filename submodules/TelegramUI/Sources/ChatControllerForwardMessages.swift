@@ -28,6 +28,11 @@ extension ChatControllerImpl {
     }
 
     func forwardMessages(messages: [EngineRawMessage], options: ChatInterfaceForwardOptionsState? = nil, resetCurrent: Bool) {
+        // TGHub: the kept copies of an album's deleted messages are no messages on Telegram any more.
+        let messages = messages.filter { $0.id.namespace != Namespaces.Message.TGHubDeleted }
+        guard !messages.isEmpty else {
+            return
+        }
         let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
             guard let self else {
                 return

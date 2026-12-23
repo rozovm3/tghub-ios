@@ -1376,7 +1376,9 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
             if !isExpired {
                 if !isPoll {
-                    if !isCopyProtected {
+                    // TGHub: for a photo without text the official "Copy" copies the photo, so "Copy Photo" takes its place.
+                    let tghubCopiesPhotoOnly = messageText.isEmpty && richMessageMarkdown == nil && diceEmoji == nil && tghubCopyablePhoto(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message) != nil
+                    if !isCopyProtected && !tghubCopiesPhotoOnly {
                         actions.append(.action(ContextMenuActionItem(id: TGHubMessageMenuAction.copy, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                         }, action: { _, f in
@@ -1475,6 +1477,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                             }
                             f(.default)
                         })))
+                    }
+                    // TGHub: "Copy Photo".
+                    if let item = tghubCopyPhotoContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
+                        actions.append(item)
                     }
                 }
                 
@@ -2005,8 +2011,9 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        // TGHub: "Copy Photo", "Save to Saved Messages", "Repeat" and "Clear".
-        actions.append(contentsOf: tghubMessageContextMenuItems(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, forwardedMessages: selectAll || isImage ? messages : [message], canForward: data.messageActions.options.contains(.forward) && !isCopyProtected && message.id.peerId.namespace != Namespaces.Peer.SecretChat, controllerInteraction: controllerInteraction, interfaceInteraction: interfaceInteraction))
+        // TGHub: "Save to Saved Messages", "Repeat", "Clear", "Edit history" (the previous versions of someone else's edited
+        // message) and "Details".
+        actions.append(contentsOf: tghubMessageContextMenuItems(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, forwardedMessages: selectAll || isImage ? messages : [message], canForward: data.messageActions.options.contains(.forward) && !isCopyProtected && message.id.peerId.namespace != Namespaces.Peer.SecretChat, showsEditHistory: !isPinnedMessages && messages.count == 1, controllerInteraction: controllerInteraction, interfaceInteraction: interfaceInteraction))
         
         if data.messageActions.options.contains(.report) {
             // TGHub: "Report" is one of "Menu items".
@@ -2177,16 +2184,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }, action: noAction)))
         }
 
-        // TGHub: the previous versions of someone else's edited message.
-        if !isPinnedMessages, messages.count == 1, let item = tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
-            actions.append(item)
-        }
         // TGHub: self-destructing media kept unburnt can still be marked as viewed on purpose.
         if !isPinnedMessages, messages.count == 1, let item = tghubMarkAsViewedContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message) {
-            actions.append(item)
-        }
-        // TGHub: "Details".
-        if let item = tghubDetailsContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
             actions.append(item)
         }
 

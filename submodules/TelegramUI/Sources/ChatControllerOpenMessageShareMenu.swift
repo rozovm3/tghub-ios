@@ -92,7 +92,8 @@ func chatShareToSavedMessagesAdditionalView(_ chatController: ChatControllerImpl
 
 extension ChatControllerImpl {
     func openMessageShareMenu(id: EngineMessage.Id) {
-        guard let messages = self.chatDisplayNode.historyNode.messageGroupInCurrentHistoryView(id), let message = messages.first else {
+        // TGHub: without the kept copies of an album's deleted messages.
+        guard let messages = self.chatDisplayNode.historyNode.messageGroupInCurrentHistoryView(id)?.filter({ $0.id.namespace != Namespaces.Message.TGHubDeleted }), let message = messages.first else {
             return
         }
 

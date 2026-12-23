@@ -33,10 +33,6 @@ func tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: ChatPresen
         })))
     }
 
-    if let item = tghubCopyPhotoContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
-        actions.append(item)
-    }
-
     if let item = tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
         actions.append(item)
     }

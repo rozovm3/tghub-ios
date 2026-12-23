@@ -115,10 +115,15 @@ private func messageDetailsEntries(message: EngineMessage, accountPeerId: Engine
     } else {
         chatPeerId = rawMessage.id.peerId
     }
+    let chatNamespace = rawMessage.id.peerId.namespace
+    let isOutgoing = !rawMessage.flags.contains(.Incoming)
     let senderId: EnginePeer.Id?
-    if let author = rawMessage.author {
+    if isOutgoing && (chatNamespace == Namespaces.Peer.CloudUser || chatNamespace == Namespaces.Peer.SecretChat) {
+        // The server may leave the sender out, and then the message is stored with the chat's peer as its author.
+        senderId = accountPeerId
+    } else if let author = rawMessage.author {
         senderId = tghubShownPeerId(EnginePeer(author))
-    } else if !rawMessage.flags.contains(.Incoming) {
+    } else if isOutgoing {
         senderId = accountPeerId
     } else {
         senderId = chatPeerId

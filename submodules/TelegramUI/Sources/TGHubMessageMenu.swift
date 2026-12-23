@@ -40,9 +40,10 @@ private func isRegularMessage(_ message: EngineRawMessage) -> Bool {
     return !Namespaces.Message.allNonRegular.contains(message.id.namespace) && !Namespaces.Message.allEphemeral.contains(message.id.namespace) && !message.flags.isSending
 }
 
-/// "Copy Photo", when the photo is on the device and may be copied.
-func tghubCopyPhotoContextMenuItem(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage, controllerInteraction: ChatControllerInteraction) -> ContextMenuItem? {
-    guard TGHubInterface.current.showsMenuItem(.copyPhoto), isRegularMessage(message), message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.containsSecretMedia, !chatPresentationInterfaceState.copyProtectionEnabled, !message.isCopyProtected() else {
+/// The message's photo, when it is on the device and "Copy Photo" may copy it. A kept copy of a deleted message and
+/// self-destructing media have none.
+func tghubCopyablePhoto(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage) -> EngineMediaResource? {
+    guard isRegularMessage(message), message.id.namespace != Namespaces.Message.TGHubDeleted, message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.containsSecretMedia, !chatPresentationInterfaceState.copyProtectionEnabled, !message.isCopyProtected() else {
         return nil
     }
     var photoResource: EngineMediaResource?
@@ -53,6 +54,14 @@ func tghubCopyPhotoContextMenuItem(chatPresentationInterfaceState: ChatPresentat
         }
     }
     guard let photo = photoResource, context.engine.resources.completedResourcePath(id: photo.id) != nil else {
+        return nil
+    }
+    return photo
+}
+
+/// "Copy Photo".
+func tghubCopyPhotoContextMenuItem(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage, controllerInteraction: ChatControllerInteraction) -> ContextMenuItem? {
+    guard TGHubInterface.current.showsMenuItem(.copyPhoto), let photo = tghubCopyablePhoto(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message) else {
         return nil
     }
     let strings = chatPresentationInterfaceState.strings
@@ -72,18 +81,15 @@ func tghubCopyPhotoContextMenuItem(chatPresentationInterfaceState: ChatPresentat
     }))
 }
 
-/// "Save to Saved Messages", "Repeat" and "Clear". `canForward` is the official answer whether the message may be
-/// forwarded, `forwardedMessages` what the official "Forward" would take.
-func tghubMessageContextMenuItems(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage, forwardedMessages: [EngineRawMessage], canForward: Bool, controllerInteraction: ChatControllerInteraction, interfaceInteraction: ChatPanelInterfaceInteraction) -> [ContextMenuItem] {
+/// "Save to Saved Messages", "Repeat", "Clear", "Edit history" and "Details", in this order. `canForward` is
+/// the official answer whether the message may be forwarded, `forwardedMessages` what the official "Forward" would take.
+/// The kept copies of an album's deleted messages are left out.
+func tghubMessageContextMenuItems(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage, forwardedMessages: [EngineRawMessage], canForward: Bool, showsEditHistory: Bool, controllerInteraction: ChatControllerInteraction, interfaceInteraction: ChatPanelInterfaceInteraction) -> [ContextMenuItem] {
     let settings = TGHubInterface.current
     let strings = TGHubStrings(languageCode: chatPresentationInterfaceState.strings.baseLanguageCode)
     var items: [ContextMenuItem] = []
 
-    if let item = tghubCopyPhotoContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
-        items.append(item)
-    }
-
-    let sentMessages = forwardedMessages.sorted(by: { $0.id < $1.id })
+    let sentMessages = forwardedMessages.filter({ $0.id.namespace != Namespaces.Message.TGHubDeleted }).sorted(by: { $0.id < $1.id })
     let canSendAgain = canForward && !sentMessages.isEmpty && sentMessages.allSatisfy({ message in
         return message.id.namespace == Namespaces.Message.Cloud && !message.containsSecretMedia && !message.isCopyProtected()
     })
@@ -107,6 +113,12 @@ func tghubMessageContextMenuItems(chatPresentationInterfaceState: ChatPresentati
                 let _ = context.engine.resources.removeCachedResources(ids: resourceIds, force: true, notify: true).startStandalone()
             })))
         }
+    }
+    if showsEditHistory, let item = tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
+        items.append(item)
+    }
+    if let item = tghubDetailsContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
+        items.append(item)
     }
     return items
 }

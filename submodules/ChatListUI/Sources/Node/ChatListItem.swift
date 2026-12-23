@@ -29,6 +29,7 @@ import MultilineTextComponent
 import MultilineTextWithEntitiesComponent
 import ShimmerEffect
 import GlassBackgroundComponent
+import TGHubInterface
 
 /// TGHub: where the read state has a message of the row: a kept copy of a deleted one, under the id it had.
 private func tghubReadIndex(_ message: EngineMessage) -> EngineMessage.Index {
@@ -982,6 +983,11 @@ private func revealOptions(strings: PresentationStrings, theme: PresentationThem
         if canArchive {
             if canArchivePeer(id: peerId, accountPeerId: accountPeerId) {
                 options.append(ItemListRevealOption(key: RevealOptionKey.archive.rawValue, title: strings.ChatList_ArchiveAction, icon: archiveIcon, color: theme.list.itemDisclosureActions.inactive.fillColor, iconColor: theme.list.itemDisclosureActions.inactive.foregroundColor, textColor: theme.chatList.dateTextColor))
+            }
+        } else if canUnarchive && TGHubInterface.current.disableUnarchiveSwipe {
+            // TGHub: without "Unarchive" the outermost button is "Delete", so a full swipe must not run it.
+            if let outermostOption = options.popLast() {
+                options.append(outermostOption.withoutFullSwipe())
             }
         } else if canUnarchive {
             options.append(ItemListRevealOption(key: RevealOptionKey.unarchive.rawValue, title: strings.ChatList_UnarchiveAction, icon: unarchiveIcon, color: theme.list.itemDisclosureActions.inactive.fillColor, iconColor: theme.list.itemDisclosureActions.inactive.foregroundColor, textColor: theme.chatList.dateTextColor))
@@ -3125,13 +3131,13 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                 
                     if let _ = peerText, case let .channel(channel) = itemPeer.chatMainPeer, channel.isForumOrMonoForum, threadInfo == nil {
                         if let forumTopicData {
-                            forumThread = (forumTopicData.id, forumTopicData.title, forumTopicData.iconFileId, forumTopicData.iconColor, forumTopicData.threadPeer, forumTopicData.isUnread)
+                            forumThread = (forumTopicData.id, tghubWithoutZalgo(forumTopicData.title), forumTopicData.iconFileId, forumTopicData.iconColor, forumTopicData.threadPeer, forumTopicData.isUnread)
                         } else if let threadInfo {
-                            forumThread = (threadInfo.id, threadInfo.info.title, threadInfo.info.icon, threadInfo.info.iconColor, nil, false)
+                            forumThread = (threadInfo.id, tghubWithoutZalgo(threadInfo.info.title), threadInfo.info.icon, threadInfo.info.iconColor, nil, false)
                         }
                     }
                     if let forumTopicData, forumThread == nil, case let .user(user) = itemPeer.chatMainPeer, let botInfo = user.botInfo, botInfo.flags.contains(.hasForum) {
-                        forumThread = (forumTopicData.id, forumTopicData.title, forumTopicData.iconFileId, forumTopicData.iconColor, forumTopicData.threadPeer, forumTopicData.isUnread)
+                        forumThread = (forumTopicData.id, tghubWithoutZalgo(forumTopicData.title), forumTopicData.iconFileId, forumTopicData.iconColor, forumTopicData.threadPeer, forumTopicData.isUnread)
                     }
                     
                     let messageText: String
@@ -3253,9 +3259,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                                     mutableString.addAttribute(ChatTextInputAttributes.customEmoji, value: attribute, range: range)
                                 }
                             }
-                            messageString = mutableString
+                            messageString = tghubWithoutZalgo(mutableString) // TGHub: "zalgo" filter
                         } else {
-                            messageString = NSAttributedString(string: messageText, font: textFont, textColor: theme.messageTextColor)
+                            messageString = tghubWithoutZalgo(NSAttributedString(string: messageText, font: textFont, textColor: theme.messageTextColor)) // TGHub: "zalgo" filter
                         }
                         var previewPrefix: NSAttributedString?
                         if let inlineAuthorPrefix {
@@ -3685,7 +3691,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             }
                         }
                     } else if let threadInfo = threadInfo {
-                        titleAttributedString = NSAttributedString(string: threadInfo.info.title, font: titleFont, textColor: theme.titleColor)
+                        titleAttributedString = NSAttributedString(string: tghubWithoutZalgo(threadInfo.info.title), font: titleFont, textColor: theme.titleColor)
                     } else if let message = messages.last, case let .user(author) = message.author, displayAsMessage {
                         titleAttributedString = NSAttributedString(string: author.id == account.peerId ? item.presentationData.strings.DialogList_You : EnginePeer.user(author).displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder), font: titleFont, textColor: theme.titleColor)
                     } else if isPeerGroup {

@@ -50,6 +50,8 @@ struct ItemListRevealMotionParameters {
     var sideInset: Double = 0
     var count: Int = 0
     var isDestructive = false
+    /// TGHub: false when a full swipe must not run the outermost action (`ItemListRevealOption.runsOnFullSwipe`).
+    var runsOnFullSwipe = true
     var displayScale: Double = 2
 
     var openDistance: Double {
@@ -195,8 +197,8 @@ struct ItemListRevealMotion {
         guard self.state == .dragging else { return }
         var proposed = self.initial + translation + self.gestureOriginAdjustment + self.confirmationAdjustment
         let confirmation = self.parameters.confirmationDistance
-        var armed = proposed >= confirmation
-        if !armed && proposed > confirmation * self.parameters.edgeFraction(velocity: velocity) && distanceFromCommitEdge < self.parameters.edgeZone {
+        var armed = self.parameters.runsOnFullSwipe && proposed >= confirmation
+        if self.parameters.runsOnFullSwipe && !armed && proposed > confirmation * self.parameters.edgeFraction(velocity: velocity) && distanceFromCommitEdge < self.parameters.edgeZone {
             armed = true
             if self.confirmationAdjustment == 0 {
                 self.confirmationAdjustment = confirmation - proposed

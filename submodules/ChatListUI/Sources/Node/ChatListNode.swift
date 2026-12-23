@@ -23,6 +23,7 @@ import UndoUI
 import NewSessionInfoScreen
 import PresentationDataUtils
 import GlobalControlPanelsContext
+import TGHubInterface
 
 /// A row `.peers` mode lists above the chats.
 public enum ChatListNodeTopPeer: Equatable {
@@ -3556,6 +3557,7 @@ public final class ChatListNode: ListViewImpl {
     
     func revealScrollHiddenItem() {
         var isHiddenItemVisible = false
+        var hiddenGroupId: EngineChatList.Group?
         self.forEachItemNode({ itemNode in
             if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
                 if case let .peer(peerData) = item.content, let threadInfo = peerData.threadInfo {
@@ -3566,6 +3568,7 @@ public final class ChatListNode: ListViewImpl {
                 if case let .groupReference(groupReference) = item.content {
                     if groupReference.hiddenByDefault {
                         isHiddenItemVisible = true
+                        hiddenGroupId = groupReference.groupId
                     }
                 }
             }
@@ -3575,6 +3578,13 @@ public final class ChatListNode: ListViewImpl {
                 self.hapticFeedback = HapticFeedback()
             }
             self.hapticFeedback?.impact(.medium)
+            // TGHub: "Open archive on pull" opens the archive instead of showing its row.
+            if TGHubInterface.current.openArchiveOnPull, !self.currentState.editing, let hiddenGroupId {
+                Queue.mainQueue().async { [weak self] in
+                    self?.groupSelected?(hiddenGroupId)
+                }
+                return
+            }
             self.updateState { state in
                 var state = state
                 state.hiddenItemShouldBeTemporaryRevealed = true

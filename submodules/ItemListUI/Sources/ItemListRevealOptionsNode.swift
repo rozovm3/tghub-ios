@@ -41,8 +41,10 @@ public struct ItemListRevealOption: Equatable {
     public let iconColor: UIColor
     public let textColor: UIColor
     public let isDestructive: Bool
+    /// TGHub: whether a full swipe runs the option when it is the outermost one; otherwise it only opens the buttons.
+    public let runsOnFullSwipe: Bool
 
-    public init(key: Int32, title: String, icon: ItemListRevealOptionIcon, color: UIColor, iconColor: UIColor, textColor: UIColor, isDestructive: Bool = false) {
+    public init(key: Int32, title: String, icon: ItemListRevealOptionIcon, color: UIColor, iconColor: UIColor, textColor: UIColor, isDestructive: Bool = false, runsOnFullSwipe: Bool = true) {
         self.key = key
         self.title = title
         self.icon = icon
@@ -50,9 +52,18 @@ public struct ItemListRevealOption: Equatable {
         self.iconColor = iconColor
         self.textColor = textColor
         self.isDestructive = isDestructive
+        self.runsOnFullSwipe = runsOnFullSwipe
+    }
+
+    /// TGHub: the same option, one that a full swipe does not run.
+    public func withoutFullSwipe() -> ItemListRevealOption {
+        return ItemListRevealOption(key: self.key, title: self.title, icon: self.icon, color: self.color, iconColor: self.iconColor, textColor: self.textColor, isDestructive: self.isDestructive, runsOnFullSwipe: false)
     }
 
     public static func ==(lhs: ItemListRevealOption, rhs: ItemListRevealOption) -> Bool {
+        if lhs.runsOnFullSwipe != rhs.runsOnFullSwipe {
+            return false
+        }
         if lhs.isDestructive != rhs.isDestructive {
             return false
         }
@@ -749,7 +760,7 @@ public final class ItemListRevealOptionsNode: ASDisplayNode {
 
     func motionParameters(width: CGFloat, sideInset: CGFloat, displayScale: CGFloat) -> ItemListRevealMotionParameters {
         let metrics = self.layoutMetrics(for: self.bounds.size)
-        return ItemListRevealMotionParameters(width: Double(width), buttonWidth: Double(metrics.shapeSize.width), spacing: Double(spacing), edgeInset: Double(edgeInset), sideInset: Double(abs(sideInset)), count: self.options.count, isDestructive: (self.isLeft ? self.options.first : self.options.last)?.isDestructive ?? false, displayScale: Double(displayScale))
+        return ItemListRevealMotionParameters(width: Double(width), buttonWidth: Double(metrics.shapeSize.width), spacing: Double(spacing), edgeInset: Double(edgeInset), sideInset: Double(abs(sideInset)), count: self.options.count, isDestructive: (self.isLeft ? self.options.first : self.options.last)?.isDestructive ?? false, runsOnFullSwipe: (self.isLeft ? self.options.first : self.options.last)?.runsOnFullSwipe ?? true, displayScale: Double(displayScale))
     }
 
     func render(motion: ItemListRevealMotion) {

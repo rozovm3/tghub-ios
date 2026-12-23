@@ -11,6 +11,7 @@ import ChatListV2Model
 import ChatListV2ListHost
 import ListViewItemCoreListHost
 import ItemListUI
+import TGHubInterface
 
 /// One folder page: the list host and its data (design sections 7 and 8). Moves the Postbox window ahead of the user
 /// (`chatListV2WindowRequest`), from the loaded rows and from a flight's planned rest.
@@ -238,6 +239,18 @@ final class ChatListV2PageView: UIView {
             return
         }
         HapticFeedback().impact(.medium)
+        // TGHub: "Open archive on pull" opens the archive instead of showing its row.
+        if TGHubInterface.current.openArchiveOnPull, !self.data.interactionHost.currentState.editing {
+            for row in self.loadedRows() {
+                if case let .GroupReferenceEntry(data) = row.entry, data.hiddenByDefault {
+                    let groupId = data.groupId
+                    Queue.mainQueue().async { [weak self] in
+                        self?.data.interactionHost.groupSelected?(groupId)
+                    }
+                    return
+                }
+            }
+        }
         self.data.interactionHost.updateState { state in
             var state = state
             state.hiddenItemShouldBeTemporaryRevealed = true

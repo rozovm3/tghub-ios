@@ -4,6 +4,7 @@ import TelegramCore
 import TelegramPresentationData
 import MergeLists
 import AccountContext
+import TGHubInterface
 
 public enum ChatListNodeEntryId: Hashable {
     case Header
@@ -644,6 +645,10 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
             items: [],
             unreadCount: 0
         ))
+    }
+    // TGHub: a hidden archive has no row at all; it opens from the Chats tab's menu.
+    if TGHubInterface.current.hideArchive {
+        groupItems = []
     }
     
     var result: [ChatListNodeEntry] = []

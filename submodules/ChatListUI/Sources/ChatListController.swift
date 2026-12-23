@@ -64,6 +64,7 @@ import GlobalControlPanelsContext
 import AlertComponent
 import AlertHeaderComponent
 import AvatarComponent
+import TGHubInterface
 
 private final class ContextControllerContentSourceImpl: ContextControllerContentSource {
     let controller: ViewController
@@ -6687,7 +6688,20 @@ public func presentChatListTabBarMenu(
     openFilterSettings: @escaping () -> Void,
     selectTab: @escaping (ChatListFilterTabEntryId) -> Void
 ) {
+    // TGHub: a hidden archive opens from this menu, while there is anything in it.
+    let showsArchive: Signal<Bool, NoError>
+    if TGHubInterface.current.hideArchive {
+        showsArchive = context.engine.messages.chatList(group: .archive, count: 10)
+        |> take(1)
+        |> map { chatList -> Bool in
+            return !chatList.items.isEmpty
+        }
+    } else {
+        showsArchive = .single(false)
+    }
+    
     let _ = (combineLatest(queue: .mainQueue(),
+        showsArchive,
         context.engine.peers.currentChatListFilters(),
         chatListFilterItems(context: context)
         |> take(1),
@@ -6697,7 +6711,7 @@ public func presentChatListTabBarMenu(
             TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
         )
     )
-    |> deliverOnMainQueue).startStandalone(next: { presetList, filterItemsAndTotalCount, result in
+    |> deliverOnMainQueue).startStandalone(next: { showsArchive, presetList, filterItemsAndTotalCount, result in
         guard let (presentationData, isFolderOpen) = state() else {
             return
         }
@@ -6724,6 +6738,21 @@ public func presentChatListTabBarMenu(
                 openFilterSettings()
             })
         })))
+        
+        if showsArchive {
+            items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).archiveMenuItem, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Archive"), color: theme.contextMenu.primaryColor)
+            }, action: { c, _ in
+                c?.dismiss(completion: {
+                    guard let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController else {
+                        return
+                    }
+                    let controller = context.sharedContext.makeChatListController(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
+                    controller.navigationPresentation = .master
+                    navigationController.pushViewController(controller)
+                })
+            })))
+        }
         
         if isFolderOpen {
             items.append(.separator)

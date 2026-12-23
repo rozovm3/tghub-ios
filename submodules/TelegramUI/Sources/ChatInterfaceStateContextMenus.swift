@@ -41,6 +41,7 @@ import AdsInfoScreen
 import AdsReportScreen
 import WalletContext
 import WalletSendScreen
+import TGHubInterface
  
 private struct MessageContextMenuData {
     let starStatus: Bool?
@@ -1197,7 +1198,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         if !isPinnedMessages, !isReplyThreadHead, data.canReply {
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReply, icon: { theme in
+            actions.append(.action(ContextMenuActionItem(id: TGHubMessageMenuAction.reply, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReply, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
             }, action: { c, _ in
                 interfaceInteraction.setupReplyMessage(messages[0].id, nil, { transition, completed in
@@ -1376,7 +1377,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             if !isExpired {
                 if !isPoll {
                     if !isCopyProtected {
-                        actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
+                        actions.append(.action(ContextMenuActionItem(id: TGHubMessageMenuAction.copy, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                         }, action: { _, f in
                             if let diceEmoji = diceEmoji {
@@ -1674,7 +1675,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         if data.canEdit && !isPinnedMessages && !isMigrated {
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_MessageDialogEdit, icon: { theme in
+            actions.append(.action(ContextMenuActionItem(id: TGHubMessageMenuAction.edit, text: chatPresentationInterfaceState.strings.Conversation_MessageDialogEdit, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
             }, action: { c, f in
                 if let _ = activeTodo {
@@ -1847,7 +1848,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         if let message = messages.first, let copyLinkKind = chatMessageCopyLinkKind(message: message), let channel = message.peers[message.id.peerId] as? TelegramChannel, !isReplyThreadHead, !isMigrated {
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopyLink, icon: { theme in
+            actions.append(.action(ContextMenuActionItem(id: TGHubMessageMenuAction.copyLink, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopyLink, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.actionSheet.primaryTextColor)
             }, action: { _, f in
                 var threadMessageId: EngineMessage.Id?
@@ -1995,7 +1996,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
 
         if data.messageActions.options.contains(.forward) {
             if !isCopyProtected {
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: TGHubMessageMenuAction.forward, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                 }, action: { _, f in
                     interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
@@ -2004,12 +2005,18 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
+        // TGHub: "Copy Photo", "Save to Saved Messages", "Repeat" and "Clear".
+        actions.append(contentsOf: tghubMessageContextMenuItems(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, forwardedMessages: selectAll || isImage ? messages : [message], canForward: data.messageActions.options.contains(.forward) && !isCopyProtected && message.id.peerId.namespace != Namespaces.Peer.SecretChat, controllerInteraction: controllerInteraction, interfaceInteraction: interfaceInteraction))
+        
         if data.messageActions.options.contains(.report) {
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
-            }, action: { controller, f in
-                interfaceInteraction.reportMessages(messages, controller)
-            })))
+            // TGHub: "Report" is one of "Menu items".
+            if TGHubInterface.current.showsMenuItem(.report) {
+                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
+                }, action: { controller, f in
+                    interfaceInteraction.reportMessages(messages, controller)
+                })))
+            }
         } else if message.id.peerId.isReplies {
             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuBlock, textColor: .destructive, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Restrict"), color: theme.actionSheet.destructiveActionTextColor)
@@ -2147,7 +2154,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     iconName = "Chat/Context Menu/DeletePaid"
                 }
                 
-                actions.append(.action(ContextMenuActionItem(text: title, textColor: .destructive, icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: isSending ? nil : AnyHashable(TGHubMessageMenuAction.delete), text: title, textColor: .destructive, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.destructiveActionTextColor)
                 }, action: { controller, f in
                     if isEditing {
@@ -2176,6 +2183,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         // TGHub: self-destructing media kept unburnt can still be marked as viewed on purpose.
         if !isPinnedMessages, messages.count == 1, let item = tghubMarkAsViewedContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message) {
+            actions.append(item)
+        }
+        // TGHub: "Details".
+        if let item = tghubDetailsContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
             actions.append(item)
         }
 
@@ -2596,7 +2607,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        return ContextController.Items(content: .list(actions), tip: nil)
+        // TGHub: "Group message menu", the row of icons under the list.
+        return ContextController.Items(content: .list(tghubGroupedMessageMenu(actions, strings: chatPresentationInterfaceState.strings)), tip: nil)
     }
 }
 
@@ -2975,7 +2987,8 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
 
 final class ChatDeleteMessageContextItem: ContextMenuCustomItem {
     fileprivate let timestamp: Double
-    fileprivate let action: (ContextControllerProtocol, @escaping (ContextMenuActionResult) -> Void) -> Void
+    // TGHub: not fileprivate, for the row of icons.
+    let action: (ContextControllerProtocol, @escaping (ContextMenuActionResult) -> Void) -> Void
     
     init(timestamp: Double, action: @escaping (ContextControllerProtocol, @escaping (ContextMenuActionResult) -> Void) -> Void) {
         self.timestamp = timestamp

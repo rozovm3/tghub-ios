@@ -10,6 +10,7 @@ import UndoUI
 import SettingsUI
 import ChatPresentationInterfaceState
 import ChatControllerInteraction
+import TGHubInterface
 
 // TGHub: the message menu's part of the history of deleted and edited messages (TelegramCore/Sources/TGHub/
 // TGHubMessageHistory.swift). A kept copy of a deleted message is no message on Telegram any more: it can be copied
@@ -32,7 +33,15 @@ func tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: ChatPresen
         })))
     }
 
+    if let item = tghubCopyPhotoContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
+        actions.append(item)
+    }
+
     if let item = tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
+        actions.append(item)
+    }
+
+    if let item = tghubDetailsContextMenuItem(chatPresentationInterfaceState: chatPresentationInterfaceState, context: context, message: message, controllerInteraction: controllerInteraction) {
         actions.append(item)
     }
 
@@ -51,7 +60,7 @@ func tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: ChatPresen
 
 /// "Edit history", for an edited message of someone else's and for a kept copy of one, when versions of it are kept.
 func tghubEditHistoryContextMenuItem(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage, controllerInteraction: ChatControllerInteraction) -> ContextMenuItem? {
-    guard message.flags.contains(.Incoming), message.editedTime != nil, context.account.tghubMessageHistory.hasVersions(EngineMessage(message)) else {
+    guard TGHubInterface.current.showsMenuItem(.editHistory), message.flags.contains(.Incoming), message.editedTime != nil, context.account.tghubMessageHistory.hasVersions(EngineMessage(message)) else {
         return nil
     }
     let strings = TGHubStrings(languageCode: chatPresentationInterfaceState.strings.baseLanguageCode)

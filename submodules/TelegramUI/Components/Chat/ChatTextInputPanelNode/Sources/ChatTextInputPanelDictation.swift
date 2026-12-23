@@ -538,7 +538,7 @@ final class ChatTextInputPanelDictation {
             feedback = UIImpactFeedbackGenerator(style: .light)
             self.wordFeedback = feedback
         }
-        feedback.impactOccurred(intensity: 0.6)
+        feedback.tghubImpactOccurred(intensity: 0.6)
         feedback.prepare()
     }
 

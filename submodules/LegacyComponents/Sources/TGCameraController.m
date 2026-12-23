@@ -2,6 +2,7 @@
 #import <LegacyComponents/TGCameraController.h>
 
 #import "LegacyComponentsInternal.h"
+#import "TGHubHaptics.h"
 
 #import <objc/runtime.h>
 
@@ -796,9 +797,9 @@ static UIImage *TGCameraControllerTurnedOverImage(UIImage *image)
         }];
         
         if (@available(iOS 13.0, *)) {
-            [strongSelf->_feedbackGenerator impactOccurredWithIntensity:0.5];
+            if (TGHubVibrationEnabled()) { [strongSelf->_feedbackGenerator impactOccurredWithIntensity:0.5]; }
         } else {
-            [strongSelf->_feedbackGenerator impactOccurred];
+            if (TGHubVibrationEnabled()) { [strongSelf->_feedbackGenerator impactOccurred]; }
         }
     };
     
@@ -1242,9 +1243,9 @@ static UIImage *TGCameraControllerTurnedOverImage(UIImage *image)
 - (void)shutterPressed
 {
     if (@available(iOS 13.0, *)) {
-        [_feedbackGenerator impactOccurredWithIntensity:0.5];
+        if (TGHubVibrationEnabled()) { [_feedbackGenerator impactOccurredWithIntensity:0.5]; }
     } else {
-        [_feedbackGenerator impactOccurred];
+        if (TGHubVibrationEnabled()) { [_feedbackGenerator impactOccurred]; }
     }
     
     PGCameraMode cameraMode = _camera.cameraMode;
@@ -1282,9 +1283,9 @@ static UIImage *TGCameraControllerTurnedOverImage(UIImage *image)
 - (void)shutterReleased
 {
     if (@available(iOS 13.0, *)) {
-        [_feedbackGenerator impactOccurredWithIntensity:0.6];
+        if (TGHubVibrationEnabled()) { [_feedbackGenerator impactOccurredWithIntensity:0.6]; }
     } else {
-        [_feedbackGenerator impactOccurred];
+        if (TGHubVibrationEnabled()) { [_feedbackGenerator impactOccurred]; }
     }
     
     [_switchToVideoTimer invalidate];
@@ -1767,7 +1768,7 @@ static UIImage *TGCameraControllerTurnedOverImage(UIImage *image)
             
             if (iosMajorVersion() >= 10) {
                 UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-                [generator impactOccurred];
+                if (TGHubVibrationEnabled()) { [generator impactOccurred]; }
             }
             
             bool effectiveHasSchedule = strongSelf.hasSchedule;

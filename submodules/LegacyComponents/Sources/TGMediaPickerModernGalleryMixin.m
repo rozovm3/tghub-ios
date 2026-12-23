@@ -1,6 +1,7 @@
 #import <LegacyComponents/TGMediaPickerModernGalleryMixin.h>
 
 #import "LegacyComponentsInternal.h"
+#import "TGHubHaptics.h"
 
 #import <LegacyComponents/LegacyComponents.h>
 
@@ -149,7 +150,7 @@
             
             if (iosMajorVersion() >= 10) {
                 UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-                [generator impactOccurred];
+                if (TGHubVibrationEnabled()) { [generator impactOccurred]; }
             }
             
             bool effectiveHasSchedule = hasSchedule;

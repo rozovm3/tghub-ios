@@ -769,23 +769,23 @@ public enum Haptics {
     public static func prime() { light.prepare() }
 
     public static func hit(_ intensity: CGFloat = 0.45) {
-        light.impactOccurred(intensity: intensity)
+        light.tghubImpactOccurred(intensity: intensity)
         light.prepare()
     }
 
     public static func strong() {
-        heavy.impactOccurred(intensity: 1)
+        heavy.tghubImpactOccurred(intensity: 1)
         heavy.prepare()
     }
 
     public static func refuse() {
         cancelRefusal()
-        firm.impactOccurred(intensity: 0.8)
+        firm.tghubImpactOccurred(intensity: 0.8)
         firm.prepare()
         let secondImpact = DispatchWorkItem {
             pendingRefusal = nil
             guard UIApplication.shared.applicationState == .active else { return }
-            firm.impactOccurred(intensity: 0.55)
+            firm.tghubImpactOccurred(intensity: 0.55)
             firm.prepare()
         }
         pendingRefusal = secondImpact

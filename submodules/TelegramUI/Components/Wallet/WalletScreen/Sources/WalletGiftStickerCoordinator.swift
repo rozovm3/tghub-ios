@@ -452,7 +452,7 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
                 guard let self, let host = self.host, self.held, self.heldContains(host.convert(point, from: nil)) else { return nil }
                 return host
             })
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .light).tghubImpactOccurred()
     }
 
     private func heldContains(_ point: CGPoint) -> Bool {
@@ -523,7 +523,7 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
             self.commit(); self.sync()
         } else {
             guard self.placements.count < Self.maxStickers else {
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                UINotificationFeedbackGenerator().tghubNotificationOccurred(.error)
                 self.card?.shake()
                 self.limitReached?()
                 if let heldFrom { self.returnGift(gift, from: heldFrom); self.sync() }
@@ -531,7 +531,7 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
             }
             guard let host, let from = heldFrom ?? self.grid?.stickerFrame(address: gift.address, in: host).flatMap({ self.gridPose(address: gift.address, rect: $0) }),
                   let spot = self.solver(excluding: gift.address)?.spread(aim: nil, scale: 1) else {
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                UINotificationFeedbackGenerator().tghubNotificationOccurred(.warning)
                 if let heldFrom { self.returnGift(gift, from: heldFrom); self.sync() }
                 return
             }
@@ -597,7 +597,7 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
         self.fingerCount = 1
         self.lockInteraction()
         if self.tutorial?.sticker.gift.address == gift.address { self.tutorial?.carrying = true }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        UIImpactFeedbackGenerator(style: .medium).tghubImpactOccurred()
         self.startClock()
         self.tick()
         self.sync()
@@ -752,7 +752,7 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
               let media = self.media[sticker.gift.address], media.first != nil else { return }
         self.liveStickerId = sticker.gift.address; self.tapBoop.velocity += 3
         self.play = Play(id: sticker.gift.address, start: CACurrentMediaTime(), image: media.first?.image)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .light).tghubImpactOccurred()
         self.startClock()
         self.tick()
         self.sync()
@@ -926,12 +926,12 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
                     self.flights[id] = flight
                     self.updateStyle()
                     if flight.rejected == nil {
-                        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                        UIImpactFeedbackGenerator(style: .heavy).tghubImpactOccurred()
                     }
                 }
                 if elapsed >= contact + 0.42 && !flight.handedOff {
                     if flight.rejected != nil {
-                        UINotificationFeedbackGenerator().notificationOccurred(.error)
+                        UINotificationFeedbackGenerator().tghubNotificationOccurred(.error)
                         self.card?.shake()
                         self.flightViews[id]?.layer.add(WalletCardComponent.View.makeShakeAnimation(), forKey: "stickerLimitShake")
                         self.limitReached?()
@@ -1108,7 +1108,7 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
             guard let self, let outline, let tutorial = self.tutorial, tutorial.sticker.gift.address == address else { return }
             self.card?.setStickerHint(tutorial.sticker, outline: outline)
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .light).tghubImpactOccurred()
         self.startClock()
     }
 
@@ -1322,7 +1322,7 @@ extension WalletGiftStickerCoordinator: WalletCollectibleStickerHost {
         self.fingerCount = 1
         self.lockInteraction()
         self.revealCard()
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        UIImpactFeedbackGenerator(style: .medium).tghubImpactOccurred()
         self.startClock()
         self.tick()
         self.sync()

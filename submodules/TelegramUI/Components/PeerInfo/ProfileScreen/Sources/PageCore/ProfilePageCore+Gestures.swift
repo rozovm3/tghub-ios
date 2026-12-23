@@ -145,7 +145,7 @@ extension ProfilePageCore {
     /// to the top under the gallery (today's pan off and on). Both the next turn: this frame runs inside the engine's
     /// drag, which the drag's release must not re-enter.
     func openGalleryFromPull() {
-        self.galleryHaptic?.impactOccurred()
+        self.galleryHaptic?.tghubImpactOccurred()
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isPhotoExpanded else {
                 return

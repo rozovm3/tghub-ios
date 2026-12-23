@@ -49,7 +49,7 @@ extension ProfilePageCore {
         }
         self.motion.animate(.expand, to: 1.0, .spring(0.38, bounce: 0.3))
         self.pageMotion.photoMotionChanged()
-        self.preparedHaptic(expand: true).impactOccurred(intensity: 0.9)
+        self.preparedHaptic(expand: true).tghubImpactOccurred(intensity: 0.9)
         self.preparedHaptic(expand: false).prepare()
         self.photoView.listContainer?.view.isUserInteractionEnabled = true
         self.host?.pageCorePhotoNeedsUpdate(animated: true)
@@ -73,7 +73,7 @@ extension ProfilePageCore {
                 self?.photoCollapsed()
             })
             self.pageMotion.photoMotionChanged()
-            self.preparedHaptic(expand: false).impactOccurred(intensity: 0.6)
+            self.preparedHaptic(expand: false).tghubImpactOccurred(intensity: 0.6)
         } else {
             self.motion.set(.expand, 0.0)
             self.pageMotion.photoMotionChanged()

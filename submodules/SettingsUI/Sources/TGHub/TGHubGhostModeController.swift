@@ -193,7 +193,7 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
                 guard let rawValue = item.id.base as? String, let option = TGHubGhostModeOption(rawValue: rawValue) else {
                     return
                 }
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                UIImpactFeedbackGenerator(style: .medium).tghubImpactOccurred()
                 arguments.update({ settings in
                     return settings.withLocked(option, !settings.isLocked(option))
                 })

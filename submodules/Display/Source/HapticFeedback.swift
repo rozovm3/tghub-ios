@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import AudioToolbox
 import CoreHaptics
+import TGHubInterface
 
 public enum ImpactHapticFeedbackStyle: Hashable {
     case light
@@ -144,6 +145,10 @@ public final class HapticFeedback {
     
     @available(iOSApplicationExtension 10.0, iOS 10.0, *)
     private func withImpl(_ f: (HapticFeedbackImpl) -> Void) {
+        // TGHub: "In-app vibration".
+        guard TGHubInterface.current.vibration else {
+            return
+        }
         if self.impl == nil {
             self.impl = HapticFeedbackImpl()
         }
@@ -242,6 +247,10 @@ public final class ContinuousHaptic {
         let pattern = try CHHapticPattern(events: events, parameters: [])
         self.player = try self.engine.makePlayer(with: pattern)
 
+        // TGHub: "In-app vibration".
+        guard TGHubInterface.current.vibration else {
+            return
+        }
         try self.engine.start()
         try self.player.start(atTime: 0)
     }

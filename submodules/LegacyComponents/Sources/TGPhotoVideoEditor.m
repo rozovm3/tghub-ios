@@ -11,6 +11,7 @@
 #import <LegacyComponents/TGMediaPickerGalleryVideoItemView.h>
 
 #import "LegacyComponentsInternal.h"
+#import "TGHubHaptics.h"
 
 @implementation TGPhotoVideoEditor
 
@@ -245,7 +246,7 @@
         
         if (iosMajorVersion() >= 10) {
             UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-            [generator impactOccurred];
+            if (TGHubVibrationEnabled()) { [generator impactOccurred]; }
         }
         
         TGMediaPickerSendActionSheetController *sendController = [[TGMediaPickerSendActionSheetController alloc] initWithContext:context isDark:true sendButtonFrame:strongModel.interfaceView.doneButtonFrame canSendSilently:hasSilentPosting canSendWhenOnline:hasSchedule canSchedule:hasSchedule reminder:reminder hasTimer:false];

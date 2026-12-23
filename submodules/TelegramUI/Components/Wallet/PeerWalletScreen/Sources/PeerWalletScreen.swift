@@ -218,7 +218,7 @@ private final class PeerWalletOverlayComponent: Component {
             guard recognizer.state == .ended, let sticker = self.tappedSticker(recognizer),
                   let media = self.state?.stickerMedia[sticker.gift.address] else { return }
             self.stickerPlayback.play(sticker.gift.address, media: media, enlarge: true)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            UIImpactFeedbackGenerator(style: .light).tghubImpactOccurred()
         }
 
         deinit {

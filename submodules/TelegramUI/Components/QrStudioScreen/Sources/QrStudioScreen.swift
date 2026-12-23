@@ -955,15 +955,15 @@ final class QrStudioScreenComponent: Component {
             }
             if let level = pending.shatterLevel {
                 self.codePill.startShatter(at: time, level: level)
-                UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 1.0)
+                UIImpactFeedbackGenerator(style: .rigid).tghubImpactOccurred(intensity: 1.0)
             } else if action == .expire || (action == .renew && self.codeState.expires) {
                 let generator = UIImpactFeedbackGenerator(style: .medium)
-                generator.impactOccurred(intensity: 0.65)
+                generator.tghubImpactOccurred(intensity: 0.65)
                 DispatchQueue.main.asyncAfter(deadline: .now() + QrStudioBurn.refill, execute: {
-                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred(intensity: 1.0)
+                    UIImpactFeedbackGenerator(style: .heavy).tghubImpactOccurred(intensity: 1.0)
                 })
             } else {
-                UISelectionFeedbackGenerator().selectionChanged()
+                UISelectionFeedbackGenerator().tghubSelectionChanged()
             }
             self.codePill.setTaken(false, animated: false)
             let strings = component.context.sharedContext.currentPresentationData.with { $0 }.strings
@@ -1739,10 +1739,10 @@ final class QrStudioScreenComponent: Component {
                         return
                     }
                     guard self.look.toggleEmoji(item) else {
-                        UINotificationFeedbackGenerator().notificationOccurred(.error)
+                        UINotificationFeedbackGenerator().tghubNotificationOccurred(.error)
                         return
                     }
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    UISelectionFeedbackGenerator().tghubSelectionChanged()
                     self.didPickEmoji = true
                     self.isLookModified = true
                     self.requestUpdate(transition: .easeInOut(duration: 0.35))
@@ -2175,7 +2175,7 @@ final class QrStudioScreenComponent: Component {
                             return
                         }
                         self.saveToPhotos(image: image, completion: { success in
-                            UINotificationFeedbackGenerator().notificationOccurred(success ? .success : .error)
+                            UINotificationFeedbackGenerator().tghubNotificationOccurred(success ? .success : .error)
                             if success {
                                 self.showToast(.save, strings.QrStudio_Toast_ImageSaved)
                             } else {

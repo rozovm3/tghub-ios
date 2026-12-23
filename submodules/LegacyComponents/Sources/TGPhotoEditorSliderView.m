@@ -1,6 +1,7 @@
 #import <LegacyComponents/TGPhotoEditorSliderView.h>
 
 #import "LegacyComponentsInternal.h"
+#import "TGHubHaptics.h"
 
 #import <LegacyComponents/TGPhotoEditorInterfaceAssets.h>
 
@@ -557,7 +558,7 @@ const CGFloat TGPhotoEditorSliderViewInternalMargin = 7.0f;
         if (self.interactionEnded != nil)
             self.interactionEnded();
         
-        [_feedbackGenerator selectionChanged];
+        if (TGHubVibrationEnabled()) { [_feedbackGenerator selectionChanged]; }
         [_feedbackGenerator prepare];
     }
 }
@@ -597,7 +598,7 @@ const CGFloat TGPhotoEditorSliderViewInternalMargin = 7.0f;
         if (self.interactionEnded != nil)
             self.interactionEnded();
         
-        [_feedbackGenerator selectionChanged];
+        if (TGHubVibrationEnabled()) { [_feedbackGenerator selectionChanged]; }
         [_feedbackGenerator prepare];
     }
 }
@@ -722,7 +723,7 @@ const CGFloat TGPhotoEditorSliderViewInternalMargin = 7.0f;
     [self setValue:[self valueForCenterPosition:_knobDragCenter totalLength:totalLength knobSize:_knobView.image.size.width vertical:vertical]];
     if (previousValue != self.value && !self.disableSnapToPositions && (self.positionsCount > 1 || self.value == self.minimumValue || self.value == self.maximumValue || (self.minimumValue != self.startValue && self.value == self.startValue)))
     {
-        [_feedbackGenerator selectionChanged];
+        if (TGHubVibrationEnabled()) { [_feedbackGenerator selectionChanged]; }
         [_feedbackGenerator prepare];
     }
     

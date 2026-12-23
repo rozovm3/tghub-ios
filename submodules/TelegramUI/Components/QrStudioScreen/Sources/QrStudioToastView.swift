@@ -186,7 +186,7 @@ final class QrStudioToastView: UIView {
         guard case .ended = recognizer.state, let action = self.action else {
             return
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .light).tghubImpactOccurred()
         self.action = nil
         self.isUserInteractionEnabled = false
         self.phase = .closing(QrStudioClock.now)

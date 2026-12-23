@@ -1,6 +1,7 @@
 #import <LegacyComponents/TGVideoMessageCaptureController.h>
 
 #import "LegacyComponentsInternal.h"
+#import "TGHubHaptics.h"
 
 #import <LegacyComponents/TGCameraController.h>
 
@@ -804,7 +805,7 @@ typedef enum
         if (_generator == nil) {
             _generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
         }
-        [_generator impactOccurred];
+        if (TGHubVibrationEnabled()) { [_generator impactOccurred]; }
     }
     
     TGMediaPickerSendActionSheetController *controller = [[TGMediaPickerSendActionSheetController alloc] initWithContext:_context isDark:self.pallete.isDark sendButtonFrame:[_controlsView convertRect:[_controlsView frameForSendButton] toView:nil] canSendSilently:_canSendSilently canSendWhenOnline:false canSchedule:_canSchedule reminder:_reminder hasTimer:false];

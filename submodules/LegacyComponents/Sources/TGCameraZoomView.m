@@ -6,6 +6,7 @@
 #import <LegacyComponents/TGPhotoEditorUtils.h>
 
 #import "LegacyComponentsInternal.h"
+#import "TGHubHaptics.h"
 
 @interface TGCameraZoomView ()
 {
@@ -866,7 +867,7 @@
     [_valueLabel sizeToFit];
     
     if (panning && ![previousValue isEqualToString:value] && ([value isEqualToString:@"0,5×"] || ![value containsString:@","])) {
-        [_feedbackGenerator selectionChanged];
+        if (TGHubVibrationEnabled()) { [_feedbackGenerator selectionChanged]; }
     }
     
     CGRect valueLabelFrame = CGRectMake(TGScreenPixelFloor((self.frame.size.width - _valueLabel.bounds.size.width) / 2.0), 30.0, _valueLabel.bounds.size.width, _valueLabel.bounds.size.height);

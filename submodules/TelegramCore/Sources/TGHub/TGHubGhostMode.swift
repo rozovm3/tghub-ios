@@ -283,7 +283,7 @@ public struct TGHubStrings {
         self.isRussian = languageCode.lowercased().hasPrefix("ru")
     }
 
-    private func pick(_ ru: String, _ en: String) -> String {
+    func pick(_ ru: String, _ en: String) -> String {
         return self.isRussian ? ru : en
     }
 

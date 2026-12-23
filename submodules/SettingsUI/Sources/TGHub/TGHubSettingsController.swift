@@ -10,8 +10,8 @@ import AccountContext
 import AppBundle
 import ContextUI
 
-// TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode, Message history,
-// the app icon.
+// TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode and Message history,
+// each account's own, then Appearance and Behavior, one value for the whole app.
 
 public let tghubSettingsIcon: UIImage? = {
     guard let image = UIImage(named: "TGHub", in: getAppBundle(), compatibleWith: nil) else {
@@ -29,69 +29,78 @@ public let tghubSettingsIcon: UIImage? = {
 }()
 
 private final class TGHubSettingsControllerArguments {
-    let openGhostMode: () -> Void
-    let openMessageHistory: () -> Void
-    let selectAppIcon: (PresentationAppIcon) -> Void
+    let open: (TGHubSettingsEntry.Screen) -> Void
 
-    init(openGhostMode: @escaping () -> Void, openMessageHistory: @escaping () -> Void, selectAppIcon: @escaping (PresentationAppIcon) -> Void) {
-        self.openGhostMode = openGhostMode
-        self.openMessageHistory = openMessageHistory
-        self.selectAppIcon = selectAppIcon
+    init(open: @escaping (TGHubSettingsEntry.Screen) -> Void) {
+        self.open = open
     }
 }
 
 private enum TGHubSettingsSection: Int32 {
-    case ghostMode
-    case appIcon
+    case account
+    case shared
 }
 
 private enum TGHubSettingsEntry: ItemListNodeEntry {
-    case ghostMode(title: String, label: String)
-    case messageHistory(String)
-    case appIconHeader(String)
-    case appIcon(PresentationTheme, PresentationStrings, [PresentationAppIcon], String?)
+    enum Screen: Int32 {
+        case ghostMode
+        case messageHistory
+        case appearance
+        case behavior
+
+        var section: TGHubSettingsSection {
+            switch self {
+            case .ghostMode, .messageHistory:
+                return .account
+            case .appearance, .behavior:
+                return .shared
+            }
+        }
+
+        var icon: UIImage? {
+            switch self {
+            case .ghostMode:
+                return tghubGhostModeSettingsIcon
+            case .messageHistory:
+                return tghubMessageHistorySettingsIcon
+            case .appearance:
+                return tghubAppearanceSettingsIcon
+            case .behavior:
+                return tghubBehaviorSettingsIcon
+            }
+        }
+    }
+
+    case screen(Screen, title: String, label: String)
+    case footer(TGHubSettingsSection, String)
 
     var section: ItemListSectionId {
         switch self {
-        case .ghostMode, .messageHistory:
-            return TGHubSettingsSection.ghostMode.rawValue
-        case .appIconHeader, .appIcon:
-            return TGHubSettingsSection.appIcon.rawValue
+        case let .screen(screen, _, _):
+            return screen.section.rawValue
+        case let .footer(section, _):
+            return section.rawValue
         }
     }
 
     var stableId: Int32 {
         switch self {
-        case .ghostMode:
-            return 0
-        case .messageHistory:
-            return 1
-        case .appIconHeader:
-            return 2
-        case .appIcon:
-            return 3
+        case let .screen(screen, _, _):
+            return screen.section.rawValue * 100 + screen.rawValue
+        case let .footer(section, _):
+            return section.rawValue * 100 + 99
         }
     }
 
     static func ==(lhs: TGHubSettingsEntry, rhs: TGHubSettingsEntry) -> Bool {
         switch lhs {
-        case let .ghostMode(title, label):
-            if case .ghostMode(title, label) = rhs {
+        case let .screen(screen, title, label):
+            if case .screen(screen, title, label) = rhs {
                 return true
             }
             return false
-        case let .messageHistory(title):
-            if case .messageHistory(title) = rhs {
-                return true
-            }
-            return false
-        case let .appIconHeader(text):
-            if case .appIconHeader(text) = rhs {
-                return true
-            }
-            return false
-        case let .appIcon(lhsTheme, lhsStrings, lhsIcons, lhsCurrent):
-            if case let .appIcon(rhsTheme, rhsStrings, rhsIcons, rhsCurrent) = rhs, lhsTheme === rhsTheme, lhsStrings === rhsStrings, lhsIcons == rhsIcons, lhsCurrent == rhsCurrent {
+        case let .footer(section, text):
+            if case .footer(section, text) = rhs {
                 return true
             }
             return false
@@ -105,64 +114,51 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! TGHubSettingsControllerArguments
         switch self {
-        case let .ghostMode(title, label):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: tghubGhostModeSettingsIcon, title: title, label: label, sectionId: self.section, style: .blocks, action: {
-                arguments.openGhostMode()
+        case let .screen(screen, title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: screen.icon, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+                arguments.open(screen)
             })
-        case let .messageHistory(title):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: tghubMessageHistorySettingsIcon, title: title, label: "", sectionId: self.section, style: .blocks, action: {
-                arguments.openMessageHistory()
-            })
-        case let .appIconHeader(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-        case let .appIcon(theme, strings, icons, current):
-            return ThemeSettingsAppIconItem(theme: theme, strings: strings, systemStyle: .glass, sectionId: self.section, icons: icons, isPremium: true, currentIconName: current, updated: { icon in
-                arguments.selectAppIcon(icon)
-            })
+        case let .footer(_, text):
+            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         }
     }
 }
 
 public func tghubSettingsController(context: AccountContext) -> ViewController {
     let ghostMode = context.account.tghubGhostMode!
-    let bindings = context.sharedContext.applicationBindings
-    let appIcons = bindings.getAvailableAlternateIcons()
-    let currentAppIconName = ValuePromise<String?>(ignoreRepeated: true)
-    if let name = bindings.getAlternateIconName() {
-        currentAppIconName.set(name)
-    } else {
-        currentAppIconName.set(appIcons.first(where: { $0.isDefault })?.name)
-    }
 
     var pushControllerImpl: ((ViewController) -> Void)?
 
-    let arguments = TGHubSettingsControllerArguments(openGhostMode: {
-        pushControllerImpl?(tghubGhostModeController(context: context))
-    }, openMessageHistory: {
-        pushControllerImpl?(tghubMessageHistoryController(context: context))
-    }, selectAppIcon: { icon in
-        currentAppIconName.set(icon.name)
-        bindings.requestSetAlternateIconName(icon.isDefault ? nil : icon.name, { _ in })
+    let arguments = TGHubSettingsControllerArguments(open: { screen in
+        switch screen {
+        case .ghostMode:
+            pushControllerImpl?(tghubGhostModeController(context: context))
+        case .messageHistory:
+            pushControllerImpl?(tghubMessageHistoryController(context: context))
+        case .appearance:
+            pushControllerImpl?(tghubAppearanceController(context: context))
+        case .behavior:
+            pushControllerImpl?(tghubBehaviorController(context: context))
+        }
     })
 
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
-        ghostMode.settings(),
-        currentAppIconName.get()
+        ghostMode.settings()
     )
-    |> map { presentationData, settings, currentAppIconName -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
         presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
 
         let options = TGHubGhostModeOption.allCases
         var entries: [TGHubSettingsEntry] = []
-        entries.append(.ghostMode(title: strings.ghostMode, label: "\(options.filter({ settings.value($0) }).count)/\(options.count)"))
-        entries.append(.messageHistory(strings.messageHistory))
-        if !appIcons.isEmpty {
-            entries.append(.appIconHeader(strings.appIcon.uppercased()))
-            entries.append(.appIcon(presentationData.theme, presentationData.strings, appIcons, currentAppIconName))
-        }
+        entries.append(.screen(.ghostMode, title: strings.ghostMode, label: "\(options.filter({ settings.value($0) }).count)/\(options.count)"))
+        entries.append(.screen(.messageHistory, title: strings.messageHistory, label: ""))
+        entries.append(.footer(.account, strings.accountSettingsFooter))
+        entries.append(.screen(.appearance, title: strings.interfaceAppearance, label: ""))
+        entries.append(.screen(.behavior, title: strings.interfaceBehavior, label: ""))
+        entries.append(.footer(.shared, strings.sharedSettingsFooter))
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("TGHub"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, animateChanges: false)

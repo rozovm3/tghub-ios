@@ -22,6 +22,7 @@ swift_library(
         "//submodules/StringPluralization:StringPluralization",
         "//submodules/Sunrise:Sunrise",
         "//submodules/TinyThumbnail:TinyThumbnail",
+        "//submodules/TGHubInterface:TGHubInterface",
         "//submodules/FastBlur:FastBlur",
         "//submodules/Emoji:Emoji",
         "//Telegram:PresentationStrings",

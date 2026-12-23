@@ -160,6 +160,12 @@ extension ProfileSnapshot {
             birthday = ProfileBirthday(text: stringForCompactBirthday(value, strings: strings, showAge: true), isToday: hasBirthdayToday(birthday: value))
         }
 
+        // TGHub: "Hide phone number", on My Profile. The username has a row of its own.
+        var phone = user.phone.flatMap { $0.isEmpty ? nil : formatPhoneNumber(context: context, number: $0) }
+        if phone != nil && tghubHidesOwnPhone(context: context, peerId: user.id) {
+            phone = (user.addressName ?? "").isEmpty ? tghubOwnPhoneSubstitute(username: nil, languageCode: strings.baseLanguageCode) : nil
+        }
+
         self.init(
             title: title,
             statusText: statusText,
@@ -174,7 +180,7 @@ extension ProfileSnapshot {
             isFake: user.isFake,
             isScam: user.isScam,
             isBlocked: cachedUserData?.isBlocked ?? false,
-            phone: user.phone.flatMap { $0.isEmpty ? nil : formatPhoneNumber(context: context, number: $0) },
+            phone: phone,
             usernames: usernames,
             birthday: birthday,
             about: cachedUserData?.about,

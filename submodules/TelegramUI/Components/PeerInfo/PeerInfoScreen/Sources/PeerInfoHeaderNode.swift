@@ -1301,7 +1301,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
             if title.isEmpty {
                 if case let .user(user) = peer, let phone = user.phone {
-                    title = formatPhoneNumber(context: self.context, number: phone)
+                    // TGHub: "Hide phone number".
+                    title = tghubHidesOwnPhone(context: self.context, peerId: user.id) ? tghubOwnPhoneSubstitute(username: user.addressName, languageCode: presentationData.strings.baseLanguageCode) : formatPhoneNumber(context: self.context, number: phone)
                 } else if let addressName = peer.addressName {
                     title = "@\(addressName)"
                 } else {
@@ -1316,7 +1317,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             if self.isSettings, case let .user(user) = peer {
                 var subtitle = formatPhoneNumber(context: self.context, number: user.phone ?? "")
                 
-                if let mainUsername = user.addressName, !mainUsername.isEmpty {
+                if tghubHidesOwnPhone(context: self.context, peerId: user.id) { // TGHub: "Hide phone number"
+                    subtitle = tghubOwnPhoneSubstitute(username: user.addressName, languageCode: presentationData.strings.baseLanguageCode)
+                } else if let mainUsername = user.addressName, !mainUsername.isEmpty {
                     subtitle = "\(subtitle) • @\(mainUsername)"
                 }
                 subtitleStringText = subtitle

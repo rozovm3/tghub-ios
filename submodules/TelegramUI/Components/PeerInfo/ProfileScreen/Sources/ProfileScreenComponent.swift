@@ -32,6 +32,7 @@ import PeerInfoAvatarListNode
 import PeerAvatarGalleryUI
 import PhoneNumberFormat
 import LensTransition
+import TGHubInterface
 
 /// The club's night as the page's card colours read it: a box, so the stored colour sampler reads the latest value without
 /// a capture list.
@@ -149,6 +150,8 @@ final class ProfileScreenComponent: Component {
             return "phone"
         case .topicLink:
             return "topicLink"
+        case .tghubPeerId:
+            return "tghubPeerId"
         case .username:
             return "username"
         case .birthday:
@@ -352,6 +355,9 @@ final class ProfileScreenComponent: Component {
             case .scamGroupWarning:
                 label = strings.Channel_Info_Description
                 value = strings.GroupInfo_ScamGroupWarning
+            case let .tghubPeerId(peerId):
+                label = peerId.label
+                value = peerId.text
             case .businessHours, .location:
                 // Rows drawn by views of their own; the row keeps its tap, menu and highlight.
                 guard let custom = textContext.customRows[rowId] else {
@@ -445,7 +451,7 @@ final class ProfileScreenComponent: Component {
             case let .calls(entries):
                 if let titleTimestamp = profileCallsTitleTimestamp(entries) {
                     let lines = entries.map { entry in
-                        ProfileLeadingCardView.CallLine(time: stringForMessageTimestamp(timestamp: entry.timestamp, dateTimeFormat: dateTimeFormat), kind: ProfileScreenComponent.callKindText(entry, strings: strings))
+                        ProfileLeadingCardView.CallLine(time: stringForMessageTimestamp(timestamp: entry.timestamp, dateTimeFormat: dateTimeFormat, withSeconds: tghubShowsSeconds(ofEventAt: entry.timestamp)), kind: ProfileScreenComponent.callKindText(entry, strings: strings))
                     }
                     result.append(("calls", .calls(title: stringForDate(timestamp: titleTimestamp, timeZone: TimeZone.current, strings: strings), lines: lines)))
                 }
@@ -1179,6 +1185,11 @@ final class ProfileScreenComponent: Component {
                 })
             } else {
                 self.snapshot = nil
+            }
+            // TGHub: "Show ID and DC".
+            if let peer = component.data?.peer, TGHubInterface.current.peerIdFormat != .hidden {
+                let row = tghubProfileIdRow(peer, botApi: TGHubInterface.current.peerIdFormat == .botApi)
+                self.snapshot?.tghubPeerId = TGHubProfilePeerId(label: row.label, text: row.text)
             }
             if self.avatarUpload?.mode == .custom {
                 self.snapshot?.editPhoto.isUploadingCustom = true

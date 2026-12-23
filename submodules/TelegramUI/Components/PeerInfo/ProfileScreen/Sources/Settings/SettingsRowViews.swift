@@ -104,7 +104,7 @@ enum SettingsRowBuilder {
                         if case let .user(user) = data.peer {
                             phone = user.phone ?? ""
                         }
-                        let phoneNumber = formatPhoneNumber(context: context, number: phone)
+                        let phoneNumber = tghubOwnPhoneForCheck(formatPhoneNumber(context: context, number: phone)) // TGHub: "Hide phone number"
                         let anchor = strings.Settings_CheckPhoneNumberFAQAnchor
                         cardRows.append(notice("phone.notice", title: strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: strings.Settings_CheckPhoneNumberText, isWarning: false, linkAction: { link in
                             if case .tap = link {

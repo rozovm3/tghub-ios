@@ -120,6 +120,8 @@ public func profileRowInteraction(_ row: ProfileInfoRow, context: ProfileRowCont
         // Today's (`PeerInfoProfileItems.swift:656-676`): the tap shares the link, a long press copies it, the icon shows
         // the topic's QR.
         return ProfileRowInteraction(tap: .perform(.shareTopicLink), menu: [menuItem(.copyGroupLink, .copyTopicLink)], iconAction: .showQrCode)
+    case let .tghubPeerId(peerId):
+        return ProfileRowInteraction(tap: .perform(.copyTGHubPeerId(peerId.text)), menu: [])
     case .groupLink:
         // Today's: a long press copies the link itself (`openPeerInfoContextMenu(.link(customLink: nil))`).
         return ProfileRowInteraction(tap: .perform(.shareUsername), menu: [menuItem(.copyGroupLink, .copyGroupLink)], iconAction: .showQrCode)

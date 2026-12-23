@@ -126,6 +126,8 @@ public enum ProfileAction: Equatable {
     /// A forum topic's link: shared on tap, copied from its menu (slice 5d).
     case shareTopicLink
     case copyTopicLink
+    /// TGHub: the row of "Show ID and DC", the ID as it is shown.
+    case copyTGHubPeerId(String)
     /// The bar's Edit on a topic: today's topic editor, modal (`PeerInfoScreen.swift:1735-1756`).
     case editTopic
     /// The topic's subtitle pill: the group's chat (today's `navigateToForum`).

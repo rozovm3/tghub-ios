@@ -13,6 +13,7 @@ swift_library(
         "//submodules/libphonenumber:libphonenumber",
         "//submodules/AccountContext:AccountContext",
         "//submodules/TelegramCore:TelegramCore",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

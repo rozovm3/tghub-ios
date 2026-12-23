@@ -180,8 +180,10 @@ func infoItems(
             ))
         }
         
-        if let phone = user.phone {
-            let formattedPhone = formatPhoneNumber(context: context, number: phone)
+        // TGHub: "Hide phone number": nothing beside the username's row, "Number hidden" without one.
+        let tghubHidesPhone = tghubHidesOwnPhone(context: context, peerId: user.id)
+        if let phone = user.phone, !(tghubHidesPhone && !(user.addressName ?? "").isEmpty) {
+            let formattedPhone = tghubHidesPhone ? tghubOwnPhoneSubstitute(username: nil, languageCode: presentationData.strings.baseLanguageCode) : formatPhoneNumber(context: context, number: phone)
             let label: String
             if formattedPhone.hasPrefix("+888 ") {
                 label = presentationData.strings.UserInfo_AnonymousNumberLabel
@@ -228,6 +230,10 @@ func infoItems(
                     }
                 )
             )
+        }
+        
+        if let peerIdItem = tghubPeerIdItem(peer: .user(user), presentationData: presentationData, interaction: interaction) {
+            items[currentPeerInfoSection]!.append(peerIdItem)
         }
         
         if let cachedData = data.cachedData as? CachedUserData {
@@ -693,6 +699,9 @@ func infoItems(
                     }
                 )
             )
+            if let peerIdItem = tghubPeerIdItem(peer: .channel(channel), presentationData: presentationData, interaction: interaction) {
+                items[currentPeerInfoSection]!.append(peerIdItem)
+            }
             if let _ = channel.addressName {
                 
             } else {
@@ -735,6 +744,9 @@ func infoItems(
                         }
                     )
                 )
+            }
+            if let peerIdItem = tghubPeerIdItem(peer: .channel(channel), presentationData: presentationData, interaction: interaction) {
+                items[currentPeerInfoSection]!.append(peerIdItem)
             }
             if let cachedData = data.cachedData as? CachedChannelData {
                 let aboutText: String?
@@ -898,6 +910,9 @@ func infoItems(
             }
         }
     } else if case let .legacyGroup(group) = data.peer {
+        if let peerIdItem = tghubPeerIdItem(peer: .legacyGroup(group), presentationData: presentationData, interaction: interaction) {
+            items[currentPeerInfoSection]!.append(peerIdItem)
+        }
         if let cachedData = data.cachedData as? CachedGroupData {
             let aboutText: String?
             if group.isFake {

@@ -32,7 +32,8 @@ extension ProfileSnapshot {
         title = title.replacingOccurrences(of: "\u{1160}", with: "").replacingOccurrences(of: "\u{3164}", with: "")
         if title.replacingOccurrences(of: "\u{fe0e}", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if case let .user(user) = headerPeer, let phone = user.phone {
-                title = formatPhoneNumber(context: context, number: phone)
+                // TGHub: "Hide phone number".
+                title = tghubHidesOwnPhone(context: context, peerId: user.id) ? tghubOwnPhoneSubstitute(username: user.addressName, languageCode: strings.baseLanguageCode) : formatPhoneNumber(context: context, number: phone)
             } else if let addressName = headerPeer?.addressName {
                 title = "@\(addressName)"
             } else {

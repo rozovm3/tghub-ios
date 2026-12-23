@@ -35,7 +35,8 @@ enum ProfileMyProfileEditPage {
         }
         var phone = ""
         if case let .user(user) = data?.peer, let number = user.phone {
-            phone = formatPhoneNumber(context: context, number: number)
+            // TGHub: "Hide phone number"; the username is the next row.
+            phone = tghubHidesOwnPhone(context: context, peerId: user.id) ? tghubOwnPhoneSubstitute(username: nil, languageCode: strings.baseLanguageCode) : formatPhoneNumber(context: context, number: number)
         }
         var username = ""
         if let addressName = data?.peer?.addressName, !addressName.isEmpty {

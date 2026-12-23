@@ -169,6 +169,10 @@ final class SettingsScreenComponent: Component {
             guard case let .user(user) = peer else {
                 return ""
             }
+            // TGHub: "Hide phone number": the username alone, or "Number hidden".
+            if tghubHidesOwnPhone(context: context, peerId: user.id) {
+                return tghubOwnPhoneSubstitute(username: user.addressName, languageCode: context.sharedContext.currentPresentationData.with({ $0 }).strings.baseLanguageCode)
+            }
             var parts: [String] = []
             if let phone = user.phone, !phone.isEmpty {
                 parts.append(formatPhoneNumber(context: context, number: phone))

@@ -54,6 +54,9 @@ func profileChannelContent(_ s: ProfileSnapshot, channel: ProfileChannelSnapshot
     if let link = channel.link, !link.main.isEmpty {
         infoRows.append(.groupLink(main: link.main, additional: link.additional))
     }
+    if let peerId = s.tghubPeerId {
+        infoRows.append(.tghubPeerId(peerId))
+    }
     if channel.hasCachedData {
         let hasDescription = !(channel.description ?? "").isEmpty
         if s.isFake {

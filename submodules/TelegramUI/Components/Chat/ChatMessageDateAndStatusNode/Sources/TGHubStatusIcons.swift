@@ -98,12 +98,12 @@ public func tghubSplitForwardCount(_ dateText: String) -> (dateText: String, for
     return (String(rest[rest.index(after: end)...]), Int(rest[..<end]))
 }
 
-/// The forward count as text, after the views in the header of a message without a bubble.
-public func tghubForwardCountSuffix(message: EngineMessage, decimalSeparator: String) -> String {
+/// The arrow and the forward count, left of the views in the header of a message without a bubble.
+public func tghubForwardCountImage(message: EngineMessage, decimalSeparator: String, font: UIFont, color: UIColor) -> UIImage? {
     guard let count = tghubForwardCount(message: message) else {
-        return ""
+        return nil
     }
-    return "  \u{21AA}\u{FE0E} \(compactNumericCountString(count, decimalSeparator: decimalSeparator))"
+    return tghubForwardCountImage(text: compactNumericCountString(count, decimalSeparator: decimalSeparator), font: font, color: color)
 }
 
 /// The arrow and the number, drawn as one picture to the left of the views.

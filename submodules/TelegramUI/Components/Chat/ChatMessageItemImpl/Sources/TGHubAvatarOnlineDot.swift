@@ -11,12 +11,24 @@ import TGHubInterface
 // TGHub: the online dot on the avatars of a group's messages. It shows what the app already knows about the author and
 // asks the server for nothing.
 
-/// Whether an avatar beside a message can carry the dot: a person in a group, not oneself and not a bot.
-func tghubAvatarCanShowOnlineDot(context: AccountContext, peer: EnginePeer?, chatPeerId: EnginePeer.Id?) -> Bool {
-    guard TGHubInterface.current.showOnlineIndicator, let chatPeerId, case let .user(user) = peer else {
+/// Whether a message is in a group or a supergroup, not in a channel whose posts are signed by their authors.
+func tghubIsGroupMessage(_ message: EngineRawMessage) -> Bool {
+    if message.adAttribute != nil {
         return false
     }
-    guard chatPeerId.namespace == Namespaces.Peer.CloudGroup || chatPeerId.namespace == Namespaces.Peer.CloudChannel else {
+    let peer = message.peers[message.id.peerId]
+    if let channel = peer as? TelegramChannel {
+        if case .group = channel.info {
+            return true
+        }
+        return false
+    }
+    return peer is TelegramGroup
+}
+
+/// Whether an avatar beside a message can carry the dot: a person in a group, not oneself and not a bot.
+func tghubAvatarCanShowOnlineDot(context: AccountContext, peer: EnginePeer?, isInGroup: Bool) -> Bool {
+    guard TGHubInterface.current.showOnlineIndicator, isInGroup, case let .user(user) = peer else {
         return false
     }
     return user.id.namespace == Namespaces.Peer.CloudUser && user.id != context.account.peerId && user.botInfo == nil && !user.isDeleted

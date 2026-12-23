@@ -1023,6 +1023,8 @@ public final class ChatMessageAvatarHeader: ListViewItemHeader {
     public let peer: EnginePeer?
     public let messageReference: MessageReference?
     public let adMessageId: EngineMessage.Id?
+    /// TGHub: for the online dot in groups; false in a preview, which has no reference to a message.
+    let tghubIsInGroup: Bool
     public let effectiveTimestamp: Int32
     public let presentationData: ChatPresentationData
     public let context: AccountContext
@@ -1039,6 +1041,7 @@ public final class ChatMessageAvatarHeader: ListViewItemHeader {
         } else {
             self.adMessageId = nil
         }
+        self.tghubIsInGroup = messageReference != nil && tghubIsGroupMessage(message)
 
         var effectiveTimestamp = message.timestamp
         if let forwardInfo = message.forwardInfo, forwardInfo.flags.contains(.isImported) {
@@ -1080,7 +1083,7 @@ public final class ChatMessageAvatarHeader: ListViewItemHeader {
     }
 
     public func node(synchronousLoad: Bool) -> ListViewItemHeaderNode {
-        return ChatMessageAvatarHeaderNodeImpl(peerId: self.peerId, peer: self.peer, messageReference: self.messageReference, adMessageId: self.adMessageId, presentationData: self.presentationData, context: self.context, controllerInteraction: self.controllerInteraction, storyStats: self.storyStats, synchronousLoad: synchronousLoad)
+        return ChatMessageAvatarHeaderNodeImpl(peerId: self.peerId, peer: self.peer, messageReference: self.messageReference, adMessageId: self.adMessageId, tghubIsInGroup: self.tghubIsInGroup, presentationData: self.presentationData, context: self.context, controllerInteraction: self.controllerInteraction, storyStats: self.storyStats, synchronousLoad: synchronousLoad)
     }
 
     public func updateNode(_ node: ListViewItemHeaderNode, previous: ListViewItemHeader?, next: ListViewItemHeader?) {
@@ -1118,7 +1121,9 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
     private var hierarchyTrackingLayer: HierarchyTrackingLayer?
     
     private var backgroundContent: WallpaperBubbleBackgroundNode?
-    private var tghubOnlineDotNode: TGHubAvatarOnlineDotNode? // TGHub: online dot in groups
+    // TGHub: online dot in groups
+    private let tghubIsInGroup: Bool
+    private var tghubOnlineDotNode: TGHubAvatarOnlineDotNode?
     
     private var isAvatarHidden: Bool = false
     
@@ -1135,11 +1140,12 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
         }
     }
     
-    public init(peerId: EnginePeer.Id, peer: EnginePeer?, messageReference: MessageReference?, adMessageId: EngineMessage.Id?, presentationData: ChatPresentationData, context: AccountContext, controllerInteraction: ChatControllerInteraction?, storyStats: EnginePeerStoryStats?, synchronousLoad: Bool) {
+    public init(peerId: EnginePeer.Id, peer: EnginePeer?, messageReference: MessageReference?, adMessageId: EngineMessage.Id?, tghubIsInGroup: Bool, presentationData: ChatPresentationData, context: AccountContext, controllerInteraction: ChatControllerInteraction?, storyStats: EnginePeerStoryStats?, synchronousLoad: Bool) {
         self.peerId = peerId
         self.peer = peer
         self.messageReference = messageReference
         self.adMessageId = adMessageId
+        self.tghubIsInGroup = tghubIsInGroup
         self.presentationData = presentationData
         self.context = context
         self.controllerInteraction = controllerInteraction
@@ -1190,7 +1196,7 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
     
     // TGHub: online dot in groups
     private func tghubUpdateOnlineDot() {
-        guard tghubAvatarCanShowOnlineDot(context: self.context, peer: self.peer, chatPeerId: self.messageReference?.id?.peerId) else {
+        guard tghubAvatarCanShowOnlineDot(context: self.context, peer: self.peer, isInGroup: self.tghubIsInGroup) else {
             if let dotNode = self.tghubOnlineDotNode {
                 self.tghubOnlineDotNode = nil
                 dotNode.removeFromSupernode()

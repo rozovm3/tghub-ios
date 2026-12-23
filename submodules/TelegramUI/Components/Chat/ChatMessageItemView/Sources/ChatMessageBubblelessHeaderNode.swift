@@ -18,6 +18,7 @@ public final class ChatMessageBubblelessHeaderNode: ASDisplayNode {
     private var dateNode: TextNode?
     private var viewsIconNode: ASImageNode?
     private var viewsNode: TextNode?
+    private var tghubForwardsNode: ASImageNode? // TGHub: "Show forward count"
 
     override public init() {
         super.init()
@@ -72,6 +73,27 @@ public final class ChatMessageBubblelessHeaderNode: ASDisplayNode {
         viewsNode.frame = views.textFrame
     }
 
+    /// TGHub: the arrow and the forward count, between the time and the views.
+    private func tghubUpdateForwards(_ forwards: (image: UIImage, frame: CGRect)?) {
+        guard let forwards else {
+            self.tghubForwardsNode?.removeFromSupernode()
+            self.tghubForwardsNode = nil
+            return
+        }
+        let forwardsNode: ASImageNode
+        if let current = self.tghubForwardsNode {
+            forwardsNode = current
+        } else {
+            forwardsNode = ASImageNode()
+            forwardsNode.isLayerBacked = true
+            forwardsNode.displaysAsynchronously = false
+            self.tghubForwardsNode = forwardsNode
+            self.addSubnode(forwardsNode)
+        }
+        forwardsNode.image = forwards.image
+        forwardsNode.frame = forwards.frame
+    }
+
     /// The name's font, which the run's lead (and so the avatar beside it) is measured from.
     public static func nameFont(presentationData: ChatPresentationData) -> UIFont {
         return Font.semibold(floor(presentationData.fontSize.baseDisplaySize * 14.0 / 17.0))
@@ -101,21 +123,25 @@ public final class ChatMessageBubblelessHeaderNode: ASDisplayNode {
             let secondaryColor = theme.chat.message.incoming.secondaryTextColor
             let (dateTextLayout, dateApply) = dateLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: dateText, font: dateFont, textColor: secondaryColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, constrainedWidth * 0.5), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
 
+            // TGHub: "Show forward count", left of the views, also in a message without views.
+            let forwardsImage = tghubForwardCountImage(message: EngineMessage(item.message), decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator, font: dateFont, color: secondaryColor)
+            let forwardsWidth = forwardsImage.map { chatMessageBubblelessHeaderViewsSpacing + $0.size.width } ?? 0.0
+
             // A post's views follow the time: an eye and a short number, as in the header of a post with a bubble's
             // content (`ChatMessageBubbleItemNode`).
             var views: (icon: UIImage, layout: TextNodeLayout, apply: () -> TextNode)?
             var viewsWidth: CGFloat = 0.0
             if let viewCount {
-                let viewsText = compactNumericCountString(viewCount, decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator) + tghubForwardCountSuffix(message: EngineMessage(item.message), decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator)
+                let viewsText = compactNumericCountString(viewCount, decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator)
                 let (viewsTextLayout, viewsApply) = viewsLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: viewsText, font: dateFont, textColor: secondaryColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 let icon = PresentationResourcesChat.principalGraphics(theme: theme, wallpaper: item.presentationData.theme.wallpaper, bubbleCorners: item.presentationData.chatBubbleCorners).incomingDateAndStatusImpressionIcon
                 views = (icon, viewsTextLayout, viewsApply)
                 viewsWidth = chatMessageBubblelessHeaderViewsSpacing + icon.size.width + chatMessageBubblelessHeaderViewsIconSpacing + viewsTextLayout.size.width
             }
 
-            let (nameTextLayout, nameApply) = nameLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: author.displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder), font: nameFont, textColor: nameColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, constrainedWidth - dateTextLayout.size.width - dateSpacing - viewsWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let (nameTextLayout, nameApply) = nameLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: author.displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder), font: nameFont, textColor: nameColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, constrainedWidth - dateTextLayout.size.width - dateSpacing - forwardsWidth - viewsWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
 
-            let size = CGSize(width: nameTextLayout.size.width + dateSpacing + dateTextLayout.size.width + viewsWidth, height: nameTextLayout.size.height)
+            let size = CGSize(width: nameTextLayout.size.width + dateSpacing + dateTextLayout.size.width + forwardsWidth + viewsWidth, height: nameTextLayout.size.height)
 
             return (size, nameTextLayout.size.height, {
                 let node = node ?? ChatMessageBubblelessHeaderNode()
@@ -126,8 +152,11 @@ public final class ChatMessageBubblelessHeaderNode: ASDisplayNode {
                 // Baselines line up: the smaller time sits lower by the difference in ascenders.
                 let dateFrame = CGRect(origin: CGPoint(x: nameTextLayout.size.width + dateSpacing, y: floorToScreenPixels(nameFont.ascender - dateFont.ascender)), size: dateTextLayout.size)
                 dateNode.frame = dateFrame
+                node.tghubUpdateForwards(forwardsImage.map { image in
+                    return (image, CGRect(origin: CGPoint(x: dateFrame.maxX + chatMessageBubblelessHeaderViewsSpacing, y: dateFrame.minY + floor((dateFrame.height - image.size.height) * 0.5)), size: image.size))
+                })
                 node.updateViews(views.map { views in
-                    let iconFrame = CGRect(origin: CGPoint(x: dateFrame.maxX + chatMessageBubblelessHeaderViewsSpacing, y: dateFrame.minY + 1.0 + floor((dateFrame.height - views.icon.size.height) * 0.5)), size: views.icon.size)
+                    let iconFrame = CGRect(origin: CGPoint(x: dateFrame.maxX + forwardsWidth + chatMessageBubblelessHeaderViewsSpacing, y: dateFrame.minY + 1.0 + floor((dateFrame.height - views.icon.size.height) * 0.5)), size: views.icon.size)
                     let textFrame = CGRect(origin: CGPoint(x: iconFrame.maxX + chatMessageBubblelessHeaderViewsIconSpacing, y: dateFrame.minY), size: views.layout.size)
                     return (views.icon, iconFrame, textFrame, views.apply)
                 })

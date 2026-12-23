@@ -96,6 +96,8 @@ private struct BubblelessHeaderTime {
     var dateOffset: CGPoint
     var dateApply: () -> TextNode
     var views: (icon: UIImage, iconOrigin: CGPoint, size: CGSize, origin: CGPoint, apply: () -> TextNode)?
+    /// TGHub: the arrow and the forward count, before the views.
+    var tghubForwards: (image: UIImage, origin: CGPoint)?
 }
 
 private struct BubbleItemAttributes {
@@ -831,6 +833,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     private var bubblelessHeaderDateNode: TextNode?
     private var bubblelessHeaderViewsIconNode: ASImageNode?
     private var bubblelessHeaderViewsNode: TextNode?
+    private var tghubBubblelessForwardsNode: ASImageNode? // TGHub: "Show forward count"
     private var nameButtonNode: HighlightTrackingButtonNode?
     private var nameHighlightNode: ASImageNode?
     private var viaMeasureNode: TextNode?
@@ -3239,9 +3242,17 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     let dateOffset = CGPoint(x: credibilityIconWidth + chatMessageBubblelessHeaderTimeSpacing + rankSpace, y: floorToScreenPixels(nameFont.ascender - dateFont.ascender))
                     bubblelessHeaderRunWidth = dateOffset.x + dateSizeAndApply.0.size.width
                     
+                    // TGHub: "Show forward count", left of the views, also in a message without views.
+                    var tghubForwards: (image: UIImage, origin: CGPoint)?
+                    if let forwardsImage = tghubForwardCountImage(message: EngineMessage(firstMessage), decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator, font: dateFont, color: messageTheme.secondaryTextColor) {
+                        let forwardsOrigin = CGPoint(x: bubblelessHeaderRunWidth + chatMessageBubblelessHeaderViewsSpacing, y: dateOffset.y + floor((dateSizeAndApply.0.size.height - forwardsImage.size.height) * 0.5))
+                        tghubForwards = (forwardsImage, forwardsOrigin)
+                        bubblelessHeaderRunWidth = forwardsOrigin.x + forwardsImage.size.width
+                    }
+                    
                     var views: (icon: UIImage, iconOrigin: CGPoint, size: CGSize, origin: CGPoint, apply: () -> TextNode)?
                     if let viewCount = firstMessage.attributes.first(where: { $0 is ViewCountMessageAttribute }) as? ViewCountMessageAttribute {
-                        let viewsText = compactNumericCountString(viewCount.count, decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator) + tghubForwardCountSuffix(message: EngineMessage(firstMessage), decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator)
+                        let viewsText = compactNumericCountString(viewCount.count, decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator)
                         let viewsLayout = bubblelessHeaderViewsLayout ?? TextNode.asyncLayout(nil)
                         let viewsSizeAndApply = viewsLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: viewsText, font: dateFont, textColor: messageTheme.secondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                         let viewsIcon = PresentationResourcesChat.principalGraphics(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper, bubbleCorners: item.presentationData.chatBubbleCorners).incomingDateAndStatusImpressionIcon
@@ -3250,7 +3261,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         views = (viewsIcon, viewsIconOrigin, viewsSizeAndApply.0.size, viewsOrigin, viewsSizeAndApply.1)
                         bubblelessHeaderRunWidth = viewsOrigin.x + viewsSizeAndApply.0.size.width
                     }
-                    bubblelessHeaderTime = BubblelessHeaderTime(dateSize: dateSizeAndApply.0.size, dateOffset: dateOffset, dateApply: dateSizeAndApply.1, views: views)
+                    bubblelessHeaderTime = BubblelessHeaderTime(dateSize: dateSizeAndApply.0.size, dateOffset: dateOffset, dateApply: dateSizeAndApply.1, views: views, tghubForwards: tghubForwards)
                     
                     // The time's run follows the name on its line. The clipping node is as wide as the header, so it
                     // must hold the run.
@@ -4844,6 +4855,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
                 if let viewsNode = strongSelf.bubblelessHeaderViewsNode {
                     bubblelessLiftHeaderParts.append(.widthOnly(viewsNode.frame))
+                }
+                if let forwardsNode = strongSelf.tghubBubblelessForwardsNode {
+                    bubblelessLiftHeaderParts.append(.widthOnly(forwardsNode.frame))
                 }
             }
             if item.bubbleStyle.isBubbleless, let bubblelessLeadCenterY {
@@ -8550,7 +8564,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 transition.updateAlpha(node: cardNode, alpha: 1.0)
             }
             if self.bubblelessLiftHidesHeader && self.bubblelessLiftHiddenHeader == nil {
-                let headerNodes = [self.nameNode, self.bubblelessHeaderDateNode, self.bubblelessHeaderViewsIconNode, self.bubblelessHeaderViewsNode].compactMap { $0 }
+                let headerNodes = [self.nameNode, self.bubblelessHeaderDateNode, self.bubblelessHeaderViewsIconNode, self.bubblelessHeaderViewsNode, self.tghubBubblelessForwardsNode].compactMap { $0 }
                 // The header's badges and icons keep alphas of their own, so they are hidden rather than faded.
                 let badgeNodes: [ASDisplayNode?] = [self.nameAvatarNode, self.rankBackgroundNode, self.rankBadgeNode, self.ephemeralBadgeBackgroundNode, self.ephemeralBadgeTextNode, self.boostBadgeNode]
                 let badgeViews: [UIView?] = [self.nameNavigateButton, self.credibilityIconView, self.verificationIconView, self.ephemeralBadgeIconNode, self.boostIconNode]
@@ -9149,6 +9163,7 @@ private func generateNameNavigateButtonIconImage() -> UIImage {
 extension ChatMessageBubbleItemNode {
     /// Without bubbles, the time and a post's views after the author's name; nil removes them, with the name.
     fileprivate func applyBubblelessHeaderTime(_ headerTime: BubblelessHeaderTime?, nameNodeFrame: CGRect, animation: ListViewItemUpdateAnimation) {
+        self.tghubApplyBubblelessForwards(headerTime?.tghubForwards, nameNodeFrame: nameNodeFrame, animation: animation)
         guard let headerTime else {
             if let dateNode = self.bubblelessHeaderDateNode {
                 self.bubblelessHeaderDateNode = nil
@@ -9212,6 +9227,29 @@ extension ChatMessageBubbleItemNode {
         } else {
             animation.animator.updateFrame(layer: viewsNode.layer, frame: viewsFrame, completion: nil)
         }
+    }
+    
+    /// TGHub: the arrow and the forward count between the time and the views; nil removes them.
+    private func tghubApplyBubblelessForwards(_ forwards: (image: UIImage, origin: CGPoint)?, nameNodeFrame: CGRect, animation: ListViewItemUpdateAnimation) {
+        guard let forwards else {
+            self.tghubBubblelessForwardsNode?.removeFromSupernode()
+            self.tghubBubblelessForwardsNode = nil
+            return
+        }
+        let forwardsFrame = CGRect(origin: CGPoint(x: nameNodeFrame.maxX + forwards.origin.x, y: nameNodeFrame.minY + forwards.origin.y), size: forwards.image.size)
+        let forwardsNode: ASImageNode
+        if let current = self.tghubBubblelessForwardsNode {
+            forwardsNode = current
+            animation.animator.updateFrame(layer: forwardsNode.layer, frame: forwardsFrame, completion: nil)
+        } else {
+            forwardsNode = ASImageNode()
+            forwardsNode.isLayerBacked = true
+            forwardsNode.displaysAsynchronously = false
+            self.tghubBubblelessForwardsNode = forwardsNode
+            self.clippingNode.addSubnode(forwardsNode)
+            forwardsNode.frame = forwardsFrame
+        }
+        forwardsNode.image = forwards.image
     }
 }
 

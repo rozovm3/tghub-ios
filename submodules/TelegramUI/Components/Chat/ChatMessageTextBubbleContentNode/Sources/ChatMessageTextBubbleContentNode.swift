@@ -623,7 +623,8 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
                     attributedText = stringWithAppliedEntities(rawText, entities: entities, strings: item.presentationData.strings, dateTimeFormat: item.presentationData.dateTimeFormat, baseColor: messageTheme.primaryTextColor, linkColor: messageTheme.linkTextColor, baseQuoteTintColor: mainColor, baseQuoteSecondaryTintColor: secondaryColor, baseQuoteTertiaryTintColor: tertiaryColor, codeBlockTitleColor: codeBlockTitleColor, codeBlockAccentColor: codeBlockAccentColor, codeBlockBackgroundColor: codeBlockBackgroundColor, codeBlockFillColor: codeBlockFillColor, baseFont: textFont, linkFont: textFont, boldFont: messageBodyFonts.body.bold, italicFont: messageBodyFonts.body.italic, boldItalicFont: messageBodyFonts.body.boldItalic, fixedFont: item.presentationData.messageFixedFont, blockQuoteFont: item.presentationData.messageBlockQuoteFont, blockFonts: messageBodyFonts.blockFonts, underlineLinks: underlineLinks, message: item.message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight, codeSyntaxPalette: codeSyntaxPalette)
                 } else if !rawText.isEmpty {
-                    attributedText = tghubZalgoFilteredMessageText(NSAttributedString(string: rawText, font: textFont, textColor: messageTheme.primaryTextColor)) // TGHub: "zalgo" filter
+                    let plainText = NSAttributedString(string: rawText, font: textFont, textColor: messageTheme.primaryTextColor)
+                    attributedText = item.message.adAttribute == nil ? tghubZalgoFilteredMessageText(plainText) : plainText // TGHub: "zalgo" filter, not for a sponsored message
                 } else {
                     attributedText = NSAttributedString(string: " ", font: textFont, textColor: messageTheme.primaryTextColor)
                 }

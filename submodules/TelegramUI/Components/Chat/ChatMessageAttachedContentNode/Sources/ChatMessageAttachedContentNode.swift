@@ -587,7 +587,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                     switch item {
                     case .title:
                         if let title = title, !title.isEmpty {
-                            let titleString = NSAttributedString(string: tghubWithoutZalgo(title), font: titleFont, textColor: mainColor) // TGHub: "zalgo" filter
+                            let titleString = NSAttributedString(string: isAd ? title : tghubWithoutZalgo(title), font: titleFont, textColor: mainColor) // TGHub: "zalgo" filter, not for a sponsored message
                             let titleLayoutAndApplyValue = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: 2, truncationType: .end, constrainedSize: CGSize(width: maxContentsWidth, height: 10000.0), alignment: .natural, lineSpacing: textLineSpacing, cutout: cutout, insets: UIEdgeInsets()))
                             titleLayoutAndApply = titleLayoutAndApplyValue
                             
@@ -600,7 +600,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                         }
                     case .subtitle:
                         if let subtitle = subtitle, !subtitle.string.isEmpty {
-                            let subtitleString = NSMutableAttributedString(attributedString: tghubWithoutZalgo(subtitle)) // TGHub: "zalgo" filter
+                            let subtitleString = NSMutableAttributedString(attributedString: isAd ? subtitle : tghubWithoutZalgo(subtitle)) // TGHub: "zalgo" filter, not for a sponsored message
                             subtitleString.addAttribute(.foregroundColor, value: messageTheme.primaryTextColor, range: NSMakeRange(0, subtitleString.length))
                             subtitleString.addAttribute(.font, value: titleFont, range: NSMakeRange(0, subtitleString.length))
                             
@@ -615,7 +615,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                             if isPreview {
                                 maximumNumberOfLines = mediaAndFlags != nil ? 4 : 6
                             }
-                            let textString = stringWithAppliedEntities(text, entities: entities ?? [], baseColor: messageTheme.primaryTextColor, linkColor: incoming ? mainColor : messageTheme.linkTextColor, baseFont: textFont, linkFont: textFont, boldFont: textBoldFont, italicFont: textItalicFont, boldItalicFont: textBoldItalicFont, fixedFont: textFixedFont, blockQuoteFont: textBlockQuoteFont, message: nil, adjustQuoteFontSize: true)
+                            let textString = stringWithAppliedEntities(text, entities: entities ?? [], baseColor: messageTheme.primaryTextColor, linkColor: incoming ? mainColor : messageTheme.linkTextColor, baseFont: textFont, linkFont: textFont, boldFont: textBoldFont, italicFont: textItalicFont, boldItalicFont: textBoldItalicFont, fixedFont: textFixedFont, blockQuoteFont: textBlockQuoteFont, message: nil, adjustQuoteFontSize: true, tghubFiltersZalgo: !isAd)
                             let textLayoutAndApplyValue = makeTextLayout(TextNodeLayoutArguments(attributedString: textString, backgroundColor: nil, maximumNumberOfLines: maximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: maxContentsWidth, height: 10000.0), alignment: .natural, lineSpacing: textLineSpacing, cutout: cutout, insets: UIEdgeInsets()))
                             textLayoutAndApply = textLayoutAndApplyValue
                             

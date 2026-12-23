@@ -268,7 +268,7 @@ public func stringWithAppliedCustomEmojiEntities(_ string: NSAttributedString, e
     return updatedString
 }
 
-public func stringWithAppliedEntities(_ text: String, entities: [MessageTextEntity], strings: PresentationStrings? = nil, dateTimeFormat: PresentationDateTimeFormat? = nil, baseColor: UIColor, linkColor: UIColor, baseQuoteTintColor: UIColor? = nil, baseQuoteSecondaryTintColor: UIColor? = nil, baseQuoteTertiaryTintColor: UIColor? = nil, codeBlockTitleColor: UIColor? = nil, codeBlockAccentColor: UIColor? = nil, codeBlockBackgroundColor: UIColor? = nil, codeBlockFillColor: UIColor? = nil, baseFont: UIFont, linkFont: UIFont, boldFont: UIFont, italicFont: UIFont, boldItalicFont: UIFont, fixedFont: UIFont, blockQuoteFont: UIFont, blockFonts: ChatMessageTextFonts? = nil, underlineLinks: Bool = true, external: Bool = false, message: EngineRawMessage?, entityFiles: [EngineMedia.Id: TelegramMediaFile] = [:], adjustQuoteFontSize: Bool = false, cachedMessageSyntaxHighlight: CachedMessageSyntaxHighlight? = nil, codeSyntaxPalette: MessageSyntaxHighlightPalette? = nil, paragraphAlignment: NSTextAlignment? = nil) -> NSAttributedString {
+public func stringWithAppliedEntities(_ text: String, entities: [MessageTextEntity], strings: PresentationStrings? = nil, dateTimeFormat: PresentationDateTimeFormat? = nil, baseColor: UIColor, linkColor: UIColor, baseQuoteTintColor: UIColor? = nil, baseQuoteSecondaryTintColor: UIColor? = nil, baseQuoteTertiaryTintColor: UIColor? = nil, codeBlockTitleColor: UIColor? = nil, codeBlockAccentColor: UIColor? = nil, codeBlockBackgroundColor: UIColor? = nil, codeBlockFillColor: UIColor? = nil, baseFont: UIFont, linkFont: UIFont, boldFont: UIFont, italicFont: UIFont, boldItalicFont: UIFont, fixedFont: UIFont, blockQuoteFont: UIFont, blockFonts: ChatMessageTextFonts? = nil, underlineLinks: Bool = true, external: Bool = false, message: EngineRawMessage?, entityFiles: [EngineMedia.Id: TelegramMediaFile] = [:], adjustQuoteFontSize: Bool = false, cachedMessageSyntaxHighlight: CachedMessageSyntaxHighlight? = nil, codeSyntaxPalette: MessageSyntaxHighlightPalette? = nil, paragraphAlignment: NSTextAlignment? = nil, tghubFiltersZalgo: Bool = true) -> NSAttributedString {
     let baseQuoteTintColor = baseQuoteTintColor ?? baseColor
     
     var nsString: NSString?
@@ -590,8 +590,11 @@ public func stringWithAppliedEntities(_ text: String, entities: [MessageTextEnti
         string.addAttribute(.paragraphStyle, value: paragraphStyle, range: NSMakeRange(0, string.length))
     }
     
-    // TGHub: "zalgo" filter; the pasteboard (`external`) gets the text itself
-    return external ? string : tghubZalgoFilteredMessageText(string)
+    // TGHub: "zalgo" filter; the pasteboard (`external`) gets the text itself, and a sponsored message is shown as it is
+    if external || !tghubFiltersZalgo || message?.adAttribute != nil {
+        return string
+    }
+    return tghubZalgoFilteredMessageText(string)
 }
 
 public final class MessageSyntaxHighlight: Codable, Equatable {

@@ -108,7 +108,7 @@ final class VideoAdComponent: Component {
             let isFirstTime = self.component == nil
             self.component = component
 
-            let titleString = component.message.author?.compactDisplayTitle ?? ""
+            let titleString = component.message.author?.tghubOriginalCompactTitle ?? "" // TGHub: a sponsored message is shown as it is
                
             var media: EngineRawMedia?
             if let photo = component.message.media.first as? TelegramMediaImage {

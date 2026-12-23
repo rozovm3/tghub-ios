@@ -583,7 +583,7 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                     title = item.presentationData.strings.Message_AdRecommendedLabel
                 }
                 subtitle = item.message.author.flatMap {
-                    NSAttributedString(string: EnginePeer($0).compactDisplayTitle, font: titleFont)
+                    NSAttributedString(string: EnginePeer($0).tghubOriginalCompactTitle, font: titleFont) // TGHub: a sponsored message is shown as it is
                 }
                 text = item.message.text
                 for attribute in item.message.attributes {

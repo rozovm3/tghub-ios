@@ -1013,6 +1013,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         var authorNameText: String?
         if let forwardInfo = message.forwardInfo, forwardInfo.flags.contains(.isImported), let authorSignature = forwardInfo.authorSignature {
             authorNameText = authorSignature
+        } else if message.adAttribute != nil, let author = message.effectiveAuthor {
+            authorNameText = EnginePeer(author).tghubOriginalCompactTitle // TGHub: a sponsored message is shown as it is
         } else if let author = message.effectiveAuthor {
             authorNameText = EnginePeer(author).displayTitle(strings: self.strings, displayOrder: self.nameOrder)
         } else if let peer = message.peers[message.id.peerId] {

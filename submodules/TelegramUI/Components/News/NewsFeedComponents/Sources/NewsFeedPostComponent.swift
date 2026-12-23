@@ -1183,7 +1183,7 @@ public final class NewsFeedPostComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(15.0), textColor: theme.list.itemPrimaryTextColor)),
+                    text: .plain(NSAttributedString(string: isAd ? component.peer.tghubOriginalCompactTitle : component.peer.compactDisplayTitle, font: Font.semibold(15.0), textColor: theme.list.itemPrimaryTextColor)),
                     maximumNumberOfLines: 1
                 )),
                 environment: {},
@@ -1431,7 +1431,7 @@ public final class NewsFeedPostComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(14.0), textColor: titleColor)),
+                    text: .plain(NSAttributedString(string: isAd ? component.peer.tghubOriginalCompactTitle : component.peer.compactDisplayTitle, font: Font.semibold(14.0), textColor: titleColor)),
                     maximumNumberOfLines: 1
                 )),
                 environment: {},

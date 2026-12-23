@@ -384,7 +384,7 @@ final class ChatAdPanelNode: ASDisplayNode {
                 
         var titleText: String = ""
         if let author = message.author {
-            titleText = author.compactDisplayTitle
+            titleText = author.tghubOriginalCompactTitle // TGHub: a sponsored message is shown as it is
         }
         let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: titleText, font: Font.semibold(14.0), textColor: theme.chat.inputPanel.primaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: titleConstrainedSize, alignment: .natural, cutout: nil, insets: .zero))
         

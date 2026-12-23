@@ -590,7 +590,8 @@ public func stringWithAppliedEntities(_ text: String, entities: [MessageTextEnti
         string.addAttribute(.paragraphStyle, value: paragraphStyle, range: NSMakeRange(0, string.length))
     }
     
-    return string
+    // TGHub: "zalgo" filter; the pasteboard (`external`) gets the text itself
+    return external ? string : tghubZalgoFilteredMessageText(string)
 }
 
 public final class MessageSyntaxHighlight: Codable, Equatable {

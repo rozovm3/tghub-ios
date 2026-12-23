@@ -13,6 +13,7 @@ swift_library(
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/TelegramPresentationData:TelegramPresentationData",
         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

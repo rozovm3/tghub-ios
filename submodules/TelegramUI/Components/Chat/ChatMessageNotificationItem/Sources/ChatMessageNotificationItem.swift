@@ -18,6 +18,7 @@ import InvisibleInkDustNode
 import TextNodeWithEntities
 import AnimationCache
 import MultiAnimationRenderer
+import TGHubInterface
 
 public final class ChatMessageNotificationItem: NotificationItem {
     public let context: AccountContext
@@ -400,10 +401,10 @@ final class ChatMessageNotificationItemNode: NotificationItemNode {
         } else if let messageEntities = messageEntities {
             attributedMessageText = stringWithAppliedEntities(messageText, entities: messageEntities, baseColor: textColor, linkColor: textColor, baseFont: textFont, linkFont: textFont, boldFont: textFont, italicFont: textFont, boldItalicFont: textFont, fixedFont: textFont, blockQuoteFont: textFont, underlineLinks: false, message: item.messages.first)
         } else {
-            attributedMessageText = NSAttributedString(string: messageText.replacingOccurrences(of: "\n\n", with: " "), font: textFont, textColor: textColor)
+            attributedMessageText = tghubWithoutZalgo(NSAttributedString(string: messageText.replacingOccurrences(of: "\n\n", with: " "), font: textFont, textColor: textColor)) // TGHub: "zalgo" filter
         }
                 
-        self.titleAttributedText = NSAttributedString(string: title ?? "", font: compact ? Font.semibold(15.0) : Font.semibold(16.0), textColor: presentationData.theme.inAppNotification.primaryTextColor)
+        self.titleAttributedText = NSAttributedString(string: tghubWithoutZalgo(title ?? ""), font: compact ? Font.semibold(15.0) : Font.semibold(16.0), textColor: presentationData.theme.inAppNotification.primaryTextColor)
         
         let imageNodeLayout = self.imageNode.asyncLayout()
         var applyImage: (() -> Void)?

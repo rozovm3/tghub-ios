@@ -21,6 +21,7 @@ import MaskedContainerComponent
 import AppBundle
 import PresentationDataUtils
 import GlassBackgroundComponent
+import TGHubInterface
 
 public final class ChatSidePanelEnvironment: Equatable {
     public let insets: UIEdgeInsets
@@ -436,7 +437,7 @@ public final class ChatSideTopicsPanel: Component {
                 if case let .forum(topicId) = component.item.item.id {
                     let _ = topicId
                     if let threadData = component.item.item.threadData {
-                        titleText = threadData.info.title
+                        titleText = tghubWithoutZalgo(threadData.info.title) // TGHub: "zalgo" filter
                     } else {
                         titleText = " "
                     }
@@ -869,7 +870,7 @@ public final class ChatSideTopicsPanel: Component {
                 if case let .forum(topicId) = component.item.item.id {
                     let _ = topicId
                     if let threadData = component.item.item.threadData {
-                        titleText = threadData.info.title
+                        titleText = tghubWithoutZalgo(threadData.info.title) // TGHub: "zalgo" filter
                     } else {
                         titleText = " "
                     }

@@ -29,6 +29,7 @@ swift_library(
         "//submodules/ComponentFlow",
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
         "//submodules/TelegramUI/Components/Chat/ChatMessageItemCommon",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

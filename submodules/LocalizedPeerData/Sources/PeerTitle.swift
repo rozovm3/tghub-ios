@@ -2,10 +2,17 @@ import Foundation
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
+import TGHubInterface
 //import PhoneNumberFormat
 
+// TGHub: names and titles are shown through the "zalgo" filter; editing reads the peer itself
 public extension EnginePeer {
     var compactDisplayTitle: String {
+        return tghubWithoutZalgo(self.tghubOriginalCompactTitle)
+    }
+
+    /// TGHub: the same without the filter, for a name that goes into a message's text.
+    var tghubOriginalCompactTitle: String {
         switch self {
         case let .user(user):
             if let firstName = user.firstName, !firstName.isEmpty {
@@ -38,26 +45,26 @@ public extension EnginePeer {
                 if let lastName = user.lastName, !lastName.isEmpty {
                     switch displayOrder {
                     case .firstLast:
-                        return "\(firstName) \(lastName)"
+                        return tghubWithoutZalgo("\(firstName) \(lastName)")
                     case .lastFirst:
-                        return "\(lastName) \(firstName)"
+                        return tghubWithoutZalgo("\(lastName) \(firstName)")
                     }
                 } else {
-                    return firstName
+                    return tghubWithoutZalgo(firstName)
                 }
             } else if let lastName = user.lastName, !lastName.isEmpty {
-                return lastName
+                return tghubWithoutZalgo(lastName)
             } else if let _ = user.phone {
                 return "" //formatPhoneNumber("+\(phone)")
             } else {
                 return strings.User_DeletedAccount
             }
         case let .legacyGroup(group):
-            return group.title
+            return tghubWithoutZalgo(group.title)
         case let .channel(channel):
-            return channel.title
+            return tghubWithoutZalgo(channel.title)
         case let .community(community):
-            return community.title
+            return tghubWithoutZalgo(community.title)
         case .secretChat:
             return ""
         }

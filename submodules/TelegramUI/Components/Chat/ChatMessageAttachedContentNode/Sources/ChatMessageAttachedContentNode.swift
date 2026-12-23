@@ -33,6 +33,7 @@ import PlainButtonComponent
 import BundleIconComponent
 import AvatarNode
 import EmojiTextAttachmentView
+import TGHubInterface
 
 public enum ChatMessageAttachedContentActionIcon {
     case instant
@@ -586,7 +587,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                     switch item {
                     case .title:
                         if let title = title, !title.isEmpty {
-                            let titleString = NSAttributedString(string: title, font: titleFont, textColor: mainColor)
+                            let titleString = NSAttributedString(string: tghubWithoutZalgo(title), font: titleFont, textColor: mainColor) // TGHub: "zalgo" filter
                             let titleLayoutAndApplyValue = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: 2, truncationType: .end, constrainedSize: CGSize(width: maxContentsWidth, height: 10000.0), alignment: .natural, lineSpacing: textLineSpacing, cutout: cutout, insets: UIEdgeInsets()))
                             titleLayoutAndApply = titleLayoutAndApplyValue
                             
@@ -599,9 +600,9 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                         }
                     case .subtitle:
                         if let subtitle = subtitle, !subtitle.string.isEmpty {
-                            let subtitleString = NSMutableAttributedString(attributedString: subtitle)
-                            subtitleString.addAttribute(.foregroundColor, value: messageTheme.primaryTextColor, range: NSMakeRange(0, subtitle.length))
-                            subtitleString.addAttribute(.font, value: titleFont, range: NSMakeRange(0, subtitle.length))
+                            let subtitleString = NSMutableAttributedString(attributedString: tghubWithoutZalgo(subtitle)) // TGHub: "zalgo" filter
+                            subtitleString.addAttribute(.foregroundColor, value: messageTheme.primaryTextColor, range: NSMakeRange(0, subtitleString.length))
+                            subtitleString.addAttribute(.font, value: titleFont, range: NSMakeRange(0, subtitleString.length))
                             
                             let subtitleLayoutAndApplyValue = makeSubtitleLayout(TextNodeLayoutArguments(attributedString: subtitleString, backgroundColor: nil, maximumNumberOfLines: 5, truncationType: .end, constrainedSize: CGSize(width: maxContentsWidth, height: 10000.0), alignment: .natural, lineSpacing: textLineSpacing, cutout: cutout, insets: UIEdgeInsets()))
                             subtitleLayoutAndApply = subtitleLayoutAndApplyValue

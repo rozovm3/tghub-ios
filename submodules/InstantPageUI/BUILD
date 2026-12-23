@@ -45,6 +45,7 @@ swift_library(
         "//submodules/TelegramUI/Components/UnsupportedContentPill",
         "//submodules/TelegramUI/Components/TextLoadingEffect:TextLoadingEffect",
         "//submodules/TelegramUI/Components/RichTextButtonIcons",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

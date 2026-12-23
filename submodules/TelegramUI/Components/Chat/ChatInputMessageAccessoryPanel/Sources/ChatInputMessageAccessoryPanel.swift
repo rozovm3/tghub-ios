@@ -16,6 +16,7 @@ import TextFormat
 import CompositeTextNode
 import ChatInterfaceState
 import TelegramNotices
+import TGHubInterface
 
 private func generateCloseIcon() -> UIImage {
     return generateImage(CGSize(width: 12.0, height: 12.0), contextGenerator: { size, context in
@@ -614,10 +615,10 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     if entities.count > 0 {
                         messageText = stringWithAppliedEntities(trimToLineCount(message.text, lineCount: 1), entities: entities, baseColor: textColor, linkColor: textColor, baseFont: textFont, linkFont: textFont, boldFont: textFont, italicFont: textFont, boldItalicFont: textFont, fixedFont: textFont, blockQuoteFont: textFont,  underlineLinks: false, message: message._asMessage())
                     } else {
-                        messageText = NSAttributedString(string: text, font: textFont, textColor: isMedia ? secondaryTextColor : environment.theme.chat.inputPanel.primaryTextColor)
+                        messageText = NSAttributedString(string: tghubWithoutZalgo(text), font: textFont, textColor: isMedia ? secondaryTextColor : environment.theme.chat.inputPanel.primaryTextColor)
                     }
                 } else {
-                    messageText = NSAttributedString(string: text, font: Font.regular(14.0), textColor: isMedia ? secondaryTextColor : environment.theme.chat.inputPanel.primaryTextColor)
+                    messageText = NSAttributedString(string: tghubWithoutZalgo(text), font: Font.regular(14.0), textColor: isMedia ? secondaryTextColor : environment.theme.chat.inputPanel.primaryTextColor)
                 }
                 textString = messageText
             } else {
@@ -766,7 +767,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     for entity in entities {
                         switch entity.type {
                         case let .CustomEmoji(_, fileId):
-                            let range = NSRange(location: entity.range.lowerBound, length: entity.range.upperBound - entity.range.lowerBound)
+                            let originalRange = NSRange(location: entity.range.lowerBound, length: entity.range.upperBound - entity.range.lowerBound)
+                            let range = tghubZalgoFiltered(string.string)?.range(originalRange) ?? originalRange // TGHub: the "zalgo" filter
                             if range.lowerBound >= 0 && range.upperBound <= additionalText.length {
                                 additionalText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: fileId, file: messages[0].associatedMedia[EngineMedia.Id(namespace: Namespaces.Media.CloudFile, id: fileId)] as? TelegramMediaFile), range: range)
                             }

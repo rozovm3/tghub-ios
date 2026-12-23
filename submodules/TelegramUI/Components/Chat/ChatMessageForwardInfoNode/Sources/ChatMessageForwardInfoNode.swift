@@ -12,6 +12,7 @@ import SwiftSignalKit
 import ComponentFlow
 import EmojiStatusComponent
 import ChatMessageItemCommon
+import TGHubInterface
 
 public enum ChatMessageForwardInfoType: Equatable {
     case bubble(incoming: Bool)
@@ -308,6 +309,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
             let prefixFont = Font.regular(fontSize)
             let peerFont = Font.medium(fontSize)
             
+            let authorName = authorName.flatMap { tghubWithoutZalgo($0) } // TGHub: "zalgo" filter
             let peerString: String
             if let peer = peer {
                 if let authorName = authorName {

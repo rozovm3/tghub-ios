@@ -623,7 +623,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
                     attributedText = stringWithAppliedEntities(rawText, entities: entities, strings: item.presentationData.strings, dateTimeFormat: item.presentationData.dateTimeFormat, baseColor: messageTheme.primaryTextColor, linkColor: messageTheme.linkTextColor, baseQuoteTintColor: mainColor, baseQuoteSecondaryTintColor: secondaryColor, baseQuoteTertiaryTintColor: tertiaryColor, codeBlockTitleColor: codeBlockTitleColor, codeBlockAccentColor: codeBlockAccentColor, codeBlockBackgroundColor: codeBlockBackgroundColor, codeBlockFillColor: codeBlockFillColor, baseFont: textFont, linkFont: textFont, boldFont: messageBodyFonts.body.bold, italicFont: messageBodyFonts.body.italic, boldItalicFont: messageBodyFonts.body.boldItalic, fixedFont: item.presentationData.messageFixedFont, blockQuoteFont: item.presentationData.messageBlockQuoteFont, blockFonts: messageBodyFonts.blockFonts, underlineLinks: underlineLinks, message: item.message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight, codeSyntaxPalette: codeSyntaxPalette)
                 } else if !rawText.isEmpty {
-                    attributedText = NSAttributedString(string: rawText, font: textFont, textColor: messageTheme.primaryTextColor)
+                    attributedText = tghubZalgoFilteredMessageText(NSAttributedString(string: rawText, font: textFont, textColor: messageTheme.primaryTextColor)) // TGHub: "zalgo" filter
                 } else {
                     attributedText = NSAttributedString(string: " ", font: textFont, textColor: messageTheme.primaryTextColor)
                 }
@@ -1720,7 +1720,8 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                         }
                     }
                     if let textSelectionState = strongSelf.textSelectionState {
-                        textSelectionState.set(.single(strongSelf.getSelectionState(range: selectionRange)))
+                        // TGHub: the selection in the message's own text, not in the shown one
+                        textSelectionState.set(.single(strongSelf.getSelectionState(range: selectionRange == nil ? nil : strongSelf.textSelectionNode?.getSelection())))
                     }
                 }
                 
@@ -1916,9 +1917,10 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         guard let item = self.item else {
             return nil
         }
-        guard let string = self.textNode.attributedString else {
+        guard let shownString = self.textNode.attributedString else {
             return nil
         }
+        let string = tghubOriginalMessageText(shownString) // TGHub: the selection is in the message's own text
         
         func normalizedSelectionRange(_ range: NSRange, length: Int) -> NSRange {
             let location = min(max(range.location, 0), length)

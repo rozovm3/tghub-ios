@@ -1012,6 +1012,10 @@ private func attributedStringForRichTextContent(_ text: RichText, styleStack: In
             if let url = url {
                 attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] = url
             }
+            // TGHub: "zalgo" filter
+            if let filtered = tghubZalgoFilteredLeaf(string, attributes: attributes, quoteSource: quoteSource) {
+                return filtered
+            }
             if let quoteSource {
                 let length = (string as NSString).length
                 attributes[InstantPageQuoteLeafAttribute] = InstantPageQuoteLeaf(node: quoteSource.node, flatStart: quoteSource.flatOffset, flatLength: length, isAtomic: false)

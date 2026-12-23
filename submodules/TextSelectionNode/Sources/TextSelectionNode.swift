@@ -5,6 +5,7 @@ import AsyncDisplayKit
 import Display
 import TelegramPresentationData
 import TextFormat
+import TGHubInterface
 
 private extension CGRect {
     var center: CGPoint {
@@ -559,7 +560,8 @@ public final class TextSelectionNode: ASDisplayNode {
             return NSRange(location: location, length: upperBound - location)
         }
         
-        return normalizedSelectionRange(adjustedRange, length: attributedString.length)
+        // TGHub: a letter shown without its excess "zalgo" marks stands for a longer text
+        return normalizedSelectionRange(adjustedRange, length: TGHubInterface.current.filterZalgo ? tghubOriginalMessageText(attributedString).length : attributedString.length)
     }
     
     private func convertSelectionFromOriginalText(attributedString: NSAttributedString, range: NSRange) -> NSRange {

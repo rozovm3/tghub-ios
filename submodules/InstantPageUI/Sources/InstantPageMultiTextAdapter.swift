@@ -399,8 +399,8 @@ private func inlineMarkdown(from slice: NSAttributedString) -> String {
         // and must never reach the clipboard: the emoji branch below replaces it with its marker, and
         // for the attachments this converter has no markdown for (image / formula / pill) a space is
         // what a reader expects to see in its place — which is also the pre-`U+FFFC` behaviour.
-        let substring = (slice.string as NSString)
-            .substring(with: range)
+        // TGHub: a letter shown without its excess "zalgo" marks is copied with them
+        let substring = ((attributes[TGHubInstantPageOriginalTextAttribute] as? OriginalTextAttribute)?.string ?? (slice.string as NSString).substring(with: range))
             .replacingOccurrences(of: instantPageInlineAttachmentPlaceholder, with: " ")
 
         // Custom emoji: emit the shared marker carrying the fileId. The display

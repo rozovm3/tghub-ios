@@ -19,6 +19,7 @@ import MessageInlineBlockBackgroundView
 import CheckNode
 import EmojiTextAttachmentView
 import ShimmerEffect
+import TGHubInterface
 
 public enum ChatMessageReplyInfoType {
     case bubble(incoming: Bool)
@@ -494,7 +495,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 if entities.count > 0 {
                     messageText = stringWithAppliedEntities(quote.text, entities: entities, baseColor: textColor, linkColor: textColor, baseFont: textFont, linkFont: textFont, boldFont: textFont, italicFont: textFont, boldItalicFont: textFont, fixedFont: textFont, blockQuoteFont: textFont, underlineLinks: false, message: nil)
                 } else {
-                    messageText = NSAttributedString(string: quote.text, font: textFont, textColor: textColor)
+                    messageText = tghubWithoutZalgo(NSAttributedString(string: quote.text, font: textFont, textColor: textColor)) // TGHub: "zalgo" filter
                 }
             } else if let message = arguments.message, isText || arguments.quote.flatMap({ $0.quote.richText != nil && !$0.quote.text.isEmpty }) == true {
                 // A rich target reports `isText == false` (`descriptionStringForMessage` previews its
@@ -535,7 +536,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 if entities.count > 0 {
                     messageText = stringWithAppliedEntities(text, entities: entities, baseColor: textColor, linkColor: textColor, baseFont: textFont, linkFont: textFont, boldFont: textFont, italicFont: textFont, boldItalicFont: textFont, fixedFont: textFont, blockQuoteFont: textFont, underlineLinks: false, message: message)
                 } else {
-                    messageText = NSAttributedString(string: text, font: textFont, textColor: textColor)
+                    messageText = tghubWithoutZalgo(NSAttributedString(string: text, font: textFont, textColor: textColor)) // TGHub: "zalgo" filter
                 }
             } else if isText, let replyForward = arguments.replyForward, let quote = replyForward.quote {
                 let entities = quote.entities.filter { entity in
@@ -552,7 +553,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 if entities.count > 0 {
                     messageText = stringWithAppliedEntities(quote.text, entities: entities, baseColor: textColor, linkColor: textColor, baseFont: textFont, linkFont: textFont, boldFont: textFont, italicFont: textFont, boldItalicFont: textFont, fixedFont: textFont, blockQuoteFont: textFont, underlineLinks: false, message: nil)
                 } else {
-                    messageText = NSAttributedString(string: quote.text, font: textFont, textColor: textColor)
+                    messageText = tghubWithoutZalgo(NSAttributedString(string: quote.text, font: textFont, textColor: textColor)) // TGHub: "zalgo" filter
                 }
             } else {
                 let mutableTextString = styleInstantPagePreview(foldLineBreaks(textString), font: textFont, italicFont: Font.italic(textFont.pointSize), textColor: textColor)

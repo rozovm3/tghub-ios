@@ -19,6 +19,7 @@ import EmojiStatusComponent
 import WallpaperBackgroundNode
 import ChatControllerInteraction
 import AvatarNode
+import TGHubInterface
 
 private func generateRectsImage(color: UIColor, rects: [CGRect], inset: CGFloat, outerRadius: CGFloat, innerRadius: CGFloat) -> (CGPoint, UIImage?) {
     enum CornerType {
@@ -317,7 +318,7 @@ public class ChatMessageThreadInfoNode: ASDisplayNode {
             var topicIconId: Int64?
             var topicIconColor: Int32 = 0
             if let _ = arguments.parentMessage.threadId, let channel = arguments.parentMessage.peers[arguments.parentMessage.id.peerId] as? TelegramChannel, channel.isForumOrMonoForum, let threadInfo = arguments.parentMessage.associatedThreadInfo {
-                topicTitle = threadInfo.title
+                topicTitle = tghubWithoutZalgo(threadInfo.title) // TGHub: "zalgo" filter
                 topicIconId = threadInfo.icon
                 topicIconColor = threadInfo.iconColor
             } else if let peer = arguments.peer {

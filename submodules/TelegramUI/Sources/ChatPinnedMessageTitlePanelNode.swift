@@ -27,6 +27,7 @@ import UIKitRuntimeUtils
 import ShimmerEffect
 import ComponentFlow
 import EmojiStatusComponent
+import TGHubInterface
 
 private enum PinnedMessageAnimation {
     case slideToTop
@@ -953,7 +954,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             if entities.count > 0 {
                 messageText = stringWithAppliedEntities(trimToLineCount(text, lineCount: 1), entities: entities, baseColor: textColor, linkColor: textColor, baseFont: textFont, linkFont: textFont, boldFont: textFont, italicFont: textFont, boldItalicFont: textFont, fixedFont: textFont, blockQuoteFont: textFont, underlineLinks: false, message: message)
             } else {
-                messageText = NSAttributedString(string: foldLineBreaks(text), font: textFont, textColor: textColor)
+                messageText = tghubWithoutZalgo(NSAttributedString(string: foldLineBreaks(text), font: textFont, textColor: textColor)) // TGHub: "zalgo" filter
             }
         } else {
             let textColor = message.media.isEmpty || message.media.first is TelegramMediaWebpage ? theme.chat.inputPanel.primaryTextColor : theme.chat.inputPanel.secondaryTextColor

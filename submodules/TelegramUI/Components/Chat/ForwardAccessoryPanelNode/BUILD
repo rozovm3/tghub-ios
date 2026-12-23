@@ -31,6 +31,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/AccessoryPanelNode",
         "//submodules/ComponentFlow",
         "//submodules/TelegramUI/Components/AlertComponent",
+        "//submodules/TGHubInterface:TGHubInterface",
     ],
     visibility = [
         "//visibility:public",

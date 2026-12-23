@@ -164,7 +164,7 @@ final class MentionChatInputContextPanelNode: ChatInputContextPanelNode {
                                     return (textInputState.replacingFlatRange(range, with: addressName + " "), inputMode)
                                 } else if !peer.compactDisplayTitle.isEmpty {
                                     let replacementText = NSMutableAttributedString()
-                                    replacementText.append(NSAttributedString(string: peer.compactDisplayTitle, attributes: [ChatTextInputAttributes.textMention: ChatTextInputTextMentionAttribute(peerId: peer.id)]))
+                                    replacementText.append(NSAttributedString(string: peer.tghubOriginalCompactTitle, attributes: [ChatTextInputAttributes.textMention: ChatTextInputTextMentionAttribute(peerId: peer.id)]))
                                     replacementText.append(NSAttributedString(string: " "))
 
                                     // The widened range eats the leading "@" as well as the query.

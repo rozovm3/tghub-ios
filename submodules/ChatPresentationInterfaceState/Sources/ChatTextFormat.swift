@@ -186,7 +186,7 @@ public func chatTextInputMentionText(peer: EnginePeer) -> NSAttributedString? {
         return NSAttributedString(string: "@\(addressName) ")
     } else if !peer.compactDisplayTitle.isEmpty {
         let replacementText = NSMutableAttributedString()
-        replacementText.append(NSAttributedString(string: peer.compactDisplayTitle, attributes: [ChatTextInputAttributes.textMention: ChatTextInputTextMentionAttribute(peerId: peer.id)]))
+        replacementText.append(NSAttributedString(string: peer.tghubOriginalCompactTitle, attributes: [ChatTextInputAttributes.textMention: ChatTextInputTextMentionAttribute(peerId: peer.id)]))
         replacementText.append(NSAttributedString(string: " "))
         return replacementText
     } else {

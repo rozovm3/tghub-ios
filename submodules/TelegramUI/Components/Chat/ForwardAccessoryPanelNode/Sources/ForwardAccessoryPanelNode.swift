@@ -22,6 +22,7 @@ import AccessoryPanelNode
 import AppBundle
 import ComponentFlow
 import AlertComponent
+import TGHubInterface
 
 func textStringForForwardedMessage(_ message: EngineRawMessage, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, hideCaptions: Bool) -> (text: NSAttributedString, entities: [MessageTextEntity], isMedia: Bool) {
     for attribute in message.attributes {
@@ -341,7 +342,8 @@ public final class ForwardAccessoryPanelNode: AccessoryPanelNode {
             for entity in entities {
                 switch entity.type {
                 case let .CustomEmoji(_, fileId):
-                    let range = NSRange(location: entity.range.lowerBound, length: entity.range.upperBound - entity.range.lowerBound)
+                    let originalRange = NSRange(location: entity.range.lowerBound, length: entity.range.upperBound - entity.range.lowerBound)
+                    let range = tghubZalgoFiltered(string.string)?.range(originalRange) ?? originalRange // TGHub: the "zalgo" filter
                     if range.lowerBound >= 0 && range.upperBound <= additionalText.length {
                         additionalText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: fileId, file: messages[0].associatedMedia[EngineMedia.Id(namespace: Namespaces.Media.CloudFile, id: fileId)] as? TelegramMediaFile), range: range)
                     }

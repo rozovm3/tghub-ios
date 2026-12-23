@@ -2839,7 +2839,7 @@ public final class MessageInputPanelComponent: Component {
                                             textView.updateText(inputText, selectionRange: selectionPosition ..< selectionPosition)
                                         } else if !peer.compactDisplayTitle.isEmpty {
                                             let replacementText = NSMutableAttributedString()
-                                            replacementText.append(NSAttributedString(string: peer.compactDisplayTitle, attributes: [ChatTextInputAttributes.textMention: ChatTextInputTextMentionAttribute(peerId: peer.id)]))
+                                            replacementText.append(NSAttributedString(string: peer.tghubOriginalCompactTitle, attributes: [ChatTextInputAttributes.textMention: ChatTextInputTextMentionAttribute(peerId: peer.id)]))
                                             replacementText.append(NSAttributedString(string: " "))
                                             
                                             let updatedRange = NSRange(location: range.location - 1, length: range.length + 1)

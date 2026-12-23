@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import TelegramCore
 import TextFormat
+import TGHubInterface
 
 struct InstantPagePreviewEnvironment {
     let label: (InstantPagePreviewLabel) -> String
@@ -334,6 +335,7 @@ func buildInstantPagePreview(blocks: [InstantPageBlock], environment: InstantPag
 }
 
 public func styleInstantPagePreview(_ text: NSAttributedString, font: UIFont, italicFont: UIFont, textColor: UIColor) -> NSAttributedString {
+    let text = tghubWithoutZalgo(text) // TGHub: "zalgo" filter
     let result = NSMutableAttributedString(attributedString: text)
     let range = NSRange(location: 0, length: result.length)
     result.addAttributes([.font: font, .foregroundColor: textColor], range: range)

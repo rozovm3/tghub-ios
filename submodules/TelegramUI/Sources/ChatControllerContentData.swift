@@ -16,6 +16,7 @@ import TelegramUIPreferences
 import TranslateUI
 import TelegramNotices
 import PeerInfoData
+import TGHubInterface
 
 extension ChatControllerImpl {
     final class ContentData {
@@ -187,7 +188,7 @@ extension ChatControllerImpl {
         var overlayTitle: String? {
             var title: String?
             if let threadInfo = self.state.threadInfo {
-                title = threadInfo.title
+                title = tghubWithoutZalgo(threadInfo.title) // TGHub: "zalgo" filter
             } else if let peerView = self.state.peerView {
                 if let peer = peerViewMainPeer(peerView) {
                     title = EnginePeer(peer).displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder)
@@ -1657,7 +1658,7 @@ extension ChatControllerImpl {
                                 }
                             }
                             
-                            strongSelf.state.chatTitleContent = .peer(peerView: ChatTitleContent.PeerData(peerView: peerView), customTitle: threadInfo.title, customSubtitle: customSubtitle, onlineMemberCount: onlineMemberCount, isScheduledMessages: false, isMuted: peerIsMuted, customMessageCount: messageAndTopic.messageCount == 0 ? nil : messageAndTopic.messageCount, hidePeerStatus: true, isEnabled: true)
+                            strongSelf.state.chatTitleContent = .peer(peerView: ChatTitleContent.PeerData(peerView: peerView), customTitle: tghubWithoutZalgo(threadInfo.title), customSubtitle: customSubtitle, onlineMemberCount: onlineMemberCount, isScheduledMessages: false, isMuted: peerIsMuted, customMessageCount: messageAndTopic.messageCount == 0 ? nil : messageAndTopic.messageCount, hidePeerStatus: true, isEnabled: true)
                             
                             let avatarContent: EmojiStatusComponent.Content
                             if chatLocation.threadId == 1 {

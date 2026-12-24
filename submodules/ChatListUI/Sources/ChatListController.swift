@@ -7211,7 +7211,7 @@ private final class ChatListLocationContext {
     var rightButton: NavigationBarComponent.Button?
     var proxyButton: NavigationBarComponent.Button?
     var storyButton: NavigationBarComponent.Button?
-    /// TGHub: the ghost after the title while Ghost Mode is on; a tap opens its settings.
+    /// TGHub: the ghost after the title while Ghost Mode is on, unless it is hidden; a tap opens its settings.
     private var tghubGhost: TGHubTitleGhost?
     private var tghubGhostDisposable: Disposable?
     
@@ -7340,7 +7340,7 @@ private final class ChatListLocationContext {
         if case .chatList(.root) = location, let ghostMode = context.account.tghubGhostMode {
             self.tghubGhostDisposable = (ghostMode.settings()
             |> map { settings -> Bool in
-                return settings.isGhostModeActive
+                return settings.isGhostInTitle
             }
             |> distinctUntilChanged
             |> deliverOnMainQueue).startStrict(next: { [weak self] isActive in

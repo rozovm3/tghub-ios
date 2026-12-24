@@ -16,6 +16,7 @@ import AccountContext
 import TextSelectionNode
 import DeviceLocationManager
 import ItemListUI
+import TGHubInterface
 import LegacyUI
 import ChatListUI
 import ChatListV2Model
@@ -218,6 +219,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return self.activeAccountsPromise.get()
     }
     private var didPublishActiveAccounts = false
+    private var tghubAccountOrderDisposable: Disposable?
     private let launchPrimaryAccountContextPromise = Promise<AccountContext?>()
     /// The primary account's context on a cold start with several accounts, as soon as it is ready and before
     /// `activeAccountContexts` publishes it with all the others: the app's root, the Settings tab's avatar and the wakeup
@@ -968,7 +970,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     self.didPublishActiveAccounts = true
                     self.launchPrimaryAccountContextPromise.set(.never())
                     self.activeAccountsValue!.accounts.sort(by: { $0.2 < $1.2 })
+                    self.tghubSortActiveAccounts() // TGHub: the user's order
                     self.activeAccountsPromise.set(.single(self.activeAccountsValue!))
+                    self.tghubForgetGoneAccounts()
                     
                     self.performAccountSettingsImportIfNecessary()
                 }
@@ -979,6 +983,16 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             }))
         })
         
+        // TGHub: a new order of the accounts. The same contexts and the same current account are published once more, and
+        // only when a place has changed.
+        self.tghubAccountOrderDisposable = (TGHubAccountOrder.orders()
+        |> deliverOnMainQueue).start(next: { [weak self] _ in
+            guard let self, self.didPublishActiveAccounts, self.tghubSortActiveAccounts(), let activeAccounts = self.activeAccountsValue else {
+                return
+            }
+            self.activeAccountsPromise.set(.single(activeAccounts))
+        })
+
         self.activeAccountsWithInfoPromise.set(self.activeAccountContexts
         |> mapToSignal { primary, accounts, _ -> Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> in
             return combineLatest(accounts.map { _, context, _ -> Signal<AccountWithInfo?, NoError> in
@@ -1296,6 +1310,29 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.callStateDisposable?.dispose()
         self.awaitingCallConnectionDisposable?.dispose()
         self.callPeerDisposable?.dispose()
+        self.tghubAccountOrderDisposable?.dispose()
+    }
+
+    // MARK: - TGHub: the order of the accounts
+
+    /// The user's order on top of the official one, which the records of the accounts keep. Returns whether a place has
+    /// changed.
+    @discardableResult
+    private func tghubSortActiveAccounts() -> Bool {
+        guard let accounts = self.activeAccountsValue?.accounts else {
+            return false
+        }
+        let sorted = tghubAccountsInOrder(accounts.sorted(by: { $0.2 < $1.2 }), order: TGHubAccountOrder.current, id: { $0.1.account.peerId.id._internalGetInt64Value() })
+        self.activeAccountsValue?.accounts = sorted
+        return sorted.map({ $0.0 }) != accounts.map({ $0.0 })
+    }
+
+    /// An account that was logged out leaves the list. Called when every account is open.
+    private func tghubForgetGoneAccounts() {
+        guard let accounts = self.activeAccountsValue?.accounts else {
+            return
+        }
+        TGHubAccountOrder.set(tghubAccountOrder(TGHubAccountOrder.current, keeping: Set(accounts.map({ $0.1.account.peerId.id._internalGetInt64Value() }))))
     }
     
     private var didPerformAccountSettingsImport = false

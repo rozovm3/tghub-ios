@@ -203,13 +203,29 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
     public let viewed: Bool
     /// The message was deleted. Not so when its media burnt and only the media was gone.
     public let isDeleted: Bool
+    // What TGHub Sync carries besides (Sync/TGHubSyncTranslator.swift).
+    /// The copy came from another device; this one has not saved it itself.
+    let isForeign: Bool
+    /// The chat's content was protected. Nil in copies made before this was stored (`tghubIsProtectedCopy`).
+    let noForwards: Bool?
+    /// The message or its media had a timer or could be viewed once.
+    let selfDestruct: Bool
+    /// Deleted by me with "keep for me".
+    let keptByMe: Bool
+    /// What is known of a photo or file that is not here (`TGHubSyncMedia`): the copy shows a placeholder instead.
+    let mediaInfo: Data?
 
-    public init(deletedAt: Int32, originalNamespace: Int32, burnt: Bool = false, viewed: Bool = false, isDeleted: Bool = true) {
+    init(deletedAt: Int32, originalNamespace: Int32, burnt: Bool = false, viewed: Bool = false, isDeleted: Bool = true, isForeign: Bool = false, noForwards: Bool? = false, selfDestruct: Bool = false, keptByMe: Bool = false, mediaInfo: Data? = nil) {
         self.deletedAt = deletedAt
         self.originalNamespace = originalNamespace
         self.burnt = burnt
         self.viewed = viewed
         self.isDeleted = isDeleted
+        self.isForeign = isForeign
+        self.noForwards = noForwards
+        self.selfDestruct = selfDestruct
+        self.keptByMe = keptByMe
+        self.mediaInfo = mediaInfo
     }
 
     public init(decoder: PostboxDecoder) {
@@ -220,6 +236,11 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
         // Before these two were stored, only media whose timer ran out was burnt: viewed and not deleted.
         self.viewed = decoder.decodeInt32ForKey("v", orElse: burnt ? 1 : 0) != 0
         self.isDeleted = decoder.decodeInt32ForKey("x", orElse: burnt ? 0 : 1) != 0
+        self.isForeign = decoder.decodeInt32ForKey("f", orElse: 0) != 0
+        self.noForwards = decoder.decodeOptionalInt32ForKey("nf").map { $0 != 0 }
+        self.selfDestruct = decoder.decodeInt32ForKey("sd", orElse: 0) != 0
+        self.keptByMe = decoder.decodeInt32ForKey("k", orElse: 0) != 0
+        self.mediaInfo = decoder.decodeDataForKey("mi")
     }
 
     public func encode(_ encoder: PostboxEncoder) {
@@ -228,6 +249,17 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
         encoder.encodeInt32(self.burnt ? 1 : 0, forKey: "b")
         encoder.encodeInt32(self.viewed ? 1 : 0, forKey: "v")
         encoder.encodeInt32(self.isDeleted ? 1 : 0, forKey: "x")
+        encoder.encodeInt32(self.isForeign ? 1 : 0, forKey: "f")
+        if let noForwards = self.noForwards {
+            encoder.encodeInt32(noForwards ? 1 : 0, forKey: "nf")
+        }
+        encoder.encodeInt32(self.selfDestruct ? 1 : 0, forKey: "sd")
+        encoder.encodeInt32(self.keptByMe ? 1 : 0, forKey: "k")
+        if let mediaInfo = self.mediaInfo {
+            encoder.encodeData(mediaInfo, forKey: "mi")
+        } else {
+            encoder.encodeNil(forKey: "mi")
+        }
     }
 
     /// The same copy with what was learnt later: a fact once known stays.
@@ -237,8 +269,26 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
             originalNamespace: self.originalNamespace,
             burnt: self.burnt || burnt,
             viewed: self.viewed || viewed,
-            isDeleted: self.isDeleted || isDeleted
+            isDeleted: self.isDeleted || isDeleted,
+            isForeign: self.isForeign,
+            noForwards: self.noForwards,
+            selfDestruct: self.selfDestruct,
+            keptByMe: self.keptByMe,
+            mediaInfo: self.mediaInfo
         )
+    }
+
+    /// The same copy as this device saved it itself, after it had come from another one.
+    func savedHere(keptByMe: Bool) -> TGHubDeletedMessageAttribute {
+        return TGHubDeletedMessageAttribute(deletedAt: self.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: false, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe || keptByMe, mediaInfo: self.mediaInfo)
+    }
+
+    func with(mediaInfo: Data?) -> TGHubDeletedMessageAttribute {
+        return TGHubDeletedMessageAttribute(deletedAt: self.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: self.isForeign, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe, mediaInfo: mediaInfo)
+    }
+
+    func isSame(as other: TGHubDeletedMessageAttribute) -> Bool {
+        return self.deletedAt == other.deletedAt && self.originalNamespace == other.originalNamespace && self.burnt == other.burnt && self.viewed == other.viewed && self.isDeleted == other.isDeleted && self.isForeign == other.isForeign && self.noForwards == other.noForwards && self.selfDestruct == other.selfDestruct && self.keptByMe == other.keptByMe && self.mediaInfo == other.mediaInfo
     }
 }
 
@@ -269,7 +319,46 @@ public extension MessageTextEntity {
     }
 }
 
+/// Whether the content of a kept copy was protected. If that was not stored with it (`stored` is nil), the chat tells, and
+/// without the chat it is taken as protected.
+func tghubIsProtected(stored: Bool?, peer: Peer?) -> Bool {
+    if let stored {
+        return stored
+    }
+    if let group = peer as? TelegramGroup {
+        return group.flags.contains(.copyProtectionEnabled)
+    }
+    if let channel = peer as? TelegramChannel {
+        return channel.flags.contains(.copyProtectionEnabled)
+    }
+    return peer == nil
+}
+
 public extension Message {
+    /// TGHub: a kept copy whose content was protected: it is not forwarded, saved or shared.
+    var tghubIsProtectedCopy: Bool {
+        guard let facts = self.tghubDeleted else {
+            return false
+        }
+        return tghubIsProtected(stored: facts.noForwards, peer: self.peers[self.id.peerId])
+    }
+
+    /// TGHub: a kept copy that is not forwarded or shared: its content was protected or self-destructing.
+    var tghubForbidsSharing: Bool {
+        guard let facts = self.tghubDeleted else {
+            return false
+        }
+        return self.tghubIsProtectedCopy || facts.selfDestruct
+    }
+
+    /// TGHub: the text of a protected copy that came with TGHub Sync may still be copied.
+    var tghubAllowsCopyingText: Bool {
+        if let facts = self.tghubDeleted, facts.isForeign {
+            return true
+        }
+        return !self.isCopyProtected()
+    }
+
     /// TGHub: set on a kept copy of a deleted message.
     var tghubDeleted: TGHubDeletedMessageAttribute? {
         if self.id.namespace != Namespaces.Message.TGHubDeleted {
@@ -295,6 +384,17 @@ public extension Message {
     }
 }
 
+/// When a message was written as it is: its edit date, also where the "edited" mark is hidden, or its own date. With TGHub
+/// Sync it is a part of the version's name and has to be the same on all devices.
+func tghubVersionDate(_ attributes: [MessageAttribute], timestamp: Int32) -> Int32 {
+    for attribute in attributes {
+        if let attribute = attribute as? EditedMessageAttribute, attribute.date > 0 {
+            return attribute.date
+        }
+    }
+    return timestamp
+}
+
 /// One previous version of an edited message.
 public final class TGHubMessageVersion {
     public let text: String
@@ -304,17 +404,43 @@ public final class TGHubMessageVersion {
     public let date: Int32
     /// When the edit that replaced it was seen.
     public let replacedAt: Int32
+    // What TGHub Sync has to know besides (Sync/TGHubSyncTranslator.swift).
+    /// The date of the message itself; 0 in what was saved before Sync.
+    let messageDate: Int32
+    /// The version came from another device; this one has not saved it itself.
+    let isForeign: Bool
+    /// Why the version is not shown (`TGHubSyncHiding`); 0 if it is.
+    let hiding: Int32
+    /// What is known of a photo or file that is not here (`TGHubSyncMedia`): a placeholder is shown instead.
+    let mediaInfo: Data?
 
     public var mediaCount: Int {
         return self.media.count
     }
 
-    init(text: String, entities: TextEntitiesMessageAttribute?, media: [Media], date: Int32, replacedAt: Int32) {
+    init(text: String, entities: TextEntitiesMessageAttribute?, media: [Media], date: Int32, replacedAt: Int32, messageDate: Int32, isForeign: Bool = false, hiding: Int32 = 0, mediaInfo: Data? = nil) {
         self.text = text
         self.entities = entities
         self.media = media
         self.date = date
         self.replacedAt = replacedAt
+        self.messageDate = messageDate
+        self.isForeign = isForeign
+        self.hiding = hiding
+        self.mediaInfo = mediaInfo
+    }
+
+    func with(media: [Media], mediaInfo: Data?) -> TGHubMessageVersion {
+        return TGHubMessageVersion(text: self.text, entities: self.entities, media: media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: self.isForeign, hiding: self.hiding, mediaInfo: mediaInfo)
+    }
+
+    func with(hiding: Int32) -> TGHubMessageVersion {
+        return TGHubMessageVersion(text: self.text, entities: self.entities, media: self.media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: self.isForeign, hiding: hiding, mediaInfo: self.mediaInfo)
+    }
+
+    /// The same version as if this device had saved it itself.
+    func savedHere() -> TGHubMessageVersion {
+        return TGHubMessageVersion(text: self.text, entities: self.entities, media: self.media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: false, hiding: self.hiding, mediaInfo: self.mediaInfo)
     }
 
     fileprivate init(decoder: PostboxDecoder) {
@@ -323,6 +449,10 @@ public final class TGHubMessageVersion {
         self.media = decoder.decodeObjectArrayForKey("m").compactMap { $0 as? Media }
         self.date = decoder.decodeInt32ForKey("d", orElse: 0)
         self.replacedAt = decoder.decodeInt32ForKey("r", orElse: 0)
+        self.messageDate = decoder.decodeInt32ForKey("md", orElse: 0)
+        self.isForeign = decoder.decodeInt32ForKey("f", orElse: 0) != 0
+        self.hiding = decoder.decodeInt32ForKey("h", orElse: 0)
+        self.mediaInfo = decoder.decodeDataForKey("mi")
     }
 
     fileprivate func encode(_ encoder: PostboxEncoder) {
@@ -335,6 +465,14 @@ public final class TGHubMessageVersion {
         encoder.encodeGenericObjectArray(self.media.map { $0 as PostboxCoding }, forKey: "m")
         encoder.encodeInt32(self.date, forKey: "d")
         encoder.encodeInt32(self.replacedAt, forKey: "r")
+        encoder.encodeInt32(self.messageDate, forKey: "md")
+        encoder.encodeInt32(self.isForeign ? 1 : 0, forKey: "f")
+        encoder.encodeInt32(self.hiding, forKey: "h")
+        if let mediaInfo = self.mediaInfo {
+            encoder.encodeData(mediaInfo, forKey: "mi")
+        } else {
+            encoder.encodeNil(forKey: "mi")
+        }
     }
 }
 
@@ -493,10 +631,10 @@ public final class TGHubMessageHistoryContext {
     }
 
     /// Removes one previous version (`index` as `versions(of:)` counts them) and its copied files.
-    public func removeVersion(of message: EngineMessage, index: Int) -> Signal<Never, NoError> {
+    public func removeVersion(of message: EngineMessage, index: Int, erasing: TGHubSyncErasing = .thisDevice) -> Signal<Never, NoError> {
         let id = message._asMessage().tghubOriginalId
         return self.postbox.transaction { transaction -> Void in
-            self.removeVersion(id: id, index: index, transaction: transaction)
+            self.removeVersion(id: id, index: index, erasing: erasing, transaction: transaction)
         }
         |> ignoreValues
     }
@@ -522,10 +660,16 @@ public final class TGHubMessageHistoryContext {
 
     public func updateSettings(_ f: @escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in
+            var change: (TGHubMessageHistorySettings, TGHubMessageHistorySettings)?
             transaction.updatePreferencesEntry(key: TGHubMessageHistoryKeys.account, { entry in
                 let current = entry?.get(TGHubMessageHistorySettings.self) ?? .default
-                return PreferencesEntry(f(current))
+                let updated = f(current)
+                change = (current, updated)
+                return PreferencesEntry(updated)
             })
+            if let change {
+                tghubSyncSavingSettingsChanged(transaction: transaction, from: change.0, to: change.1)
+            }
         }
         |> ignoreValues
     }
@@ -540,7 +684,7 @@ public final class TGHubMessageHistoryContext {
             if !versions.isEmpty {
                 self.indexVersions(of: id, transaction: transaction)
             }
-            return versions
+            return versions.filter { $0.hiding == 0 }
         }
     }
 
@@ -561,9 +705,10 @@ public final class TGHubMessageHistoryContext {
     }
 
     /// Removes kept copies of deleted messages here, with their files and previous versions; nothing is sent.
-    public func removeCopies(_ ids: [EngineMessage.Id]) -> Signal<Never, NoError> {
+    public func removeCopies(_ ids: [EngineMessage.Id], erasing: TGHubSyncErasing = .thisDevice) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in
             let messages = ids.filter { $0.namespace == Namespaces.Message.TGHubDeleted }.compactMap { transaction.getMessage($0) }
+            self.syncApplier(transaction: transaction)?.willErase(messages, erasing)
             self.removeKeptCopies(messages, transaction: transaction)
         }
         |> ignoreValues
@@ -662,7 +807,7 @@ public final class TGHubMessageHistoryContext {
                 copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
                 copiedPeerIds.insert(message.id.peerId)
             case .replaced where self.isBurning(change):
-                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: TGHubDeletedMessageAttribute(deletedAt: now, originalNamespace: message.id.namespace, burnt: true, viewed: message.flags.contains(.Incoming), isDeleted: false)))
+                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: TGHubDeletedMessageAttribute(deletedAt: now, originalNamespace: message.id.namespace, burnt: true, viewed: message.flags.contains(.Incoming), isDeleted: false, noForwards: message.isCopyProtected(), selfDestruct: true)))
                 copiedPeerIds.insert(message.id.peerId)
             case .replaced:
                 self.storeVersion(of: message, keptMedia: change.keptMedia, transaction: transaction, settings: settings, replacedAt: now)
@@ -674,6 +819,7 @@ public final class TGHubMessageHistoryContext {
         self.storeCopies(copies, peerIds: copiedPeerIds, transaction: transaction)
         for copyId in deletedLater {
             self.updateFacts(copyId: copyId, transaction: transaction, { $0.adding(burnt: false, viewed: false, isDeleted: true, at: now) })
+            tghubSyncSavedCopies(transaction: transaction, ids: [copyId])
         }
     }
 
@@ -684,7 +830,7 @@ public final class TGHubMessageHistoryContext {
 
     /// What is known of a message being deleted: self-destructing media opened before, or whose timer was running, is
     /// burnt; the timer starts when the sender is told.
-    private func deletedFacts(_ message: Message, opened: Set<MessageId>, at timestamp: Int32) -> TGHubDeletedMessageAttribute {
+    private func deletedFacts(_ message: Message, opened: Set<MessageId>, at timestamp: Int32, keptByMe: Bool = false) -> TGHubDeletedMessageAttribute {
         var burnt = false
         var viewed = false
         if message.containsSecretMedia {
@@ -698,7 +844,7 @@ public final class TGHubMessageHistoryContext {
             burnt = timerStarted || opened.contains(message.id)
             viewed = timerStarted && message.flags.contains(.Incoming)
         }
-        return TGHubDeletedMessageAttribute(deletedAt: timestamp, originalNamespace: message.id.namespace, burnt: burnt, viewed: viewed, isDeleted: true)
+        return TGHubDeletedMessageAttribute(deletedAt: timestamp, originalNamespace: message.id.namespace, burnt: burnt, viewed: viewed, isDeleted: true, noForwards: message.isCopyProtected(), selfDestruct: message.containsSecretMedia, keptByMe: keptByMe)
     }
 
     private func storeCopies(_ copies: [StoreMessage], peerIds: Set<PeerId>, transaction: Transaction) {
@@ -727,10 +873,16 @@ public final class TGHubMessageHistoryContext {
         for (id, copy) in repeated {
             for attribute in copy.attributes {
                 if let facts = attribute as? TGHubDeletedMessageAttribute {
-                    self.updateFacts(copyId: id, transaction: transaction, { $0.adding(burnt: facts.burnt, viewed: facts.viewed, isDeleted: facts.isDeleted, at: facts.deletedAt) })
+                    self.updateFacts(copyId: id, transaction: transaction, { $0.adding(burnt: facts.burnt, viewed: facts.viewed, isDeleted: facts.isDeleted, at: facts.deletedAt).savedHere(keptByMe: facts.keptByMe) })
                 }
             }
         }
+        tghubSyncSavedCopies(transaction: transaction, ids: added.compactMap { copy -> MessageId? in
+            if case let .Id(id) = copy.id {
+                return id
+            }
+            return nil
+        } + repeated.map(\.id))
         self.removeFiles(of: repeated.map(\.copy))
         transaction.updatePreferencesEntry(key: TGHubMessageHistoryKeys.peers, { entry in
             var peers = Set(entry?.get([Int64].self) ?? [])
@@ -759,7 +911,7 @@ public final class TGHubMessageHistoryContext {
             if message.media.contains(where: { $0 is TelegramMediaAction }) {
                 continue
             }
-            copies.append(self.copy(of: message, keptMedia: message.media.compactMap { self.copyMedia($0) }, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
+            copies.append(self.copy(of: message, keptMedia: message.media.compactMap { self.copyMedia($0) }, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true)))
             peerIds.insert(id.peerId)
         }
         self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
@@ -928,8 +1080,8 @@ public final class TGHubMessageHistoryContext {
 
     private func copy(of message: Message, keptMedia: [Media]?, settings: TGHubMessageHistorySettings, facts: TGHubDeletedMessageAttribute) -> StoreMessage {
         var attributes = self.keptAttributes(message, settings: settings)
-        attributes.append(facts)
         let media = keptMedia ?? message.media.compactMap(tghubUnkeptMedia)
+        attributes.append(facts.with(mediaInfo: tghubSyncMissingMediaInfo(message: message, keptMedia: media)))
         return StoreMessage(
             id: tghubCopyId(message.id),
             customStableId: nil,
@@ -954,9 +1106,10 @@ public final class TGHubMessageHistoryContext {
         var versions = tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: entryId))
         let media = keptMedia ?? message.media.compactMap(tghubUnkeptMedia)
         let entities = settings.saveFormatting ? message.textEntitiesAttribute : nil
-        versions.append(TGHubMessageVersion(text: message.text, entities: entities, media: media, date: message.editedTime ?? message.timestamp, replacedAt: replacedAt))
+        versions.append(TGHubMessageVersion(text: message.text, entities: entities, media: media, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), replacedAt: replacedAt, messageDate: message.timestamp, mediaInfo: tghubSyncMissingMediaInfo(message: message, keptMedia: media)))
         transaction.putItemCacheEntry(id: entryId, entry: tghubEncodeVersions(versions))
         self.indexVersions(of: message.id, transaction: transaction)
+        tghubSyncSavedVersions(transaction: transaction, id: message.id)
     }
 
     // MARK: - Media

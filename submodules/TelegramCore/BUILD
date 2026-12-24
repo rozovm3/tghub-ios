@@ -36,6 +36,7 @@ swift_library(
         "//submodules/TelegramCore/FlatBuffers",
         "//submodules/TelegramCore/FlatSerialization",
         "//submodules/MurMurHash32",
+        "//third-party/tghub-sync:TGHubSyncCore",
     ],
     visibility = [
         "//visibility:public",

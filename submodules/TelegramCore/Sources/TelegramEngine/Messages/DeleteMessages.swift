@@ -82,6 +82,7 @@ func _internal_deleteAllMessagesWithAuthor(transaction: Transaction, mediaBox: M
     defer {
         transaction.tghubSetIgnoringMessageChanges(false)
     }
+    tghubSyncWillDelete(transaction: transaction, peerId: peerId, where: { $0.author?.id == authorId })
     transaction.removeAllMessagesWithAuthor(peerId, authorId: authorId, namespace: namespace, forEachMedia: { media in
         addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
     })
@@ -97,6 +98,7 @@ func _internal_deleteAllMessagesWithForwardAuthor(transaction: Transaction, medi
     defer {
         transaction.tghubSetIgnoringMessageChanges(false)
     }
+    tghubSyncWillDelete(transaction: transaction, peerId: peerId, where: { $0.forwardInfo?.author?.id == forwardAuthorId })
     transaction.removeAllMessagesWithForwardAuthor(peerId, forwardAuthorId: forwardAuthorId, namespace: namespace, forEachMedia: { media in
         addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
     })

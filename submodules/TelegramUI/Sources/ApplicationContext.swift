@@ -109,6 +109,7 @@ final class AuthorizedApplicationContext {
     let notificationController: NotificationContainerController
     
     private let scheduledCallPeerDisposable = MetaDisposable()
+    private let tghubSyncNoticesDisposable = MetaDisposable()
     private var scheduledOpenExternalUrl: URL?
         
     private let passcodeStatusDisposable = MetaDisposable()
@@ -270,6 +271,9 @@ final class AuthorizedApplicationContext {
         } else {
             self.isReady.set(.single(true))
         }
+        
+        // TGHub: what Sync has to tell wherever the user is.
+        self.tghubSyncNoticesDisposable.set(tghubSyncShowNotices(context: context))
         
         let accountId = context.account.id
         self.loggedOutDisposable.set((context.account.loggedOut
@@ -875,6 +879,7 @@ final class AuthorizedApplicationContext {
         self.watchNavigateToMessageDisposable.dispose()
         self.permissionsDisposable.dispose()
         self.scheduledCallPeerDisposable.dispose()
+        self.tghubSyncNoticesDisposable.dispose()
     }
     
     func openNotificationSettings() {

@@ -53,12 +53,14 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
     public var sendWithoutSound: TGHubSendWithoutSound
     /// Before a story view would be sent, ask whether to turn "Don't read stories" on.
     public var suggestGhostModeForStories: Bool
+    /// The ghost beside the chat list's title while Ghost Mode is on. Only this device's: not passed through TGHub Sync.
+    public var showGhostInTitle: Bool
     /// Options the Ghost Mode switch leaves alone.
     public var locked: Set<String>
 
     public static let `default` = TGHubGhostModeSettings()
 
-    public init(dontReadMessages: Bool = false, dontReadStories: Bool = false, dontSendOnline: Bool = false, dontSendTyping: Bool = false, sendOfflineAfterOnline: Bool = false, readAfterAction: Bool = true, useScheduledMessages: Bool = false, sendWithoutSound: TGHubSendWithoutSound = .never, suggestGhostModeForStories: Bool = false, locked: Set<String> = Set()) {
+    public init(dontReadMessages: Bool = false, dontReadStories: Bool = false, dontSendOnline: Bool = false, dontSendTyping: Bool = false, sendOfflineAfterOnline: Bool = false, readAfterAction: Bool = true, useScheduledMessages: Bool = false, sendWithoutSound: TGHubSendWithoutSound = .never, suggestGhostModeForStories: Bool = false, showGhostInTitle: Bool = true, locked: Set<String> = Set()) {
         self.dontReadMessages = dontReadMessages
         self.dontReadStories = dontReadStories
         self.dontSendOnline = dontSendOnline
@@ -68,6 +70,7 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         self.useScheduledMessages = useScheduledMessages
         self.sendWithoutSound = sendWithoutSound
         self.suggestGhostModeForStories = suggestGhostModeForStories
+        self.showGhostInTitle = showGhostInTitle
         self.locked = locked
     }
 
@@ -82,6 +85,7 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         self.useScheduledMessages = try container.decodeIfPresent(Bool.self, forKey: "scheduled") ?? false
         self.sendWithoutSound = (try container.decodeIfPresent(Int32.self, forKey: "silent")).flatMap(TGHubSendWithoutSound.init(rawValue:)) ?? .never
         self.suggestGhostModeForStories = try container.decodeIfPresent(Bool.self, forKey: "suggestStories") ?? false
+        self.showGhostInTitle = try container.decodeIfPresent(Bool.self, forKey: "titleGhost") ?? true
         self.locked = Set(try container.decodeIfPresent([String].self, forKey: "locked") ?? [])
     }
 
@@ -96,6 +100,7 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         try container.encode(self.useScheduledMessages, forKey: "scheduled")
         try container.encode(self.sendWithoutSound.rawValue, forKey: "silent")
         try container.encode(self.suggestGhostModeForStories, forKey: "suggestStories")
+        try container.encode(self.showGhostInTitle, forKey: "titleGhost")
         try container.encode(self.locked.sorted(), forKey: "locked")
     }
 
@@ -151,6 +156,11 @@ public struct TGHubGhostModeSettings: Codable, Equatable {
         return options.allSatisfy({ self.isLocked($0) || self.value($0) }) && options.contains(where: { self.value($0) })
     }
 
+    /// Whether the chat list's title has the ghost now.
+    public var isGhostInTitle: Bool {
+        return self.showGhostInTitle && self.isGhostModeActive
+    }
+
     /// What the "Ghost Mode" switch does: every option that is not locked takes the value.
     public func withGhostMode(_ enabled: Bool) -> TGHubGhostModeSettings {
         var settings = self
@@ -197,6 +207,12 @@ public final class TGHubGhostModeContext {
     /// "Go offline automatically"'s pending request (TGHubGhostActions.swift); main queue only.
     var offlineTimer: SwiftSignalKit.Timer?
 
+    // Ghost Mode was turned off from another device: "online" and "typing" stay held until the user does something
+    // (Sync/TGHubSyncGhost.swift).
+    let holdsOnline = ValuePromise<Bool>(false, ignoreRepeated: true)
+    let holdsTyping = ValuePromise<Bool>(false, ignoreRepeated: true)
+    private let isOnlineHeld = Atomic<Bool>(value: false)
+
     init(postbox: Postbox, network: Network, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext) {
         self.postbox = postbox
         self.network = network
@@ -211,8 +227,9 @@ public final class TGHubGhostModeContext {
             loadedPromise.set(value)
             // "Don't send online status" turned on while the app runs: upstream's presence manager sends one
             // offline (tghubFilterOnlinePresence), and the own profile shows it (TGHubOwnPresence.swift).
-            if let previous, !previous.dontSendOnline, value.dontSendOnline {
-                self?.recordOwnOffline()
+            // While "online" is still held, none was sent.
+            if let self, let previous, !previous.dontSendOnline, value.dontSendOnline, !self.isOnlineHeld.with({ $0 }) {
+                self.recordOwnOffline()
             }
         })
     }
@@ -220,6 +237,27 @@ public final class TGHubGhostModeContext {
     deinit {
         self.disposable?.dispose()
         self.offlineTimer?.invalidate()
+    }
+
+    func holdActions(online: Bool, typing: Bool) {
+        if online {
+            let _ = self.isOnlineHeld.swap(true)
+            self.holdsOnline.set(true)
+        }
+        if typing {
+            self.holdsTyping.set(true)
+        }
+    }
+
+    /// The user has done something: from now on only the settings count.
+    func releaseActions(online: Bool = true, typing: Bool = true) {
+        if online {
+            let _ = self.isOnlineHeld.swap(false)
+            self.holdsOnline.set(false)
+        }
+        if typing {
+            self.holdsTyping.set(false)
+        }
     }
 
     /// The settings now. Before they are read, once right after the account starts, all off.
@@ -252,12 +290,22 @@ public final class TGHubGhostModeContext {
         |> distinctUntilChanged
     }
 
-    public func updateSettings(_ f: @escaping (TGHubGhostModeSettings) -> TGHubGhostModeSettings) -> Signal<Never, NoError> {
+    /// A change made by the user. `turnsOff`: where the options are turned off that `f` turns off. `repeatsOn`: with the
+    /// "Ghost Mode" switch, which turns on every device whatever is on here already.
+    public func updateSettings(_ f: @escaping (TGHubGhostModeSettings) -> TGHubGhostModeSettings, turnsOff scope: TGHubGhostModeScope = .thisDevice, repeatsOn: Bool = false) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in
+            var change: (TGHubGhostModeSettings, TGHubGhostModeSettings)?
             transaction.updatePreferencesEntry(key: TGHubGhostModeKeys.account, { entry in
                 let current = entry?.get(TGHubGhostModeSettings.self) ?? .default
-                return PreferencesEntry(f(current))
+                let updated = f(current)
+                change = (current, updated)
+                return PreferencesEntry(updated)
             })
+            if let change {
+                // Whoever turns it off here means it at once.
+                self.releaseActions(online: change.0.dontSendOnline && !change.1.dontSendOnline, typing: change.0.dontSendTyping && !change.1.dontSendTyping)
+                tghubSyncGhostSettingsChanged(transaction: transaction, from: change.0, to: change.1, turnsOff: scope, repeatsOn: repeatsOn)
+            }
         }
         |> ignoreValues
     }
@@ -306,6 +354,8 @@ public struct TGHubStrings {
     public var sendWithoutSoundAlways: String { return self.pick("Всегда", "Always") }
     public var suggestGhostModeForStories: String { return self.pick("Предлагать призрака для историй", "Suggest Ghost Mode for stories") }
     public var suggestGhostModeForStoriesFooter: String { return self.pick("Когда вы открываете истории, а «Не читать истории» выключено, спросить, отправлять ли просмотры.", "When you open stories while \"Don't read stories\" is off, ask whether to send the views.") }
+    public var showGhostInTitle: String { return self.pick("Показывать призрака в заголовке", "Show the ghost in the title") }
+    public var showGhostInTitleFooter: String { return self.pick("Значок рядом с TGHub в списке чатов, пока режим призрака включён.", "The icon next to TGHub in the chat list while Ghost Mode is on.") }
     public var storyPromptText: String { return self.pick("Не отправлять просмотры историй? Авторы не увидят вас среди зрителей. Это включит «Не читать истории».", "Don't send story views? Authors won't see you among the viewers. This turns \"Don't read stories\" on.") }
     public var storyPromptHide: String { return self.pick("Не отправлять", "Don't send") }
     public var storyPromptView: String { return self.pick("Смотреть открыто", "View normally") }
@@ -331,6 +381,7 @@ public struct TGHubStrings {
     public var saveFormatting: String { return self.pick("Сохранять форматирование", "Save formatting") }
     public var saveReactions: String { return self.pick("Сохранять реакции", "Save reactions") }
     public var messageHistoryFooter: String { return self.pick("Настройки этого аккаунта. Всё сохранённое хранится только на этом устройстве, в зашифрованной базе аккаунта, и никуда не отправляется. Медиа сохраняется, только если файл уже был скачан.", "Settings of this account. What is saved stays on this device only, in the account's encrypted database, and is never sent. Media is saved only if the file was already downloaded.") }
+    public var messageHistorySyncFooter: String { return self.pick("Настройки этого аккаунта. Всё сохранённое хранится в зашифрованной базе аккаунта и через Sync, в зашифрованном виде, попадает на остальные ваши устройства. Медиа сохраняется, только если файл уже был скачан.", "Settings of this account. What is saved stays in the account's encrypted database and goes through Sync, encrypted, to your other devices. Media is saved only if the file was already downloaded.") }
     public var appearance: String { return self.pick("Вид", "Appearance") }
     public var deletedMark: String { return self.pick("Метка удалённых", "Deleted mark") }
     public var editedMark: String { return self.pick("Метка изменённых", "Edited mark") }

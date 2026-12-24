@@ -197,11 +197,18 @@ public final class TGHubChatExceptionsContext {
 
     public func update(peerId: PeerId, _ f: @escaping (TGHubChatException) -> TGHubChatException) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in
+            var change: (TGHubChatException, TGHubChatException)?
             transaction.updatePreferencesEntry(key: TGHubChatExceptionsKeys.account, { entry in
                 var exceptions = tghubChatExceptions(entry)
-                exceptions.set(peerId, f(exceptions.exception(peerId)))
+                let current = exceptions.exception(peerId)
+                let updated = f(current)
+                change = (current, updated)
+                exceptions.set(peerId, updated)
                 return PreferencesEntry(exceptions)
             })
+            if let change {
+                tghubSyncExceptionChanged(transaction: transaction, peerId: peerId, from: change.0, to: change.1)
+            }
         }
         |> ignoreValues
     }

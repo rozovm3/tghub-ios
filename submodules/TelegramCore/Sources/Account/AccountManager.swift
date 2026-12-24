@@ -542,6 +542,7 @@ private func cleanupAccount(networkArguments: NetworkInitializationArguments, ac
                         break
                     }
                     account.shouldBeServiceTaskMaster.set(.single(.never))
+                    tghubSyncForgetKeys(accountId: id)
                     return accountManager.transaction { transaction -> Void in
                         transaction.updateRecord(id, { _ in
                             return nil

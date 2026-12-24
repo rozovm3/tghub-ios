@@ -61,6 +61,8 @@ public func tghubBehaviorController(context: AccountContext) -> ViewController {
             pushControllerImpl?(tghubTargetLanguageController(context: context))
         case .translationSettings:
             pushControllerImpl?(LocalizationListController(context: context))
+        case .accountOrder:
+            pushControllerImpl?(tghubAccountOrderController(context: context))
         case .peerIdFormat:
             break
         }
@@ -68,13 +70,20 @@ public func tghubBehaviorController(context: AccountContext) -> ViewController {
         isExpanded.set(isExpandedValue.modify { !$0 })
     })
 
+    let hasSeveralAccounts: Signal<Bool, NoError> = context.sharedContext.activeAccountContexts
+    |> map { _, accounts, _ -> Bool in
+        return accounts.count > 1
+    }
+    |> distinctUntilChanged
+
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         TGHubInterface.settings(),
         isExpanded.get(),
-        context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings])
+        context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings]),
+        hasSeveralAccounts
     )
-    |> map { presentationData, settings, isExpanded, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings, isExpanded, sharedData, hasSeveralAccounts -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
         presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
@@ -109,6 +118,12 @@ public func tghubBehaviorController(context: AccountContext) -> ViewController {
         let targetLanguage = translationSettings.translateToLanguage.flatMap { $0.isEmpty ? nil : tghubLanguageTitle($0, languageCode: presentationData.strings.baseLanguageCode) }
         builder.add(.choice(title: strings.translateTo, label: targetLanguage ?? strings.translateToAppLanguage, choice: .targetLanguage))
         builder.add(.choice(title: strings.translationSettings, label: "", choice: .translationSettings))
+
+        if hasSeveralAccounts {
+            builder.startSection()
+            builder.add(.header(strings.sectionAccounts))
+            builder.add(.choice(title: strings.accountOrder, label: "", choice: .accountOrder))
+        }
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(strings.interfaceBehavior), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: builder.entries, style: .blocks, animateChanges: true)

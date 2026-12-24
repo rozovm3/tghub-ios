@@ -28,6 +28,7 @@ struct TGHubInterfaceEntry: ItemListNodeEntry {
         case peerIdFormat
         case targetLanguage
         case translationSettings
+        case accountOrder
     }
 
     struct MenuItem: Equatable {

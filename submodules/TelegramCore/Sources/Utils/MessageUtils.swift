@@ -560,7 +560,7 @@ public extension Message {
     }
     
     func isCopyProtected() -> Bool {
-        if self.flags.contains(.CopyProtected) {
+        if self.flags.contains(.CopyProtected) || self.tghubIsProtectedCopy {
             return true
         } else if let group = self.peers[self.id.peerId] as? TelegramGroup, group.flags.contains(.copyProtectionEnabled) {
             return true

@@ -992,7 +992,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             canEdit = false
         }
         // TGHub: kept self-destructing media saves from the item's menu; sharing, which forwards too, stays closed.
-        if self.context.account.tghubMessageHistory.wasOpenedAsSelfDestructingMedia(message.id) {
+        if self.context.account.tghubMessageHistory.wasOpenedAsSelfDestructingMedia(message.id) || message.tghubForbidsSharing {
             canShare = false
             canEdit = false
         }

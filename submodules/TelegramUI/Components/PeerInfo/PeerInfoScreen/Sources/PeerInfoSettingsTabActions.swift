@@ -15,7 +15,7 @@ import EmojiStatusComponent
 import SettingsUI
 
 extension PeerInfoScreenNode {
-    func accountContextMenuItems(context: AccountContext, logout: @escaping () -> Void) -> Signal<[ContextMenuItem], NoError> {
+    func accountContextMenuItems(context: AccountContext, changeOrder: @escaping () -> Void, logout: @escaping () -> Void) -> Signal<[ContextMenuItem], NoError> {
         let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
         return context.engine.messages.unreadChatListPeerIds(groupId: .root, filterPredicate: nil)
         |> map { unreadChatListPeerIds -> [ContextMenuItem] in
@@ -30,6 +30,7 @@ extension PeerInfoScreenNode {
                 })))
             }
             
+            items.append(tghubAccountOrderContextMenuItem(strings: strings, open: changeOrder)) // TGHub
             items.append(.action(ContextMenuActionItem(text: strings.Settings_Context_Logout, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Logout"), color: theme.contextMenu.destructiveColor) }, action: { _, f in
                 logout()
                 f(.default)
@@ -55,7 +56,12 @@ extension PeerInfoScreenNode {
             let accountContext = self.context.sharedContext.makeTempAccountContext(account: selectedAccount)
             let chatListController = accountContext.sharedContext.makeChatListController(context: accountContext, location: .chatList(groupId: EngineChatList.Group(.root)), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false, isSideList: false)
                     
-            let contextController = makeContextController(presentationData: self.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node)), items: accountContextMenuItems(context: accountContext, logout: { [weak self] in
+            let contextController = makeContextController(presentationData: self.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node)), items: accountContextMenuItems(context: accountContext, changeOrder: { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.controller?.push(tghubAccountOrderController(context: self.context))
+            }, logout: { [weak self] in
                 self?.logoutAccount(id: id)
             }) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
             self.controller?.presentInGlobalOverlay(contextController)

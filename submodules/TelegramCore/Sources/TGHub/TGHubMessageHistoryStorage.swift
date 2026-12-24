@@ -30,7 +30,7 @@ public struct TGHubSavedChatUsage: Equatable {
     }
 }
 
-private func tghubSavedKind(_ media: Media) -> TGHubSavedKind? {
+func tghubSavedKind(_ media: Media) -> TGHubSavedKind? {
     if media is TelegramMediaImage {
         return .photos
     } else if let file = media as? TelegramMediaFile {
@@ -52,7 +52,7 @@ private func tghubSavedKind(_ media: Media) -> TGHubSavedKind? {
 }
 
 /// The local resources a kept copy made for this medium.
-private func tghubLocalResources(_ media: Media) -> [LocalFileMediaResource] {
+func tghubLocalResources(_ media: Media) -> [LocalFileMediaResource] {
     var result: [LocalFileMediaResource] = []
     if let image = media as? TelegramMediaImage {
         for representation in image.representations {
@@ -85,7 +85,7 @@ func tghubExpiredPlaceholder(_ media: Media) -> Media {
     return TelegramMediaExpiredContent(data: .image)
 }
 
-private func tghubStoreMessage(_ message: Message, media: [Media], attributes: [MessageAttribute]? = nil) -> StoreMessage {
+func tghubStoreMessage(_ message: Message, media: [Media], attributes: [MessageAttribute]? = nil) -> StoreMessage {
     return StoreMessage(
         id: message.id,
         customStableId: nil,
@@ -136,7 +136,7 @@ private struct TGHubVersionsIndex: Codable {
 }
 
 extension TGHubMessageHistoryContext {
-    private func keptPeerIds(_ transaction: Transaction) -> [PeerId] {
+    func keptPeerIds(_ transaction: Transaction) -> [PeerId] {
         let values = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.peers)?.get([Int64].self) ?? []
         return values.map { PeerId($0) }
     }
@@ -147,7 +147,7 @@ extension TGHubMessageHistoryContext {
         })
     }
 
-    private func keptCopies(peerId: PeerId, transaction: Transaction) -> [Message] {
+    func keptCopies(peerId: PeerId, transaction: Transaction) -> [Message] {
         var result: [Message] = []
         transaction.withAllMessages(peerId: peerId, namespace: Namespaces.Message.TGHubDeleted, { message in
             result.append(message)
@@ -157,8 +157,9 @@ extension TGHubMessageHistoryContext {
     }
 
     /// Deletes kept copies, the previous versions of the messages they were, and their own files; drops chats that keep
-    /// nothing any more from the index.
-    func removeKeptCopies(_ messages: [Message], transaction: Transaction) {
+    /// nothing any more from the index. `keepingErased`: without the versions another device has erased, which TGHub Sync
+    /// deletes when it is certain.
+    func removeKeptCopies(_ messages: [Message], keepingErased: Bool = false, transaction: Transaction) {
         if messages.isEmpty {
             return
         }
@@ -173,7 +174,7 @@ extension TGHubMessageHistoryContext {
         for peerId in Set(originalIds.map(\.peerId)) {
             let ids = Set(originalIds.filter { $0.peerId == peerId })
             resourceIds.append(contentsOf: self.rewriteVersions(peerId: peerId, transaction: transaction, { id, version in
-                return ids.contains(id) ? nil : version
+                return ids.contains(id) && !(keepingErased && version.hiding != 0) ? nil : version
             }))
         }
         self.removeResources(resourceIds)
@@ -186,7 +187,7 @@ extension TGHubMessageHistoryContext {
             return
         }
         let updated = f(facts)
-        if updated.burnt == facts.burnt && updated.viewed == facts.viewed && updated.isDeleted == facts.isDeleted {
+        if updated.isSame(as: facts) {
             return
         }
         transaction.updateMessage(copyId, update: { current in
@@ -201,14 +202,14 @@ extension TGHubMessageHistoryContext {
         self.removeResources(copies.flatMap(\.media).flatMap { tghubLocalResources($0).map(\.id) })
     }
 
-    private func removeResources(_ resourceIds: [MediaResourceId]) {
+    func removeResources(_ resourceIds: [MediaResourceId]) {
         if !resourceIds.isEmpty {
             let _ = self.postbox.mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
         }
     }
 
     /// Drops from the index the chats among `touched` that keep neither copies nor versions any more.
-    private func pruneKeptPeers(_ touched: Set<PeerId>, transaction: Transaction) {
+    func pruneKeptPeers(_ touched: Set<PeerId>, transaction: Transaction) {
         if touched.isEmpty {
             return
         }
@@ -237,8 +238,39 @@ extension TGHubMessageHistoryContext {
 
     private func setVersionedMessageIds(_ ids: [MessageId], peerId: PeerId, transaction: Transaction) {
         transaction.setPreferencesEntry(key: TGHubMessageHistoryKeys.versionsIndex(peerId), value: ids.isEmpty ? nil : PreferencesEntry(TGHubVersionsIndex(ids)))
+        let shownIds = self.idsWithShownVersions(ids, transaction: transaction)
         let _ = self.versionedIds.modify { current in
-            return current.filter { $0.peerId != peerId }.union(ids)
+            return current.filter { $0.peerId != peerId }.union(shownIds)
+        }
+    }
+
+    /// Versions another device has erased stay for a while, but are not shown (Sync/TGHubSyncApply.swift).
+    private func idsWithShownVersions(_ ids: [MessageId], transaction: Transaction) -> [MessageId] {
+        return ids.filter { id in
+            return tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: tghubVersionsEntryId(id))).contains(where: { $0.hiding == 0 })
+        }
+    }
+
+    /// After a version of `id` was hidden or shown again.
+    func refreshShownVersions(of id: MessageId, transaction: Transaction) {
+        let isShown = !self.idsWithShownVersions([id], transaction: transaction).isEmpty
+        let _ = self.versionedIds.modify { current in
+            var current = current
+            if isShown {
+                current.insert(id)
+            } else {
+                current.remove(id)
+            }
+            return current
+        }
+    }
+
+    /// The chat has something kept.
+    func addKeptPeer(_ peerId: PeerId, transaction: Transaction) {
+        var peerIds = self.keptPeerIds(transaction)
+        if !peerIds.contains(peerId) {
+            peerIds.append(peerId)
+            self.setKeptPeerIds(peerIds, transaction: transaction)
         }
     }
 
@@ -246,15 +278,21 @@ extension TGHubMessageHistoryContext {
     func allVersionedMessageIds(transaction: Transaction) -> Set<MessageId> {
         var result = Set<MessageId>()
         for peerId in self.keptPeerIds(transaction) {
-            result.formUnion(self.versionedMessageIds(peerId: peerId, transaction: transaction))
+            result.formUnion(self.idsWithShownVersions(self.versionedMessageIds(peerId: peerId, transaction: transaction), transaction: transaction))
         }
         return result
     }
 
-    func removeVersion(id: MessageId, index: Int, transaction: Transaction) {
+    func removeVersion(id: MessageId, index: Int, erasing: TGHubSyncErasing, transaction: Transaction) {
+        if let applier = self.syncApplier(transaction: transaction) {
+            let shown = tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: tghubVersionsEntryId(id))).filter { $0.hiding == 0 }
+            if index >= 0 && index < shown.count {
+                applier.willErase(shown[index], id: id, erasing)
+            }
+        }
         var position = 0
         let resourceIds = self.rewriteVersions(peerId: id.peerId, transaction: transaction, { versionId, version in
-            if versionId != id {
+            if versionId != id || version.hiding != 0 {
                 return version
             }
             defer {
@@ -273,15 +311,11 @@ extension TGHubMessageHistoryContext {
             ids.append(id)
             self.setVersionedMessageIds(ids, peerId: id.peerId, transaction: transaction)
         }
-        var peerIds = self.keptPeerIds(transaction)
-        if !peerIds.contains(id.peerId) {
-            peerIds.append(id.peerId)
-            self.setKeptPeerIds(peerIds, transaction: transaction)
-        }
+        self.addKeptPeer(id.peerId, transaction: transaction)
     }
 
     /// A chat's messages with their previous versions, oldest version first.
-    private func keptVersions(peerId: PeerId, transaction: Transaction) -> [(MessageId, [TGHubMessageVersion])] {
+    func keptVersions(peerId: PeerId, transaction: Transaction) -> [(MessageId, [TGHubMessageVersion])] {
         return self.versionedMessageIds(peerId: peerId, transaction: transaction).map { id in
             return (id, tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: tghubVersionsEntryId(id))))
         }
@@ -290,7 +324,7 @@ extension TGHubMessageHistoryContext {
     /// Passes each previous version of a chat's messages through `f`, which keeps it, changes it or drops it (nil),
     /// and stores the result. Returns the files of the versions' media that nothing keeps any more; the caller removes
     /// them and prunes the chat index.
-    private func rewriteVersions(peerId: PeerId, transaction: Transaction, _ f: (MessageId, TGHubMessageVersion) -> TGHubMessageVersion?) -> [MediaResourceId] {
+    func rewriteVersions(peerId: PeerId, transaction: Transaction, _ f: (MessageId, TGHubMessageVersion) -> TGHubMessageVersion?) -> [MediaResourceId] {
         var removedResources: [MediaResourceId] = []
         var remainingIds: [MessageId] = []
         var changed = false
@@ -334,8 +368,12 @@ extension TGHubMessageHistoryContext {
     // MARK: - Retention
 
     /// Removes the copies and previous versions kept longer than their chat type's retention, counted from the deletion
-    /// or the edit.
+    /// or the edit. What TGHub Sync has hidden is left to it, also after its end: some of it waits for the user's decision.
     func applyRetention(transaction: Transaction) {
+        if transaction.tghubSyncRows?.get(TGHubSyncRow.termsHeld) != nil {
+            // Until the user has confirmed the terms on the Sync screen.
+            return
+        }
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
         if settings.retention.isEmpty {
             return
@@ -360,12 +398,12 @@ extension TGHubMessageHistoryContext {
                 }
             }
             resourceIds.append(contentsOf: self.rewriteVersions(peerId: peerId, transaction: transaction, { _, version in
-                return version.replacedAt < limit ? nil : version
+                return version.replacedAt < limit && version.hiding == 0 ? nil : version
             }))
             touched.insert(peerId)
         }
         self.removeResources(resourceIds)
-        self.removeKeptCopies(expired, transaction: transaction)
+        self.removeKeptCopies(expired, keepingErased: true, transaction: transaction)
         self.pruneKeptPeers(touched, transaction: transaction)
     }
 
@@ -402,7 +440,7 @@ extension TGHubMessageHistoryContext {
                     continue
                 }
                 let copies = self.keptCopies(peerId: peerId, transaction: transaction)
-                let versions = self.keptVersions(peerId: peerId, transaction: transaction).flatMap { $0.1 }
+                let versions = self.keptVersions(peerId: peerId, transaction: transaction).flatMap { $0.1 }.filter { $0.hiding == 0 }
                 if !copies.isEmpty || !versions.isEmpty {
                     result.append((peer, kinds.kind, copies, versions))
                 }
@@ -445,16 +483,28 @@ extension TGHubMessageHistoryContext {
     /// cleared from a copy that stays leaves an "expired" placeholder in its place. With `includingVersions`, the
     /// previous versions of edited messages are cleared the same way (the storage screen); without, only what deleted
     /// messages left ("Clear deleted" in a chat).
-    public func clear(peerIds: [EnginePeer.Id]?, kinds: Set<TGHubSavedKind>, includingVersions: Bool = true) -> Signal<Never, NoError> {
+    /// `erasing` matters while TGHub Sync is on: whether the user's other devices lose it too.
+    public func clear(peerIds: [EnginePeer.Id]?, kinds: Set<TGHubSavedKind>, includingVersions: Bool = true, erasing: TGHubSyncErasing = .thisDevice) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in
             let peers = peerIds ?? self.keptPeerIds(transaction)
+            var keepsErased = false
+            if let applier = self.syncApplier(transaction: transaction) {
+                for peerId in peers {
+                    applier.willClear(peerId: peerId, kinds: kinds, includingVersions: includingVersions, erasing)
+                }
+                if case .thisDevice = erasing {
+                    // What another device has erased is not shown, and Sync deletes it when it is certain.
+                    keepsErased = true
+                }
+            }
+            let keepingErased = keepsErased
             var removed: [Message] = []
             var resourceIds: [MediaResourceId] = []
             for peerId in peers {
                 // Previous versions of edited messages: whole messages go with "text", a cleared medium leaves the same
                 // placeholder as in a copy.
                 resourceIds.append(contentsOf: self.rewriteVersions(peerId: peerId, transaction: transaction, { _, version in
-                    if !includingVersions {
+                    if !includingVersions || (keepingErased && version.hiding != 0) {
                         return version
                     }
                     if kinds.contains(.text) {
@@ -471,7 +521,7 @@ extension TGHubMessageHistoryContext {
                     if !changed {
                         return version
                     }
-                    return TGHubMessageVersion(text: version.text, entities: version.entities, media: media, date: version.date, replacedAt: version.replacedAt)
+                    return version.with(media: media, mediaInfo: nil)
                 }))
                 for message in self.keptCopies(peerId: peerId, transaction: transaction) {
                     if kinds.contains(.text) {
@@ -497,7 +547,7 @@ extension TGHubMessageHistoryContext {
                 }
             }
             self.removeResources(resourceIds)
-            self.removeKeptCopies(removed, transaction: transaction)
+            self.removeKeptCopies(removed, keepingErased: keepingErased, transaction: transaction)
             self.pruneKeptPeers(Set(peers), transaction: transaction)
         }
         |> ignoreValues

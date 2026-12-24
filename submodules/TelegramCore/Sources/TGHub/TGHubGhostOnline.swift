@@ -6,8 +6,15 @@ import SwiftSignalKit
 /// 30-second repeats. Waits until the settings are read. The same upstream signal still drives the
 /// MTProto ping timing and the secret chats' `messages.receivedQueue`.
 func tghubFilterOnlinePresence(_ shouldKeepOnlinePresence: Signal<Bool, NoError>, ghostMode: TGHubGhostModeContext) -> Signal<Bool, NoError> {
-    return combineLatest(shouldKeepOnlinePresence, ghostMode.loaded)
-    |> map { value, settings -> Bool in
-        return value && !settings.dontSendOnline
+    // TGHub Sync: turned off from another device, it waits for the user's next action; leaving the application is one.
+    let keepsOnline = shouldKeepOnlinePresence
+    |> afterNext { [weak ghostMode] value -> Void in
+        if !value {
+            ghostMode?.releaseActions()
+        }
+    }
+    return combineLatest(keepsOnline, ghostMode.loaded, ghostMode.holdsOnline.get())
+    |> map { value, settings, isHeld -> Bool in
+        return value && !settings.dontSendOnline && !isHeld
     }
 }

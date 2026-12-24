@@ -31,12 +31,55 @@ private extension TGHubGhostModeOption {
     }
 }
 
+/// Turns Ghost Mode on or off as its switch does, or one option of it. With other devices in TGHub Sync, turning off asks
+/// first where. `ended`: it is done, or the user has thought better of it.
+func tghubSetGhostMode(context: AccountContext, option: TGHubGhostModeOption?, value: Bool, ended: @escaping () -> Void = {}) {
+    guard let ghostMode = context.account.tghubGhostMode else {
+        ended()
+        return
+    }
+    let set: (TGHubGhostModeScope) -> Void = { scope in
+        let _ = (ghostMode.updateSettings({ settings in
+            if let option {
+                return settings.with(option, value)
+            }
+            return settings.withGhostMode(value)
+        }, turnsOff: scope, repeatsOn: option == nil && value)
+        |> deliverOnMainQueue).start(completed: {
+            ended()
+        })
+    }
+    guard !value, let state = context.account.tghubSync?.currentState, state.connection == .connected, state.devices.contains(where: { !$0.isThis && $0.isConnected }) else {
+        set(.thisDevice)
+        return
+    }
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+    let text = option.flatMap { strings.ghostModeOffItemQuestion($0.title(strings)) } ?? strings.ghostModeOffQuestion
+    context.sharedContext.presentGlobalController(textAlertController(context: context, title: nil, text: text, actions: [
+        TextAlertAction(type: .genericAction, title: strings.ghostModeOffHere, action: {
+            set(.thisDevice)
+        }),
+        TextAlertAction(type: .genericAction, title: strings.ghostModeOffEverywhere, action: {
+            set(.everywhere)
+        }),
+        TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {
+            ended()
+        })
+    ], actionLayout: .vertical, dismissOnOutsideTap: false), nil)
+}
+
 private final class TGHubGhostModeControllerArguments {
     let update: (@escaping (TGHubGhostModeSettings) -> TGHubGhostModeSettings) -> Void
+    /// The whole of it with nil.
+    let setGhostMode: (TGHubGhostModeOption?, Bool) -> Void
+    let toggleOption: (TGHubGhostModeOption) -> Void
     let toggleExpanded: () -> Void
 
-    init(update: @escaping (@escaping (TGHubGhostModeSettings) -> TGHubGhostModeSettings) -> Void, toggleExpanded: @escaping () -> Void) {
+    init(update: @escaping (@escaping (TGHubGhostModeSettings) -> TGHubGhostModeSettings) -> Void, setGhostMode: @escaping (TGHubGhostModeOption?, Bool) -> Void, toggleOption: @escaping (TGHubGhostModeOption) -> Void, toggleExpanded: @escaping () -> Void) {
         self.update = update
+        self.setGhostMode = setGhostMode
+        self.toggleOption = toggleOption
         self.toggleExpanded = toggleExpanded
     }
 }
@@ -47,6 +90,7 @@ private enum TGHubGhostModeSection: Int32 {
     case scheduled
     case sendWithoutSound
     case stories
+    case title
 }
 
 private enum TGHubGhostModeEntry: ItemListNodeEntry {
@@ -61,6 +105,8 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
     case sendWithoutSound(TGHubSendWithoutSound, String, Bool)
     case suggestStories(String, Bool)
     case suggestStoriesFooter(String)
+    case ghostInTitle(String, Bool)
+    case ghostInTitleFooter(String)
 
     var section: ItemListSectionId {
         switch self {
@@ -74,6 +120,8 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             return TGHubGhostModeSection.sendWithoutSound.rawValue
         case .suggestStories, .suggestStoriesFooter:
             return TGHubGhostModeSection.stories.rawValue
+        case .ghostInTitle, .ghostInTitleFooter:
+            return TGHubGhostModeSection.title.rawValue
         }
     }
 
@@ -101,6 +149,10 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             return 20
         case .suggestStoriesFooter:
             return 21
+        case .ghostInTitle:
+            return 22
+        case .ghostInTitleFooter:
+            return 23
         }
     }
 
@@ -161,6 +213,16 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
                 return true
             }
             return false
+        case let .ghostInTitle(text, value):
+            if case .ghostInTitle(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .ghostInTitleFooter(text):
+            if case .ghostInTitleFooter(text) = rhs {
+                return true
+            }
+            return false
         }
     }
 
@@ -177,18 +239,14 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             return ItemListExpandableSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: isOn, isExpanded: isExpanded, subItems: options.map { entry in
                 return ItemListExpandableSwitchItem.SubItem(id: AnyHashable(entry.0.rawValue), title: entry.1, isSelected: entry.2, isEnabled: true)
             }, sectionId: self.section, style: .blocks, updated: { value in
-                arguments.update({ settings in
-                    return settings.withGhostMode(value)
-                })
+                arguments.setGhostMode(nil, value)
             }, selectAction: {
                 arguments.toggleExpanded()
             }, subAction: { item in
                 guard let rawValue = item.id.base as? String, let option = TGHubGhostModeOption(rawValue: rawValue) else {
                     return
                 }
-                arguments.update({ settings in
-                    return settings.with(option, !settings.value(option))
-                })
+                arguments.toggleOption(option)
             }, subLongAction: { item in
                 guard let rawValue = item.id.base as? String, let option = TGHubGhostModeOption(rawValue: rawValue) else {
                     return
@@ -198,7 +256,7 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
                     return settings.withLocked(option, !settings.isLocked(option))
                 })
             })
-        case let .footer(text), let .readAfterActionFooter(text), let .scheduledFooter(text), let .suggestStoriesFooter(text):
+        case let .footer(text), let .readAfterActionFooter(text), let .scheduledFooter(text), let .suggestStoriesFooter(text), let .ghostInTitleFooter(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .readAfterAction(text, value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
@@ -239,16 +297,24 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
                     return settings
                 })
             })
+        case let .ghostInTitle(text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.update({ settings in
+                    var settings = settings
+                    settings.showGhostInTitle = value
+                    return settings
+                })
+            })
         }
     }
 }
 
-private func tghubGhostModeEntries(strings: TGHubStrings, settings: TGHubGhostModeSettings, isExpanded: Bool) -> [TGHubGhostModeEntry] {
+private func tghubGhostModeEntries(strings: TGHubStrings, settings: TGHubGhostModeSettings, isTurningOff: Bool, isExpanded: Bool) -> [TGHubGhostModeEntry] {
     var entries: [TGHubGhostModeEntry] = []
     let options = TGHubGhostModeOption.allCases
     let enabledCount = options.filter({ settings.value($0) }).count
     entries.append(.header(strings.ghostMode.uppercased()))
-    entries.append(.ghostMode(title: "\(strings.ghostMode) \(enabledCount)/\(options.count)", isOn: settings.isGhostModeActive, options: options.map { option in
+    entries.append(.ghostMode(title: "\(strings.ghostMode) \(enabledCount)/\(options.count)", isOn: settings.isGhostModeActive && !isTurningOff, options: options.map { option in
         let title = settings.isLocked(option) ? "\(option.title(strings)) 🔒" : option.title(strings)
         return (option, title, settings.value(option))
     }, isExpanded: isExpanded))
@@ -263,6 +329,8 @@ private func tghubGhostModeEntries(strings: TGHubStrings, settings: TGHubGhostMo
     }
     entries.append(.suggestStories(strings.suggestGhostModeForStories, settings.suggestGhostModeForStories))
     entries.append(.suggestStoriesFooter(strings.suggestGhostModeForStoriesFooter))
+    entries.append(.ghostInTitle(strings.showGhostInTitle, settings.showGhostInTitle))
+    entries.append(.ghostInTitleFooter(strings.showGhostInTitleFooter))
     return entries
 }
 
@@ -270,9 +338,18 @@ public func tghubGhostModeController(context: AccountContext) -> ViewController 
     let ghostMode = context.account.tghubGhostMode!
     let isExpanded = ValuePromise<Bool>(false, ignoreRepeated: true)
     let isExpandedValue = Atomic<Bool>(value: false)
+    // The switch has moved already while the user is asked where; if they cancel, it goes back.
+    let isTurningOff = ValuePromise<Bool>(false, ignoreRepeated: true)
 
     let arguments = TGHubGhostModeControllerArguments(update: { f in
         let _ = ghostMode.updateSettings(f).start()
+    }, setGhostMode: { option, value in
+        isTurningOff.set(option == nil && !value)
+        tghubSetGhostMode(context: context, option: option, value: value, ended: {
+            isTurningOff.set(false)
+        })
+    }, toggleOption: { option in
+        tghubSetGhostMode(context: context, option: option, value: !ghostMode.current.value(option))
     }, toggleExpanded: {
         isExpanded.set(isExpandedValue.modify { !$0 })
     })
@@ -280,15 +357,16 @@ public func tghubGhostModeController(context: AccountContext) -> ViewController 
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         ghostMode.settings(),
+        isTurningOff.get(),
         isExpanded.get()
     )
-    |> map { presentationData, settings, isExpanded -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings, isTurningOff, isExpanded -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
         presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(strings.ghostMode), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubGhostModeEntries(strings: strings, settings: settings, isExpanded: isExpanded), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubGhostModeEntries(strings: strings, settings: settings, isTurningOff: isTurningOff, isExpanded: isExpanded), style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
 

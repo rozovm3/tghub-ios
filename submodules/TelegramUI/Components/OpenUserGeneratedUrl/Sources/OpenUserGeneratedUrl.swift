@@ -37,6 +37,12 @@ public func openUserGeneratedUrl(
         presentationData = presentationData.withUpdated(theme: defaultDarkColorPresentationTheme)
     }
 
+    // TGHub: the address of a Sync server is resolved nowhere, it goes straight to the question about it.
+    if TGHubSyncInvitation.isInvitation(url) {
+        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: false, presentationData: presentationData, navigationController: nil, dismissInput: {})
+        return EmptyDisposable
+    }
+
     let openImpl: () -> Disposable = {
         let disposable = MetaDisposable()
         var cancelImpl: (() -> Void)?

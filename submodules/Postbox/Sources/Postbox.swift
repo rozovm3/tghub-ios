@@ -234,6 +234,12 @@ public final class Transaction {
         assert(!self.disposed)
         self.postbox?.tghubHideKeptMessagesFromChatList(peerId: peerId, threadId: threadId)
     }
+
+    /// TGHub: the rows TGHub Sync keeps in this database (TGHubSyncRows.swift).
+    public var tghubSyncRows: TGHubSyncRows? {
+        assert(!self.disposed)
+        return self.postbox.map { TGHubSyncRows(valueBox: $0.valueBox) }
+    }
     
     public func deleteMessagesInRange(peerId: PeerId, namespace: MessageId.Namespace, minId: MessageId.Id, maxId: MessageId.Id, forEachMedia: ((Media) -> Void)?) {
         assert(!self.disposed)

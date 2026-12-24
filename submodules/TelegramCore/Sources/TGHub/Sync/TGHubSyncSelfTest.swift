@@ -1,0 +1,645 @@
+#if DEBUG
+
+import Foundation
+import Postbox
+
+// TGHub Sync: the check of a debug build (Settings ▸ TGHub ▸ Sync ▸ "Self-Test"). The core checks its cryptography; here
+// the encoding is compared with what the core itself writes, byte for byte, and with what must be refused. Neither the
+// network nor the database is touched.
+
+/// What does not agree, by name. Empty: all is well.
+public func tghubSyncSelfTest() -> [String] {
+    let test = TGHubSyncSelfTest()
+    test.run()
+    return test.failures
+}
+
+private final class TGHubSyncSelfTest {
+    private(set) var failures: [String] = []
+
+    private func check(_ name: String, _ value: Bool) {
+        if !value {
+            self.failures.append(name)
+        }
+    }
+
+    func run() {
+        self.check("version \(TGHubSyncEngine.coreVersion)", TGHubSyncEngine.isSupported)
+        let core = TGHubSyncEngine.selfTest()
+        self.check("core \(core)", core == 0)
+        self.checkCommands()
+        self.checkRecords()
+        self.checkOutput()
+        self.checkRefusals()
+        self.checkTranslation()
+        self.checkGhostMode()
+        self.checkAccountOrder()
+        self.checkLinks()
+        self.checkMoving()
+        self.checkEnds()
+        self.checkEngine()
+    }
+
+    private static func bytes(_ hex: String) -> Data {
+        var result = Data()
+        var high: UInt8?
+        for character in hex.utf8 {
+            let digit: UInt8
+            switch character {
+            case 0x30 ... 0x39:
+                digit = character - 0x30
+            case 0x61 ... 0x66:
+                digit = character - 0x61 + 10
+            default:
+                // A line break.
+                continue
+            }
+            if let value = high {
+                result.append(value << 4 | digit)
+                high = nil
+            } else {
+                high = digit
+            }
+        }
+        return result
+    }
+
+    private static func vector(_ name: String) -> Data {
+        return TGHubSyncSelfTest.bytes(tghubSyncTestVectors[name] ?? "")
+    }
+
+    // MARK: - The values of the vectors
+
+    private let peer = TGHubSyncPeer(kind: .channel, id: 1234567890)
+    private let user = TGHubSyncPeer(kind: .user, id: 42)
+    private let session = TGHubSyncSession(hash: 0xfedc_ba98_7654_3210, created: 1_700_000_000, apiId: 12345, platform: "iOS", deviceModel: "iPhone 15 Pro Max")
+    private let ids = [TGHubSyncMessageId(date: 1_700_000_000, id: 7), TGHubSyncMessageId(date: 1_700_000_000, id: 300)]
+
+    private var key: TGHubSyncMessageKey {
+        return TGHubSyncMessageKey(peer: self.peer, date: 1_700_000_000, id: 70000)
+    }
+
+    /// Out of order, with one twice and two that do not fit, as in the vectors.
+    private var text: TGHubSyncText {
+        return TGHubSyncText(text: "Привет, \u{1F642} $TON!", entities: [
+            TGHubSyncEntity(offset: 8, length: 2, kind: .customEmoji, id: UInt64.max - 4),
+            TGHubSyncEntity(offset: 0, length: 6, kind: .textUrl, text: "https://example.org/"),
+            TGHubSyncEntity(offset: 0, length: 6, kind: .bold),
+            TGHubSyncEntity(offset: 0, length: 6, kind: .bold),
+            TGHubSyncEntity(offset: 11, length: 4, kind: .cashtag),
+            TGHubSyncEntity(offset: 15, length: 9, kind: .italic),
+            TGHubSyncEntity(offset: 3, length: 0, kind: .italic)
+        ])
+    }
+
+    private var versionKey: TGHubSyncVersionKey {
+        return tghubSyncVersionKey(message: self.key, date: 1_700_000_050, text: self.text.text)
+    }
+
+    private var file: TGHubSyncFile {
+        return TGHubSyncFile(target: .version(self.versionKey), blob: Data(repeating: 7, count: 16), size: 1 << 20, content: Data(repeating: 9, count: 32))
+    }
+
+    private var content: TGHubSyncContent {
+        var content = TGHubSyncContent(text: self.text)
+        content.from = self.user
+        content.edited = 1_700_000_100
+        content.topic = 5
+        content.group = 1 << 40
+        content.author = "A"
+        content.viaBot = 43
+        content.described = "\u{1F4CA} ?"
+        content.media = TGHubSyncMedia(kind: .voice, size: 5_000_000_000, name: "a.ogg", mime: "audio/ogg", width: 640, height: 480, durationMs: 65_536, title: "T", performer: "P", spoiler: true, preview: Data([1, 2, 3]), waveform: Data(repeating: 0xff, count: 24))
+        content.reply = TGHubSyncReply(peer: self.peer, id: 24, quote: TGHubSyncText(text: "q", entities: []))
+        content.forward = TGHubSyncForward(from: self.user, name: "N", date: 1_600_000_000, id: 255, author: "S")
+        content.views = 256
+        content.reactions = [
+            TGHubSyncReaction(kind: .emoji("\u{1F44D}"), count: 3),
+            TGHubSyncReaction(kind: .custom(9), count: 1),
+            TGHubSyncReaction(kind: .star(true), count: 65535)
+        ]
+        return content
+    }
+
+    private var records: [(String, TGHubSyncBody)] {
+        let group = TGHubSyncMessageKey(peer: TGHubSyncPeer(kind: .group, id: 1), date: 1_700_000_000, id: 23)
+        let empty = TGHubSyncContent(text: TGHubSyncText(text: "", entities: []))
+        return [
+            ("copy", .copy(TGHubSyncCopy(key: self.key, captured: 1_700_000_200, flags: TGHubSyncCopyFlags(rawValue: 255), content: self.content))),
+            ("copyEmpty", .copy(TGHubSyncCopy(key: group, captured: 1_700_000_200, flags: .deleted, content: empty))),
+            ("version", .version(TGHubSyncVersion(message: self.key, date: 1_700_000_050, captured: 1_700_000_100, text: self.text, media: nil))),
+            ("eraseMessages", .eraseMessages(TGHubSyncEraseMessages(peer: TGHubSyncPeer(kind: .channel, id: 42), ids: [self.ids[1], self.ids[0], self.ids[1]], until: nil))),
+            ("eraseVersions", .eraseVersions(TGHubSyncEraseVersions(peer: self.peer, keys: [self.versionKey], until: 1_700_000_300))),
+            ("eraseMedia", .eraseMedia(TGHubSyncEraseMedia(peer: self.peer, ids: self.ids, kinds: [.sticker, .photo], until: nil))),
+            ("ownClear", .ownClear(TGHubSyncOwnClear(peer: self.peer, last: self.ids[1], at: 1_700_000_400))),
+            ("seen", .seen(TGHubSyncSeen(peer: self.peer, root: 12, last: self.ids[0]))),
+            ("file", .file(self.file)),
+            ("evict", .evict([Data(repeating: 7, count: 16), Data(repeating: 8, count: 16)]))
+        ]
+    }
+
+    // MARK: - Checks
+
+    private func checkCommands() {
+        let commands: [(String, TGHubSyncCommand)] = [
+            ("tick", .tick),
+            ("answerNone", .answer(task: 1000, result: nil)),
+            ("answer", .answer(task: 1, result: Data([1, 2]))),
+            ("listen", .listen(true)),
+            ("resume", .resume),
+            ("create", .create(invite: Data(repeating: 1, count: 16), member: Data(repeating: 2, count: 32), session: self.session)),
+            ("join", .join(code: "123-456", session: self.session)),
+            ("held", .held([TGHubSyncHeld(kind: nil, count: 5, bytes: 1000), TGHubSyncHeld(kind: .sticker, count: 1, bytes: 1 << 33)])),
+            ("showNone", .show(nil)),
+            ("show", .show(Data(repeating: 5, count: 3))),
+            ("invite", .invite(false)),
+            ("approve", .approve(true)),
+            ("stopPairing", .stopPairing),
+            ("revoke", .revoke(device: Data(repeating: 3, count: 16), ended: false, sinceMs: 1_700_000_000_123)),
+            ("leave", .leave),
+            ("upload", .upload(target: .copy(self.key), size: 1 << 20, content: Data(repeating: 9, count: 32), again: true)),
+            ("download", .download(self.file)),
+            ("cancel", .cancel(.copy(self.key))),
+            ("uploads", .uploads(true)),
+            ("cleanup", .cleanup),
+            ("rewrap", .rewrap),
+            ("usage", .usage),
+            ("setSaving", .set(TGHubSyncSetting(key: .saving(.keepChannels), value: .number(365)))),
+            ("setMark", .set(TGHubSyncSetting(key: .saving(.deletedMark), value: .text("\u{1F9F9}")))),
+            ("setGhost", .set(TGHubSyncSetting(key: .ghost(.lockOffline), value: .number(1)))),
+            ("setException", .set(TGHubSyncSetting(key: .exception(self.user, .typing), value: .number(2))))
+        ]
+        for (name, command) in commands {
+            self.check("command \(name)", command.encoded() == TGHubSyncSelfTest.vector(name))
+        }
+    }
+
+    private func checkRecords() {
+        for (name, body) in self.records {
+            let vector = TGHubSyncSelfTest.vector(name)
+            self.check("record \(name)", TGHubSyncCommand.record(TGHubSyncMerged(body)).encoded() == vector)
+            // Two bytes of the command, then the record as it also comes in events.
+            let record = Data(vector.dropFirst(2))
+            guard let decoded = try? TGHubSyncMerged.tghubSyncDecoded(record) else {
+                self.check("reading \(name)", false)
+                continue
+            }
+            self.check("reading \(name)", decoded.tghubSyncEncoded() == record)
+            var refused = true
+            for count in 0 ..< record.count {
+                if (try? TGHubSyncMerged.tghubSyncDecoded(Data(record.prefix(count)))) != nil {
+                    refused = false
+                }
+            }
+            self.check("a part of \(name)", refused)
+            self.check("more than \(name)", (try? TGHubSyncMerged.tghubSyncDecoded(record + Data([0]))) == nil)
+        }
+    }
+
+    private func checkOutput() {
+        let vector = TGHubSyncSelfTest.vector("output")
+        guard let output = try? TGHubSyncOutput(data: vector) else {
+            self.check("output", false)
+            return
+        }
+        self.check("events", output.events.count == tghubSyncTestEventCount)
+        self.check("changes", output.changes.count == 3)
+        if output.changes.count == 3 {
+            self.check("change 0", output.changes[0].value == Data(repeating: 3, count: 40) && output.changes[0].kind == .plain)
+            self.check("change 1", output.changes[1].value == nil && output.changes[1].kind == .secret)
+            self.check("change 2", output.changes[2].value == Data() && output.changes[2].kind == .lazy)
+        }
+        self.check("wake", output.wakeMs == 1_700_000_001_000 && output.queued == 17)
+        self.check("tasks", output.tasks.count == 3)
+        for task in output.tasks {
+            switch task.action {
+            case let .send(body, timeout):
+                self.check("sending", task.id == 9 && task.replaces == 8)
+                self.check("sending what", body == Data(repeating: 1, count: 4) && timeout == 60)
+            case let .load(keys):
+                self.check("loading", task.id == 10 && task.replaces == nil)
+                self.check("loading what", keys == [Data([1]), Data([2])])
+            case let .read(upload, blob, offset, length):
+                self.check("reading a file", upload == TGHubSyncTarget.copy(self.key) && blob == Data(repeating: 7, count: 16))
+                self.check("reading where", offset == UInt64(1) << 32 && length == 65536)
+            }
+        }
+
+        var found = 0
+        for event in output.events {
+            var isRight: Bool?
+            switch event {
+            case let .code(code, untilMs):
+                isRight = code == "1234-5678" && untilMs == 1_700_000_600_000
+            case let .asks(session):
+                isRight = session == self.session
+            case let .downloaded(file):
+                isRight = file == self.file
+            case let .part(blob, offset, data):
+                isRight = blob == Data(repeating: 7, count: 16) && offset == 70_000 && data == Data(repeating: 1, count: 30)
+            case let .devices(devices):
+                if let device = devices.first, devices.count == 1 {
+                    isRight = device.session == self.session && device.joinedMs == 1_700_000_000_000 && device.connected && !device.this && device.pending
+                } else {
+                    isRight = false
+                }
+            case let .removed(device, ended):
+                isRight = device == Data(repeating: 3, count: 16) && ended
+            case let .usage(usage):
+                isRight = usage == TGHubSyncUsage(blobs: 1, text: 2, user: 3, userLimit: 4)
+            case let .hidden(key):
+                isRight = key == self.key
+            case let .pairingFailed(failure):
+                isRight = failure == .suspicious
+            case let .gone(lost, by):
+                if case let .message(target) = lost {
+                    isRight = target == TGHubSyncTarget.copy(self.key) && by == [Data(repeating: 5, count: 16), Data(repeating: 6, count: 16)]
+                }
+            case let .recovery(change, by):
+                if change == .replaced {
+                    isRight = by.isEmpty
+                } else if change != .dropped {
+                    isRight = by == [Data(repeating: 5, count: 16)]
+                }
+            case let .warning(warning):
+                switch warning {
+                case let .moved(address):
+                    isRight = address == "sync.example.org"
+                case let .contradicts(log, by):
+                    isRight = log == Data(repeating: 3, count: 16) && by == Data(repeating: 5, count: 16)
+                case let .unsent(count):
+                    isRight = count == 300
+                case let .leftOut(devices), let .alsoRemoved(devices):
+                    isRight = devices == [Data(repeating: 3, count: 16), Data(repeating: 5, count: 16)]
+                case let .nothingSince(device):
+                    isRight = device == Data(repeating: 3, count: 16)
+                default:
+                    break
+                }
+            default:
+                break
+            }
+            if let isRight {
+                found += 1
+                self.check("value \(found)", isRight)
+            }
+        }
+        self.check("values \(found)", found == 19)
+
+        var refused = true
+        for count in 0 ..< vector.count {
+            if (try? TGHubSyncOutput(data: Data(vector.prefix(count)))) != nil {
+                refused = false
+            }
+        }
+        self.check("a part of the output", refused)
+        // Anything may come of these but a crash.
+        for index in 0 ..< vector.count {
+            var changed = vector
+            changed[index] ^= 0xff
+            let _ = try? TGHubSyncOutput(data: changed)
+        }
+    }
+
+    private func checkRefusals() {
+        // Numbers longer than they need to be, one above 32 bits, neither yes nor no, a text that is not UTF-8.
+        for hex in ["1800", "190001", "1a00000001", "1b0000000000000001", "1f", "20"] {
+            self.check("number \(hex)", (try? TGHubSyncReader(TGHubSyncSelfTest.bytes(hex)).uint()) == nil)
+        }
+        self.check("number", (try? TGHubSyncReader(TGHubSyncSelfTest.bytes("1b0000000100000000")).uint32()) == nil)
+        self.check("bool", (try? TGHubSyncReader(TGHubSyncSelfTest.bytes("02")).bool()) == nil)
+        self.check("text", (try? TGHubSyncReader(TGHubSyncSelfTest.bytes("62c328")).text()) == nil)
+        self.check("bytes", (try? TGHubSyncReader(TGHubSyncSelfTest.bytes("5bffffffffffffffff00")).byteString()) == nil)
+        self.check("array", (try? TGHubSyncReader(TGHubSyncSelfTest.bytes("9bffffffffffffffff00")).array()) == nil)
+        for value: UInt64 in [0, 23, 24, 0xff, 0x100, 0xffff, 0x1_0000, 0xffff_ffff, 0x1_0000_0000, UInt64.max] {
+            let writer = TGHubSyncWriter()
+            writer.uint(value)
+            let reader = TGHubSyncReader(writer.data)
+            self.check("number \(value)", (try? reader.uint()) == value && (try? reader.finish()) != nil)
+        }
+    }
+
+    private func checkTranslation() {
+        // To the entities of the application and back.
+        let text = self.text
+        let local = tghubSyncLocalEntities(text)
+        self.check("entities", local.count == text.entities.count)
+        self.check("entities and back", tghubSyncText(text.text, entities: local).tghubSyncEncoded() == text.tghubSyncEncoded())
+
+        // A date has its flags also where it has no format, and comes back as Telegram gives it.
+        let formats: [(MessageTextEntityType.DateTimeFormat?, String)] = [(nil, "0"), (.relative, "1"), (.full(timeFormat: .short, dateFormat: .long, dayOfWeek: true), "50")]
+        for (format, flags) in formats {
+            let dates = [MessageTextEntity(range: 0 ..< 1, type: .FormattedDate(format: format, date: 1_700_000_000))]
+            let sent = tghubSyncText("a", entities: dates)
+            self.check("date \(flags)", sent.entities.first?.text == flags)
+            self.check("date \(flags) and back", tghubSyncLocalEntities(sent) == dates)
+        }
+
+        self.check("topic", tghubSyncTopic(threadId: 12, isForum: true) == 12)
+        self.check("topic General", tghubSyncTopic(threadId: 1, isForum: true) == nil)
+        self.check("topic no forum", tghubSyncTopic(threadId: 12, isForum: false) == nil && tghubSyncTopic(threadId: nil, isForum: true) == nil)
+
+        self.check("version date", tghubVersionDate([], timestamp: 5) == 5)
+        self.check("version date edited", tghubVersionDate([EditedMessageAttribute(date: 7, isHidden: false)], timestamp: 5) == 7)
+        self.check("version date hidden", tghubVersionDate([EditedMessageAttribute(date: 7, isHidden: true)], timestamp: 5) == 7)
+
+        let accountPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1000))
+        if let id = tghubSyncMessageId(self.key, accountPeerId: accountPeerId) {
+            self.check("message", tghubSyncMessageKey(id: id, timestamp: 1_700_000_000, accountPeerId: accountPeerId) == self.key)
+        } else {
+            self.check("message", false)
+        }
+        // Telegram's service chat, Saved Messages, a secret chat and ids that cannot be.
+        let service = TGHubSyncMessageKey(peer: TGHubSyncPeer(kind: .user, id: 777000), date: 1, id: 1)
+        self.check("service chat", tghubSyncMessageId(service, accountPeerId: accountPeerId) == nil)
+        self.check("own chat", !tghubSyncShares(accountPeerId, accountPeerId: accountPeerId))
+        self.check("secret chat", tghubSyncPeer(PeerId(namespace: Namespaces.Peer.SecretChat, id: PeerId.Id._internalFromInt64Value(5))) == nil)
+        for id: UInt64 in [0, UInt64.max, 1 << 62] {
+            self.check("chat \(id)", tghubSyncPeerId(TGHubSyncPeer(kind: .channel, id: id)) == nil)
+        }
+        for id: UInt32 in [0, UInt32.max, 1 << 31] {
+            self.check("message \(id)", tghubSyncMessageId(TGHubSyncMessageKey(peer: self.peer, date: 1, id: id), accountPeerId: accountPeerId) == nil)
+        }
+    }
+
+    private func checkGhostMode() {
+        let off = TGHubGhostModeSettings()
+        let on = off.withGhostMode(true)
+        let all: [TGHubSyncGhostItem] = [.read, .stories, .online, .typing, .offline]
+        let sent: (TGHubGhostModeSettings, TGHubGhostModeSettings, TGHubGhostModeScope, Bool) -> [TGHubSyncGhostItem: UInt32] = { from, to, scope, repeatsOn in
+            var result: [TGHubSyncGhostItem: UInt32] = [:]
+            for value in tghubSyncGhostValues(from: from, to: to, turnsOff: scope, repeatsOn: repeatsOn) {
+                result[value.item] = value.value
+            }
+            return result
+        }
+        let everything: (UInt32) -> [TGHubSyncGhostItem: UInt32] = { value in
+            var result: [TGHubSyncGhostItem: UInt32] = [:]
+            for item in all {
+                result[item] = value
+            }
+            return result
+        }
+        // What goes out.
+        self.check("ghost on", sent(off, on, .thisDevice, true) == everything(1))
+        self.check("ghost on again", sent(on, on, .thisDevice, true) == everything(1))
+        self.check("ghost off here", sent(on, off, .thisDevice, false).isEmpty)
+        self.check("ghost off everywhere", sent(on, off, .everywhere, false) == everything(0))
+        self.check("ghost one off everywhere", sent(on, on.with(.typing, false), .everywhere, false) == [.typing: 0])
+        self.check("ghost one on", sent(off, off.with(.online, true), .thisDevice, false) == [.online: 1])
+        let locked = on.withLocked(.online, true)
+        self.check("ghost locked stays", sent(locked, locked.withGhostMode(false), .everywhere, false)[.online] == nil)
+        self.check("ghost locked not repeated", sent(locked, locked, .thisDevice, true)[.online] == nil)
+        var delayed = on
+        delayed.useScheduledMessages = true
+        self.check("ghost others on", sent(on, delayed, .thisDevice, false) == [.scheduled: 1])
+        self.check("ghost others off", sent(delayed, on, .everywhere, false).isEmpty)
+
+        // What comes in.
+        let change: (UInt32, UInt32?, TGHubGhostModeSettings, Bool, Bool) -> TGHubSyncGhostChange = { value, common, settings, isRepeating, isCatchingUp in
+            return tghubSyncGhostChange(.online, value, common: common, settings: settings, isRepeating: isRepeating, isCatchingUp: isCatchingUp)
+        }
+        self.check("ghost comes on", change(1, 0, off, false, false) == .apply)
+        self.check("ghost comes on while catching up", change(1, nil, off, false, true) == .apply)
+        self.check("ghost on repeated", change(1, 1, off, true, false) == .apply && change(1, 1, off, false, false) == .apply && change(1, 1, on, false, false) == .forget)
+        // In the background as well: it only waits until the application is open.
+        self.check("ghost comes off", change(0, 1, on, false, false) == .wait && change(0, nil, on, false, false) == .wait)
+        self.check("ghost still off elsewhere", change(0, 0, on, false, false) == .ignore)
+        self.check("ghost off while catching up", change(0, 1, on, false, true) == .ignore)
+        self.check("ghost off repeated", change(0, 1, on, true, false) == .ignore)
+        self.check("ghost off locked", change(0, 1, locked, false, false) == .ignore)
+        self.check("ghost off already", change(0, 1, off, false, false) == .ignore)
+        self.check("ghost comes on again", change(1, 0, on, false, false) == .forget)
+        self.check("ghost others come off", tghubSyncGhostChange(.scheduled, 0, common: 1, settings: delayed, isRepeating: false, isCatchingUp: false) == .ignore)
+        self.check("ghost others come on", tghubSyncGhostChange(.scheduled, 1, common: 1, settings: on, isRepeating: false, isCatchingUp: false) == .apply)
+
+        // When the application is open; one has been locked meanwhile.
+        var settings = locked
+        let options = tghubSyncTurnOff(all, in: &settings)
+        self.check("ghost turned off", Set(options) == Set([.readMessages, .readStories, .typing, .offline]) && settings.dontSendOnline && !settings.dontReadMessages && !settings.dontSendTyping)
+        self.check("ghost turned off twice", tghubSyncTurnOff(all, in: &settings).isEmpty)
+
+        // The ghost in the title is this device's own.
+        var hidden = on
+        hidden.showGhostInTitle = false
+        self.check("ghost in the title", on.isGhostInTitle && !off.isGhostInTitle && !hidden.isGhostInTitle && hidden.isGhostModeActive)
+        self.check("ghost in the title not passed", sent(on, hidden, .everywhere, false).isEmpty && sent(hidden, on, .everywhere, false).isEmpty)
+        self.check("ghost in the title by default", (try? JSONDecoder().decode(TGHubGhostModeSettings.self, from: Data("{}".utf8)))?.showGhostInTitle == true)
+
+        // A text that differs from the saved one.
+        var content = TGHubSyncContent(text: TGHubSyncText(text: "a", entities: []))
+        self.check("same text", !tghubSyncIsOtherText(content, than: "a"))
+        self.check("other text", tghubSyncIsOtherText(content, than: "ab") && tghubSyncIsOtherText(content, than: ""))
+        content.described = "b"
+        self.check("described", !tghubSyncIsOtherText(content, than: tghubSyncShownText(content)) && !tghubSyncIsOtherText(content, than: "a\n\nc") && tghubSyncIsOtherText(content, than: "ab"))
+    }
+
+    /// Not a part of Sync: the order of the accounts, checked here as this is the only self-test.
+    private func checkAccountOrder() {
+        let official: [Int64] = [10, 20, 30, 40]
+        let sorted: ([Int64]) -> [Int64] = { order in
+            return tghubAccountsInOrder(official, order: order, id: { $0 })
+        }
+        self.check("accounts without an order", sorted([]) == official)
+        self.check("accounts in order", sorted([40, 10, 30, 20]) == [40, 10, 30, 20])
+        self.check("new accounts last", sorted([30, 10]) == [30, 10, 20, 40])
+        self.check("gone accounts", sorted([50, 30, 60, 10]) == [30, 10, 20, 40])
+        self.check("one user twice", tghubAccountsInOrder(["b1", "a", "b2"], order: [2, 1], id: { $0.hasPrefix("a") ? 1 : 2 }) == ["b1", "b2", "a"])
+        self.check("no accounts", tghubAccountsInOrder([], order: [1], id: { (id: Int64) in id }).isEmpty)
+
+        self.check("forgetting accounts", tghubAccountOrder([40, 50, 10], keeping: Set(official)) == [40, 10])
+        self.check("forgetting nothing", tghubAccountOrder([], keeping: Set(official)).isEmpty)
+
+        self.check("moving down", tghubAccountOrder(official, movingFrom: 0, to: 2) == [20, 30, 10, 40])
+        self.check("moving to the end", tghubAccountOrder(official, movingFrom: 1, to: 3) == [10, 30, 40, 20])
+        self.check("moving up", tghubAccountOrder(official, movingFrom: 3, to: 0) == [40, 10, 20, 30])
+        self.check("moving nowhere", tghubAccountOrder(official, movingFrom: 2, to: 2) == official && tghubAccountOrder(official, movingFrom: 0, to: 4) == official && tghubAccountOrder(official, movingFrom: -1, to: 0) == official)
+    }
+
+    private func checkLinks() {
+        let id = String(repeating: "A", count: 43)
+        let token = String(repeating: "A", count: 22)
+        let join = "tghub-sync://join?h=sync.example.org&id=\(id)&t=\(token)"
+        self.check("link", TGHubSyncInvitation(join)?.token == Data(count: 16))
+        self.check("link of a server", TGHubSyncInvitation("tghub-sync://server?h=sync.example.org:8443&id=\(id)")?.serverKey == Data(count: 32))
+        for wrong in [
+            "https://sync.example.org/?id=\(id)&t=\(token)",
+            "tghub-sync://join?h=sync.example.org&id=\(id)",
+            "tghub-sync://join?h=sync.example.org&id=\(id)A&t=\(token)",
+            "tghub-sync://join?h=a@sync.example.org&id=\(id)&t=\(token)",
+            "tghub-sync://join?h=sync.example.org/x&id=\(id)&t=\(token)",
+            "tghub-sync://join?h=a.org&h=b.org&id=\(id)&t=\(token)",
+            "tghub-sync://join?h=&id=\(id)&t=\(token)"
+        ] {
+            self.check("wrong link", TGHubSyncInvitation(wrong) == nil)
+        }
+        let found = tghubSyncLinkEntities("(\(join)).", entities: nil)
+        self.check("link in a text", found?.count == 1 && found?.first?.range == 1 ..< 1 + join.utf16.count)
+    }
+
+    /// Where a server may say that it has moved to.
+    private func checkMoving() {
+        for host in ["localhost", "127.0.0.1:8443", "10.0.0.5", "172.16.0.1", "172.31.255.1:443", "192.168.1.2", "169.254.1.1", "100.64.0.1", "127.1", "nas", "nas.local", "sync.home.arpa:8443", "[::1]:8443", "[fd12::1]", "[fe80::1]", "[::ffff:192.168.1.2]"] {
+            self.check("local \(host)", tghubSyncIsLocal(host: host))
+        }
+        for host in ["sync.example.org", "sync.example.org:8443", "8.8.8.8", "172.32.0.1", "192.169.1.1", "100.128.0.1", "[2001:db8::1]:443", "[::ffff:8.8.8.8]", "10.example.org", "local.example.org"] {
+            self.check("not local \(host)", !tghubSyncIsLocal(host: host))
+        }
+        self.check("moves", tghubSyncMovedHost(from: "sync.example.org", to: "New.example.org:8443") == "new.example.org:8443")
+        self.check("moves at home", tghubSyncMovedHost(from: "192.168.1.2:8443", to: "nas.local:8443") == "nas.local:8443")
+        self.check("moves inwards", tghubSyncMovedHost(from: "sync.example.org", to: "192.168.1.2") == nil)
+        self.check("moves outwards", tghubSyncMovedHost(from: "nas.local", to: "sync.example.org") == nil)
+        self.check("moves without encryption", tghubSyncMovedHost(from: "nas.local", to: "localhost:8080") == nil)
+        self.check("moves nowhere", tghubSyncMovedHost(from: "sync.example.org", to: "example.org/x") == nil && tghubSyncMovedHost(from: "sync.example.org", to: "") == nil)
+    }
+
+    /// The end of a connection, or of an attempt to make one, takes nothing that was saved.
+    private func checkEnds() {
+        let serverKey = Data(repeating: 1, count: 32)
+        let otherKey = Data(repeating: 2, count: 32)
+        self.check("first attempt", TGHubSyncMeta(host: "a.example.org", serverKey: serverKey).afterAttempt == nil)
+        var ended = TGHubSyncMeta(host: "a.example.org", serverKey: serverKey)
+        ended.stop = .removed
+        var attempt = TGHubSyncMeta(host: "b.example.org", serverKey: otherKey)
+        attempt.before = ended.ended
+        let after = attempt.afterAttempt
+        self.check("after an attempt", after?.stop == .removed && after?.host == "a.example.org" && after?.serverKey == serverKey && after?.stopWasShown == true && after?.isConnected == false)
+        let saved = (try? JSONEncoder().encode(attempt)).flatMap { try? JSONDecoder().decode(TGHubSyncMeta.self, from: $0) }
+        self.check("an attempt saved", saved == attempt)
+        var forked = TGHubSyncMeta(host: "a.example.org", serverKey: serverKey)
+        forked.stop = .fork
+        self.check("not ended", forked.ended == nil)
+
+        self.check("terms", [TGHubSyncStopReason.removed, .lost, .damaged].allSatisfy { $0.holdsTerms } && !TGHubSyncStopReason.fork.holdsTerms)
+        self.check("errors", tghubSyncEndsConnection(.damaged) && ![TGHubSyncEngineError.version, .random, .output, .broken, .state].contains(where: tghubSyncEndsConnection))
+
+        self.check("protected copies", tghubIsProtected(stored: nil, peer: nil) && tghubIsProtected(stored: true, peer: nil) && !tghubIsProtected(stored: false, peer: nil))
+
+        let other = TGHubSyncMessageKey(peer: self.peer, date: 1_700_000_000, id: 70001)
+        let version = TGHubSyncTarget.version(TGHubSyncVersionKey(message: self.key, date: 1_700_000_001, text: tghubSyncTextHash("a")))
+        self.check("erased count", tghubSyncErasedCount(copies: [], others: []) == 0 && tghubSyncErasedCount(copies: [self.key], others: [version, .copy(self.key), .copy(other)]) == 2 && tghubSyncErasedCount(copies: [], others: [version]) == 1)
+    }
+
+    /// An engine of nobody, with nothing saved: it must do nothing by itself and refuse what it cannot do.
+    private func checkEngine() {
+        guard let engine = try? TGHubSyncEngine(userId: 1, serverKey: Data(repeating: 1, count: 32)) else {
+            self.check("engine", false)
+            return
+        }
+        do {
+            let output = try engine.call(nowMs: 1_700_000_000_000, command: TGHubSyncCommand.tick.encoded())
+            self.check("engine at rest", output.tasks.isEmpty && output.queued == 0)
+        } catch let error as TGHubSyncEngineError where error == .state {
+            // Not started: refused, as well as nothing done.
+        } catch {
+            self.check("engine \(error)", false)
+        }
+        self.check("no command", (try? engine.call(nowMs: 1_700_000_000_000, command: Data([0]))) == nil)
+    }
+}
+
+/// Written by the core itself from the values above.
+private let tghubSyncTestEventCount = 58
+
+private let tghubSyncTestVectors: [String: String] = [
+    "tick": "820080",
+    "answerNone": "8201821903e8f6",
+    "answer": "82018201420102",
+    "listen": "820201",
+    "resume": "820380",
+    "create": """
+    820a8350010101010101010101010101010101015820020202020202020202020202020202020202020202020202020202020202020285
+    1bfedcba98765432101a6553f10019303963694f53716950686f6e652031352050726f204d6178
+    """,
+    "join": """
+    820b82673132332d343536851bfedcba98765432101a6553f10019303963694f53716950686f6e652031352050726f204d6178
+    """,
+    "held": "82168283f6051903e88307011b0000000200000000",
+    "showNone": "8217f6",
+    "show": "821743050505",
+    "invite": "82181e00",
+    "approve": "82181f01",
+    "stopPairing": "82182080",
+    "revoke": "821821835003030303030303030303030303030303001b0000018bcfe5687b",
+    "leave": "82182280",
+    "upload": """
+    821828850082008382021a499602d21a6553f1001a000111701a0010000058200909090909090909090909090909090909090909090909
+    09090909090909090901
+    """,
+    "download": """
+    8218298200848201838382021a499602d21a6553f1001a000111701a6553f1325069148f0f27e6cf34d67aa1ff42b9d683500707070707
+    07070707070707070707071a0010000058200909090909090909090909090909090909090909090909090909090909090909
+    """,
+    "cancel": "82182a82008382021a499602d21a6553f1001a00011170",
+    "uploads": "82182b01",
+    "cleanup": "82182c80",
+    "rewrap": "82182d80",
+    "usage": "82182e80",
+    "setSaving": "821582820017820019016d",
+    "setMark": "821582820013820164f09fa7b9",
+    "setGhost": "82158282010d820001",
+    "setException": "8215828202828200182a02820002",
+    "copy": """
+    821482008200848382021a499602d21a6553f1001a000111701a6553f1c818ff8d8200182a1a6553f164051b0000010000000000614118
+    2b827818d09fd180d0b8d0b2d0b5d1822c20f09f99822024544f4e218485000606f6f68500060af67468747470733a2f2f6578616d706c
+    652e6f72672f850802121bfffffffffffffffbf6850b0415f6f666f09f938a203f8c041b000000012a05f20065612e6f67676961756469
+    6f2f6f67671902801901e01a000100006154615001430102035818ffffffffffffffffffffffffffffffffffffffffffffffff8382021a
+    499602d2181882617180858200182a614e1a5f5e100018ff61531901008382820064f09f918d0382820109018282020119ffff
+    """,
+    "copyEmpty": "82148200820084838201011a6553f100171a6553f1c8018df6f6f6f6f6f6826080f6f6f6f6f680",
+    "version": """
+    821482008201858382021a499602d21a6553f1001a000111701a6553f1321a6553f164827818d09fd180d0b8d0b2d0b5d1822c20f09f99
+    822024544f4e218485000606f6f68500060af67468747470733a2f2f6578616d706c652e6f72672f850802121bfffffffffffffffbf685
+    0b0415f6f6f6
+    """,
+    "eraseMessages": "821482008202838202182a82821a6553f10007821a6553f10019012cf6",
+    "eraseVersions": """
+    8214820082038382021a499602d281838382021a499602d21a6553f1001a000111701a6553f1325069148f0f27e6cf34d67aa1ff42b9d6
+    831a6553f22c
+    """,
+    "eraseMedia": "8214820082048482021a499602d282821a6553f10007821a6553f10019012c820007f6",
+    "ownClear": "8214820082058382021a499602d2821a6553f10019012c1a6553f290",
+    "seen": "8214820082068382021a499602d20c821a6553f10007",
+    "file": """
+    821482008209848201838382021a499602d21a6553f1001a000111701a6553f1325069148f0f27e6cf34d67aa1ff42b9d6835007070707
+    0707070707070707070707071a0010000058200909090909090909090909090909090909090909090909090909090909090909
+    """,
+    "evict": "82148200820a818250070707070707070707070707070707075008080808080808080808080808080808",
+    "output": """
+    85983a8200820082068382021a499602d2f6821a6553f100078206820082028382021a499602d282821a6553f10007821a6553f1001901
+    2cf68207820082028382021a499602d282821a6553f10007821a6553f10019012cf68201828203018200181e82028382021a499602d21a
+    6553f1001a000111708203825003030303030303030303030303030303841a6553f1000181835003030303030303030303030303030303
+    05582006060606060606060606060606060606060606060606060606060606060606068183f6010282058300820082008382021a499602
+    d21a6553f1001a000111708250050505050505050505050505050505055006060606060606060606060606060606820583008201820183
+    8382021a499602d21a6553f1001a000111701a6553f1325069148f0f27e6cf34d67aa1ff42b9d683825005050505050505050505050505
+    05050550060606060606060606060606060606068205830082028282021a499602d20c8250050505050505050505050505050505055006
+    06060606060606060606060606060682058300820382010082500505050505050505050505050505050550060606060606060606060606
+    06060606820443010203820a80820b82820358200404040404040404040404040404040404040404040404040404040404040404818650
+    03030303030303030303030303030303851bfedcba98765432101a6553f10019303963694f53716950686f6e652031352050726f204d61
+    781b0000018bcfe56800010001820c83500303030303030303030303030303030381500505050505050505050505050505050501820f82
+    50030303030303030303030303030303038150050505050505050505050505050505058210820081500505050505050505050505050505
+    05058210820180821082028082108203815005050505050505050505050505050505820d58200202020202020202020202020202020202
+    020202020202020202020202020202820e0e82148269313233342d353637381b0000018bcfee8fc08215851bfedcba98765432101a6553
+    f10019303963694f53716950686f6e652031352050726f204d617882168082170382181e848201838382021a499602d21a6553f1001a00
+    0111701a6553f1325069148f0f27e6cf34d67aa1ff42b9d68350070707070707070707070707070707071a001000005820090909090909
+    090909090909090909090909090909090909090909090909090982181f8350070707070707070707070707070707071a00011170581e01
+    0101010101010101010101010101010101010101010101010101010101821820848201838382021a499602d21a6553f1001a000111701a
+    6553f1325069148f0f27e6cf34d67aa1ff42b9d68350070707070707070707070707070707071a00100000582009090909090909090909
+    090909090909090909090909090909090909090909098218218282008382021a499602d21a6553f1001a00011170028218228200820984
+    8201838382021a499602d21a6553f1001a000111701a6553f1325069148f0f27e6cf34d67aa1ff42b9d683500707070707070707070707
+    07070707071a00100000582009090909090909090909090909090909090909090909090909090909090909098218238401020304821828
+    82008082182882011b0000018bcfe5680082182882027073796e632e6578616d706c652e6f726782182882030182182882040482182882
+    05808218288206500303030303030303030303030303030382182882075003030303030303030303030303030303821828820850030303
+    0303030303030303030303030382182882095003030303030303030303030303030303821828820a00821828820b80821828820c500303
+    0303030303030303030303030303821828820d5003030303030303030303030303030303821828820e8250030303030303030303030303
+    030303035005050505050505050505050505050505821828820f8250030303030303030303030303030303035005050505050505050505
+    050505050505821828821019012c8218288211808218288212825003030303030303030303030303030303500505050505050505050505
+    05050505058218288213500303030303030303030303030303030382182982008082182982018082182982028302815003030303030303
+    03030303030303030380821829820350030303030303030303030303030303038218298204808218298205808218298207808383420102
+    58280303030303030303030303030303030303030303030303030303030303030303030303030303030300834104f60183410540028383
+    09088200824401010101183c830af682018241014102830bf682028482008382021a499602d21a6553f1001a0001117050070707070707
+    070707070707070707071b00000001000000001a000100001b0000018bcfe56be811
+    """
+]
+
+#endif

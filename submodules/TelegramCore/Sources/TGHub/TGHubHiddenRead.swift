@@ -847,7 +847,7 @@ private func tghubHeldReadMarks(ghost: PreferencesEntry?, exceptions: Preference
     return result
 }
 
-private func tghubCurrentHeldReadMarks(transaction: Transaction) -> TGHubReadMarks? {
+func tghubCurrentHeldReadMarks(transaction: Transaction) -> TGHubReadMarks? {
     return tghubHeldReadMarks(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account), marks: transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account))
 }
 

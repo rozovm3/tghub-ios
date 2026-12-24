@@ -16,6 +16,7 @@ import PresentationDataUtils
 import UrlWhitelist
 import OpenUserGeneratedUrl
 import DebugSettingsUI
+import SettingsUI
 import MessageWidget
 
 public struct ParsedSecureIdUrl {
@@ -361,6 +362,12 @@ private func makeTelegramUrl(_ path: String, queryItems: [URLQueryItem] = []) ->
 }
 
 func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, url: String, forceExternal: Bool, presentationData: PresentationData, navigationController: NavigationController?, dismissInput: @escaping () -> Void) {
+    // TGHub: an invitation to a Sync server opens a question inside the application.
+    if TGHubSyncInvitation.isInvitation(url) {
+        dismissInput()
+        tghubOpenSyncLink(context: context, url: url, navigationController: navigationController)
+        return
+    }
     // A login part hides the host a link opens (see `externalUrlWithLoginPart`). Every external link leaves through
     // here, whoever opens it, so here it is confirmed, unless a prompt that showed the real host was just accepted.
     if let loginPartUrl = externalUrlWithLoginPart(url), !consumeLoginPartConfirmation(loginPartUrl) {

@@ -64,7 +64,12 @@ extension SettingsScreen {
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         let accountContext = self.context.sharedContext.makeTempAccountContext(account: selectedAccount)
         let chatListController = accountContext.sharedContext.makeChatListController(context: accountContext, location: .chatList(groupId: EngineChatList.Group(.root)), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false, isSideList: false)
-        let items = settingsAccountMenuItems(context: accountContext, logout: { [weak self] in
+        let items = settingsAccountMenuItems(context: accountContext, changeOrder: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.push(tghubAccountOrderController(context: self.context))
+        }, logout: { [weak self] in
             self?.logoutAccount(id: id)
         })
         let contextController = makeContextController(presentationData: presentationData, source: .controller(ProfilePreviewContentSource(controller: chatListController, sourceView: sourceView)), items: items |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
@@ -227,7 +232,7 @@ extension SettingsScreen {
 }
 
 /// Today's account menu items (`accountContextMenuItems`).
-private func settingsAccountMenuItems(context: AccountContext, logout: @escaping () -> Void) -> Signal<[ContextMenuItem], NoError> {
+private func settingsAccountMenuItems(context: AccountContext, changeOrder: @escaping () -> Void, logout: @escaping () -> Void) -> Signal<[ContextMenuItem], NoError> {
     let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
     return context.engine.messages.unreadChatListPeerIds(groupId: .root, filterPredicate: nil)
     |> map { unreadChatListPeerIds -> [ContextMenuItem] in
@@ -240,6 +245,7 @@ private func settingsAccountMenuItems(context: AccountContext, logout: @escaping
                 })
             })))
         }
+        items.append(tghubAccountOrderContextMenuItem(strings: strings, open: changeOrder)) // TGHub
         items.append(.action(ContextMenuActionItem(text: strings.Settings_Context_Logout, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Logout"), color: theme.contextMenu.destructiveColor) }, action: { _, f in
             logout()
             f(.default)

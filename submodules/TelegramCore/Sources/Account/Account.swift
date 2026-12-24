@@ -1294,6 +1294,8 @@ public class Account {
     public private(set) var tghubGhostMode: TGHubGhostModeContext!
     /// TGHub: the history of deleted and edited messages (TGHub/TGHubMessageHistory.swift).
     public private(set) var tghubMessageHistory: TGHubMessageHistoryContext!
+    /// TGHub Sync (TGHub/Sync/TGHubSyncContext.swift); nil in the extensions.
+    public private(set) var tghubSync: TGHubSyncContext?
     private var notificationAutolockReportManager: NotificationAutolockReportManager!
     fileprivate let managedContactsDisposable = MetaDisposable()
     fileprivate let managedStickerPacksDisposable = MetaDisposable()
@@ -1710,6 +1712,9 @@ public class Account {
         self.restartConfigurationUpdates()
         
         self.automaticCacheEvictionContext = AutomaticCacheEvictionContext(postbox: postbox, accountManager: accountManager)
+        if !supplementary && !Bundle.main.bundlePath.hasSuffix(".appex") {
+            self.tghubSync = TGHubSyncContext(account: self, accountManager: accountManager)
+        }
         
         /*#if DEBUG
         self.managedOperationsDisposable.add(debugFetchAllStickers(account: self).start(completed: {
@@ -1849,6 +1854,8 @@ public func setupAccount(_ account: Account, fetchCachedResourceRepresentation: 
                 return result
             } else if let result = fetchResource(account: strongAccount, resource: resource, intervals: intervals, parameters: parameters) {
                 return result
+            } else if let resource = resource as? LocalFileMediaResource, let tghubSync = strongAccount.tghubSync {
+                return tghubSync.fetch(resource)
             } else {
                 return .never()
             }

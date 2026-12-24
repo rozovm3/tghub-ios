@@ -173,6 +173,7 @@ func deleteMessagesInteractively(transaction: Transaction, stateManager: Account
         }
     }
     // TGHub: the user's own deletion is not kept by the deleted message history.
+    tghubSyncWillDelete(transaction: transaction, ids: messageIds.map(\.messageId))
     transaction.tghubSetIgnoringMessageChanges(true)
     _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: messageIds.map(\.messageId))
     transaction.tghubSetIgnoringMessageChanges(false)
@@ -195,6 +196,7 @@ func _internal_clearHistoryInRangeInteractively(postbox: Postbox, peerId: PeerId
             cloudChatAddClearHistoryOperation(transaction: transaction, peerId: peerId, threadId: threadId, explicitTopMessageId: nil, minTimestamp: minTimestamp, maxTimestamp: maxTimestamp, type: CloudChatClearHistoryType(type))
             if type == .scheduledMessages {
             } else {
+                tghubSyncWillDelete(transaction: transaction, peerId: peerId, where: { $0.timestamp >= minTimestamp && $0.timestamp <= maxTimestamp && (threadId == nil || $0.threadId == threadId) })
                 _internal_clearHistoryInRange(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: threadId, minTimestamp: minTimestamp, maxTimestamp: maxTimestamp, namespaces: .not(Namespaces.Message.allNonRegular))
             }
         } else if peerId.namespace == Namespaces.Peer.SecretChat {
@@ -239,6 +241,11 @@ func _internal_clearHistoryInteractively(postbox: Postbox, peerId: PeerId, threa
                     topIndex = topMessage.index
                 }
             
+                if let threadId {
+                    tghubSyncWillDelete(transaction: transaction, peerId: peerId, where: { $0.threadId == threadId })
+                } else {
+                    tghubSyncWillClear(transaction: transaction, peerId: peerId)
+                }
                 _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular))
                 if threadId == nil, let topIndex = topIndex, topIndex.id.id >= 1 {
                     // The whole cleared range is recorded as recently deleted, as `removeMessagesInRange` records one

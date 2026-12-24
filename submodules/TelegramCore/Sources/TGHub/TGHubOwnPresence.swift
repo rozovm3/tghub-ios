@@ -95,9 +95,9 @@ extension TGHubGhostModeContext {
         |> map { view -> UserPresenceStatus? in
             return view.values[TGHubOwnPresenceKeys.account]?.get(TGHubOwnPresenceEntry.self)?.status
         }
-        return combineLatest(self.settings(), stored)
-        |> map { settings, status -> TelegramUserPresence? in
-            guard settings.dontSendOnline else {
+        return combineLatest(self.settings(), stored, self.holdsOnline.get())
+        |> map { settings, status, isHeld -> TelegramUserPresence? in
+            guard settings.dontSendOnline || isHeld else {
                 return nil
             }
             return TelegramUserPresence(status: status ?? .recently(isHidden: false), lastActivity: 0)

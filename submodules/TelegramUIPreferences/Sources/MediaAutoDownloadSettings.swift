@@ -568,6 +568,10 @@ public func shouldDownloadMediaAutomatically(settings: MediaAutoDownloadSettings
     if isAd {
         return true
     }
+    // TGHub: what is on the Sync server has a setting of its own.
+    if let media, tghubIsSyncMedia(media) {
+        return false
+    }
     if (networkType == .cellular && !settings.cellular.enabled) || (networkType == .wifi && !settings.wifi.enabled) {
         return false
     }

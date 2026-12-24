@@ -21,7 +21,7 @@ func tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: ChatPresen
     let strings = TGHubStrings(languageCode: chatPresentationInterfaceState.strings.baseLanguageCode)
     var actions: [ContextMenuItem] = []
 
-    if !message.text.isEmpty && !chatPresentationInterfaceState.copyProtectionEnabled && !message.isCopyProtected() {
+    if !message.text.isEmpty && !chatPresentationInterfaceState.copyProtectionEnabled && message.tghubAllowsCopyingText {
         actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
         }, action: { _, f in
@@ -47,8 +47,12 @@ func tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: ChatPresen
     actions.append(.action(ContextMenuActionItem(text: strings.deleteHere, textColor: .destructive, icon: { theme in
         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
     }, action: { _, f in
-        let _ = context.account.tghubMessageHistory.removeCopies([message.id]).startStandalone()
         f(.default)
+        tghubAskErasing(context: context, text: nil, answer: strings.deleteHere, present: { c in
+            context.sharedContext.presentGlobalController(c, nil)
+        }, action: { erasing in
+            let _ = context.account.tghubMessageHistory.removeCopies([message.id], erasing: erasing).startStandalone()
+        })
     })))
 
     return .single(ContextController.Items(content: .list(actions)))

@@ -125,11 +125,16 @@ public func tghubEditHistoryController(context: AccountContext, message: EngineM
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         presentImpl?(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_MessageCopied), elevatedLayout: false, action: { _ in return false }))
     }, delete: { index in
-        let _ = context.account.tghubMessageHistory.removeVersion(of: message, index: index).startStandalone(completed: {
-            Queue.mainQueue().async {
-                refreshCount += 1
-                refresh.set(refreshCount)
-            }
+        let strings = tghubSyncStrings(context)
+        tghubAskErasing(context: context, text: nil, answer: strings.deleteVersion, present: { c in
+            presentImpl?(c)
+        }, action: { erasing in
+            let _ = context.account.tghubMessageHistory.removeVersion(of: message, index: index, erasing: erasing).startStandalone(completed: {
+                Queue.mainQueue().async {
+                    refreshCount += 1
+                    refresh.set(refreshCount)
+                }
+            })
         })
     })
     let signal = combineLatest(queue: .mainQueue(),

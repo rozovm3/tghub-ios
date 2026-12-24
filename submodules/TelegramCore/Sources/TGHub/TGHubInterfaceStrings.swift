@@ -75,6 +75,11 @@ public extension TGHubStrings {
     var translateToAppLanguage: String { return self.pick("Язык приложения", "App language") }
     var translationSettings: String { return self.pick("Настройки перевода", "Translation settings") }
 
+    // Behavior ▸ Accounts, and the menu of an account in the settings
+    var sectionAccounts: String { return self.pick("Аккаунты", "Accounts") }
+    var accountOrder: String { return self.pick("Порядок аккаунтов", "Account Order") }
+    var changeAccountOrder: String { return self.pick("Изменить порядок", "Change Order") }
+
     // The "Details" window of a message
     var detailsMessageId: String { return self.pick("ID сообщения", "Message ID") }
     var detailsSent: String { return self.pick("Отправлено", "Sent") }

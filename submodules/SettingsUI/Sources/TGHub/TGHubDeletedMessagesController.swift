@@ -160,15 +160,14 @@ public func tghubDeletedMessagesController(context: AccountContext, peerId: Engi
     }, clear: {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
-        presentControllerImpl?(textAlertController(context: context, title: nil, text: strings.clearDeletedConfirmation, actions: [
-            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
-            TextAlertAction(type: .destructiveAction, title: strings.clearDeleted, action: {
-                let _ = (messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases), includingVersions: false)
-                |> deliverOnMainQueue).start(completed: {
-                    reload()
-                })
+        tghubAskErasing(context: context, text: strings.clearDeletedConfirmation, answer: strings.clearDeleted, present: { c in
+            presentControllerImpl?(c)
+        }, action: { erasing in
+            let _ = (messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases), includingVersions: false, erasing: erasing)
+            |> deliverOnMainQueue).start(completed: {
+                reload()
             })
-        ]))
+        })
     })
 
     let signal = combineLatest(queue: .mainQueue(),
@@ -298,12 +297,9 @@ public func tghubPeerContextMenuItem(context: AccountContext, peerId: EnginePeer
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.contextMenu.destructiveColor)
             }, action: { _, f in
                 f(.dismissWithoutContent)
-                present(textAlertController(context: context, title: nil, text: strings.clearDeletedConfirmation, actions: [
-                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
-                    TextAlertAction(type: .destructiveAction, title: strings.clearDeleted, action: {
-                        let _ = messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases), includingVersions: false).start()
-                    })
-                ]))
+                tghubAskErasing(context: context, text: strings.clearDeletedConfirmation, answer: strings.clearDeleted, present: present, action: { erasing in
+                    let _ = messageHistory.clear(peerIds: [peerId], kinds: Set(TGHubSavedKind.allCases), includingVersions: false, erasing: erasing).start()
+                })
             })))
             return ContextController.Items(content: .list(subItems))
         }

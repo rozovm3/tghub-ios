@@ -128,6 +128,7 @@ func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
     guard let ghostMode = account.tghubGhostMode else {
         return
     }
+    ghostMode.releaseActions()
     let _ = account.postbox.transaction({ transaction -> Void in
         var done = Set<String>()
         for messageId in messageIds {
@@ -153,7 +154,11 @@ func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
 
 /// After messages were stored for sending: "Go offline automatically" once the first of them is delivered.
 func tghubAfterSend(account: Account, peerId: PeerId) {
-    guard let ghostMode = account.tghubGhostMode, ghostMode.current.sendOfflineAfterOnline else {
+    guard let ghostMode = account.tghubGhostMode else {
+        return
+    }
+    ghostMode.releaseActions()
+    guard ghostMode.current.sendOfflineAfterOnline else {
         return
     }
     let _ = (account.pendingMessageManager.deliveredMessageEvents(peerId: peerId)

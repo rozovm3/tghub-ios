@@ -10,7 +10,7 @@ import AccountContext
 import AppBundle
 import ContextUI
 
-// TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode and Message saving,
+// TGHub: Settings ▸ TGHub, our own settings in one place (as AyuGram keeps its own): Ghost Mode, Message saving and Sync,
 // each account's own, then Appearance and Behavior, one value for the whole app.
 
 public let tghubSettingsIcon: UIImage? = {
@@ -45,12 +45,13 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
     enum Screen: Int32 {
         case ghostMode
         case messageHistory
+        case sync
         case appearance
         case behavior
 
         var section: TGHubSettingsSection {
             switch self {
-            case .ghostMode, .messageHistory:
+            case .ghostMode, .messageHistory, .sync:
                 return .account
             case .appearance, .behavior:
                 return .shared
@@ -63,6 +64,8 @@ private enum TGHubSettingsEntry: ItemListNodeEntry {
                 return tghubGhostModeSettingsIcon
             case .messageHistory:
                 return tghubMessageHistorySettingsIcon
+            case .sync:
+                return tghubSyncSettingsIcon
             case .appearance:
                 return tghubAppearanceSettingsIcon
             case .behavior:
@@ -135,6 +138,8 @@ public func tghubSettingsController(context: AccountContext) -> ViewController {
             pushControllerImpl?(tghubGhostModeController(context: context))
         case .messageHistory:
             pushControllerImpl?(tghubMessageHistoryController(context: context))
+        case .sync:
+            pushControllerImpl?(tghubSyncController(context: context))
         case .appearance:
             pushControllerImpl?(tghubAppearanceController(context: context))
         case .behavior:
@@ -155,6 +160,9 @@ public func tghubSettingsController(context: AccountContext) -> ViewController {
         var entries: [TGHubSettingsEntry] = []
         entries.append(.screen(.ghostMode, title: strings.ghostMode, label: "\(options.filter({ settings.value($0) }).count)/\(options.count)"))
         entries.append(.screen(.messageHistory, title: strings.messageHistory, label: ""))
+        if context.account.tghubSync != nil {
+            entries.append(.screen(.sync, title: strings.sync, label: ""))
+        }
         entries.append(.footer(.account, strings.accountSettingsFooter))
         entries.append(.screen(.appearance, title: strings.interfaceAppearance, label: ""))
         entries.append(.screen(.behavior, title: strings.interfaceBehavior, label: ""))
@@ -184,9 +192,7 @@ public func tghubGhostModeContextMenuItem(context: AccountContext) -> ContextMen
     return .action(ContextMenuActionItem(text: isActive ? strings.turnGhostModeOff : strings.turnGhostModeOn, icon: { theme in
         return generateTintedImage(image: UIImage(bundleImageName: isActive ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor)
     }, action: { _, f in
-        let _ = ghostMode.updateSettings({ settings in
-            return settings.withGhostMode(!isActive)
-        }).start()
         f(.default)
+        tghubSetGhostMode(context: context, option: nil, value: !isActive)
     }))
 }

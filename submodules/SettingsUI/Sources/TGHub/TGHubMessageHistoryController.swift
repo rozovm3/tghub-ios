@@ -395,7 +395,7 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
     }
 }
 
-private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMessageHistorySettings, expanded: Set<TGHubExpandable>) -> [TGHubMessageHistoryEntry] {
+private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMessageHistorySettings, expanded: Set<TGHubExpandable>, isSynced: Bool) -> [TGHubMessageHistoryEntry] {
     let chatKinds: (Set<String>) -> [(String, String, Bool)] = { selected in
         return TGHubChatKind.allCases.map { ($0.rawValue, $0.title(strings), selected.contains($0.rawValue)) }
     }
@@ -406,7 +406,7 @@ private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMe
     entries.append(.bots(strings.saveInBots, settings.saveInBots))
     entries.append(.formatting(strings.saveFormatting, settings.saveFormatting))
     entries.append(.reactions(strings.saveReactions, settings.saveReactions))
-    entries.append(.footer(strings.messageHistoryFooter))
+    entries.append(.footer(isSynced ? strings.messageHistorySyncFooter : strings.messageHistoryFooter))
     entries.append(.appearanceHeader(strings.appearance.uppercased()))
     entries.append(.useIcons(strings.useIcons, settings.useIcons))
     // The text marks are used while the icons are off (as AyuGram Desktop).
@@ -471,18 +471,30 @@ public func tghubMessageHistoryController(context: AccountContext) -> ViewContro
         pushControllerImpl?(tghubMessageHistoryStorageController(context: context))
     })
 
+    let isSynced: Signal<Bool, NoError>
+    if let sync = context.account.tghubSync {
+        isSynced = sync.state
+        |> map { state -> Bool in
+            return state.connection == .connected
+        }
+        |> distinctUntilChanged
+    } else {
+        isSynced = .single(false)
+    }
+
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         messageHistory.settings(),
-        expanded.get()
+        expanded.get(),
+        isSynced
     )
-    |> map { presentationData, settings, expanded -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings, expanded, isSynced -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
         presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(strings.messageHistory), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubMessageHistoryEntries(strings: strings, settings: settings, expanded: expanded), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubMessageHistoryEntries(strings: strings, settings: settings, expanded: expanded, isSynced: isSynced), style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
 

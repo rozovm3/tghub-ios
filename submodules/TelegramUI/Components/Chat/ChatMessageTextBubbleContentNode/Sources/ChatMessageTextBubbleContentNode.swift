@@ -510,6 +510,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                         }
                     }
                     
+                    // TGHub: an invitation to TGHub Sync is a link; a sponsored message is shown as it is
+                    if item.message.adAttribute == nil {
+                        entities = tghubSyncLinkEntities(rawText, entities: entities)
+                    }
+                    
                     if !item.associatedData.hasBots {
                         messageEntities = messageEntities?.filter { $0.type != .BotCommand }
                         entities = entities?.filter { $0.type != .BotCommand }

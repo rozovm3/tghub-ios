@@ -252,15 +252,14 @@ public func tghubMessageHistoryStorageController(context: AccountContext, peerId
         }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
-        presentControllerImpl?(textAlertController(context: context, title: nil, text: strings.clearConfirmation(title), actions: [
-            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
-            TextAlertAction(type: .destructiveAction, title: strings.clearSelected, action: {
-                let _ = (messageHistory.clear(peerIds: peerId.map { [$0] }, kinds: selected)
-                |> deliverOnMainQueue).start(completed: {
-                    reload()
-                })
+        tghubAskErasing(context: context, text: strings.clearConfirmation(title), answer: strings.clearSelected, present: { c in
+            presentControllerImpl?(c)
+        }, action: { erasing in
+            let _ = (messageHistory.clear(peerIds: peerId.map { [$0] }, kinds: selected, erasing: erasing)
+            |> deliverOnMainQueue).start(completed: {
+                reload()
             })
-        ]))
+        })
     })
 
     let signal = combineLatest(queue: .mainQueue(),

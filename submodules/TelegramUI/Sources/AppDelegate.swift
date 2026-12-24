@@ -1648,8 +1648,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 if let context = context {
                     let presentationData = context.context.sharedContext.currentPresentationData.with { $0 }
                     
+                    // TGHub: no `take(1)`, as the order of the accounts can change: `switchAccount` takes the first one too.
                     return activeAccountsAndPeers(context: context.context)
-                    |> take(1)
                     |> map { primaryAndAccounts -> (AccountContext, EnginePeer, Int32)? in
                         return primaryAndAccounts.1.first
                     }

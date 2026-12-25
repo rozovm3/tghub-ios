@@ -12,6 +12,9 @@ import ActivityIndicatorComponent
 
 private let titleFont = Font.medium(17.0)
 private let boldTitleFont = Font.semibold(17.0)
+// TGHub: for a title that does not fit into one line.
+private let longTitleFont = Font.medium(14.0)
+private let longBoldTitleFont = Font.semibold(14.0)
 
 final class AlertActionComponent: Component {
     typealias EnvironmentType = AlertComponentEnvironment
@@ -152,12 +155,18 @@ final class AlertActionComponent: Component {
             self.accessibilityTraits = self.isEnabled ? .button : [.button, .notEnabled]
             
             let titlePadding: CGFloat = 16.0
+            // TGHub: a title wider than the button goes on in a second line, in smaller letters, instead of being cut off.
+            var isLongTitle = false
+            if !component.title.contains("$"), ceil(attributedString.size().width) > availableSize.width - titlePadding * 2.0 {
+                isLongTitle = true
+                attributedString.addAttribute(.font, value: component.theme.font == .bold ? longBoldTitleFont : longTitleFont, range: NSRange(location: 0, length: attributedString.length))
+            }
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(attributedString),
                     horizontalAlignment: .center,
-                    maximumNumberOfLines: 1
+                    maximumNumberOfLines: isLongTitle ? 2 : 1
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - titlePadding * 2.0, height: availableSize.height)

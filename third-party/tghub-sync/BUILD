@@ -5,7 +5,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_static_library")
 # the iOS, Android and Desktop clients share. Built from source here, without MODULE.bazel: tghub/build.py pins
 # MODULE.bazel and MODULE.bazel.lock to the official files, and a new crate repository would change both.
 #
-# The core is commit ae4b3e4d4ae37ce22a95740051f590a56611da2f of that repository.
+# The core is commit 521b7ab4b043051417fef834c27138b1377eee79 of that repository.
 #
 # - tghub-sync-core/: Cargo.toml, LICENSE, core/ and ffi/ of the core, unchanged but without the files of its tests
 #   (`#[cfg(test)]`). The app calls its C API, ffi/include/tghub_sync.h, through the TGHubSyncCore module.

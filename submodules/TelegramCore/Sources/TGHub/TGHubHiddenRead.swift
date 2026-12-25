@@ -144,8 +144,10 @@ public struct TGHubHiddenReadPeer: Equatable {
     public let hiddenMentionCount: Int32
     public let reactionCount: Int32
     public let hiddenReactionCount: Int32
+    /// A forum's: how many of the unread topics its row counts show as read. Nil for a chat, whose row counts messages.
+    public let hiddenTopicCount: Int32?
 
-    init(mark: Int32, maxIncomingReadId: Int32, serverCount: Int32, hiddenCount: Int32, groupId: PeerGroupId?, summaryTags: PeerSummaryCounterTags, isRemovedFromTotalUnreadCount: Bool, visibleUnreadCount: Int32? = nil, mentionCount: Int32 = 0, hiddenMentionCount: Int32 = 0, reactionCount: Int32 = 0, hiddenReactionCount: Int32 = 0) {
+    init(mark: Int32, maxIncomingReadId: Int32, serverCount: Int32, hiddenCount: Int32, groupId: PeerGroupId?, summaryTags: PeerSummaryCounterTags, isRemovedFromTotalUnreadCount: Bool, visibleUnreadCount: Int32? = nil, mentionCount: Int32 = 0, hiddenMentionCount: Int32 = 0, reactionCount: Int32 = 0, hiddenReactionCount: Int32 = 0, hiddenTopicCount: Int32? = nil) {
         self.mark = mark
         self.maxIncomingReadId = maxIncomingReadId
         self.serverCount = serverCount
@@ -158,6 +160,12 @@ public struct TGHubHiddenReadPeer: Equatable {
         self.hiddenMentionCount = hiddenMentionCount
         self.reactionCount = reactionCount
         self.hiddenReactionCount = hiddenReactionCount
+        self.hiddenTopicCount = hiddenTopicCount
+    }
+
+    /// How much the count of the chat's row loses: messages, for a forum topics.
+    fileprivate var hiddenRowCount: Int32 {
+        return self.hiddenTopicCount ?? self.hiddenCount
     }
 
     /// Everything unread is at or below the mark: the chat shows as read.
@@ -178,7 +186,7 @@ public struct TGHubHiddenReadPeer: Equatable {
     /// `combinedState` as the UI shows it: read up to the mark. Nil when nothing changes (the server read reached the
     /// mark, the chat is marked unread by hand, nothing is unread).
     func apply(_ combinedState: CombinedPeerReadState) -> CombinedPeerReadState? {
-        return tghubApplyHiddenRead(combinedState, mark: self.mark, hiddenCount: { _ in self.hiddenCount })
+        return tghubApplyHiddenRead(combinedState, mark: self.mark, hiddenCount: { _ in self.hiddenRowCount })
     }
 }
 
@@ -262,7 +270,7 @@ public struct TGHubHiddenReadState: Equatable {
         guard let peer = self.peers[peerId] else {
             return count
         }
-        return max(0, count - Int(peer.hiddenCount))
+        return max(0, count - Int(peer.hiddenRowCount))
     }
 
     /// A chat's unread count as the UI shows it.
@@ -270,7 +278,24 @@ public struct TGHubHiddenReadState: Equatable {
         guard let peer = self.peers[peerId] else {
             return count
         }
-        return max(0, count - peer.hiddenCount)
+        return max(0, count - peer.hiddenRowCount)
+    }
+
+    /// The unread badges of chats (the count, whether the chat is muted) as the UI shows them: none when nothing is left.
+    public func unreadBadges(_ badges: [PeerId: (Int32, Bool)]) -> [PeerId: (Int32, Bool)] {
+        if self.peers.isEmpty {
+            return badges
+        }
+        var result = badges
+        for (peerId, badge) in badges where badge.0 > 0 {
+            let count: Int32 = self.unreadCount(peerId: peerId, count: badge.0)
+            if count > 0 {
+                result[peerId] = (count, badge.1)
+            } else {
+                result.removeValue(forKey: peerId)
+            }
+        }
+        return result
     }
 
     /// A topic's or comment thread's unread count as the UI shows it: not more than what lies after the mark.
@@ -789,10 +814,19 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
         }
         var unreadTopicCount = 0
         var visibleTopicCount = 0
+        // The row's count has the muted topics too.
+        var hiddenTopicCount: Int32 = 0
         for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: 20) {
-            if item.info.summary.totalUnreadCount > 0 && item.info.summary.mutedUntil == nil {
+            guard item.info.summary.totalUnreadCount > 0 else {
+                continue
+            }
+            let isHidden = threads[TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)]?.isFullyHidden == true
+            if isHidden {
+                hiddenTopicCount += 1
+            }
+            if item.info.summary.mutedUntil == nil {
                 unreadTopicCount += 1
-                if threads[TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)]?.isFullyHidden != true {
+                if !isHidden {
                     visibleTopicCount += 1
                 }
             }
@@ -807,7 +841,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
         }
         let mentions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .mention, isHidden: isHidden)
         let reactions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .reaction, isHidden: isHidden)
-        if !isFullyHidden && mentions.hidden == 0 && reactions.hidden == 0 {
+        if hiddenTopicCount == 0 && mentions.hidden == 0 && reactions.hidden == 0 {
             continue
         }
         var peerMark: Int32 = 0
@@ -825,7 +859,8 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
             mentionCount: mentions.count,
             hiddenMentionCount: mentions.hidden,
             reactionCount: reactions.count,
-            hiddenReactionCount: reactions.hidden
+            hiddenReactionCount: reactions.hidden,
+            hiddenTopicCount: hiddenTopicCount
         )
     }
     return TGHubHiddenReadState(peers: peers, threads: threads, commentMarks: commentMarks)
@@ -905,14 +940,19 @@ func tghubFirstVisibleCounterMember(transaction: Transaction, key: MessageCounte
     return .allHidden
 }
 
+/// What the UI hides, counted inside a transaction: for the extensions (the widget), which have no running account.
+public func tghubHiddenRead(postbox: Postbox, transaction: Transaction) -> TGHubHiddenReadState {
+    guard let marks = tghubHeldReadMarks(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account), marks: transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)) else {
+        return .empty
+    }
+    return tghubComputeHiddenRead(transaction: transaction, marks: marks, seedConfiguration: postbox.seedConfiguration)
+}
+
 /// A chat list group's totals without what "Hide read on my side" hides, read inside a transaction: for the
 /// notification service's app badge, which has no running account.
 public func tghubVisibleTotalUnreadState(postbox: Postbox, transaction: Transaction, groupId: PeerGroupId) -> ChatListTotalUnreadState {
     let state = transaction.getTotalUnreadState(groupId: groupId)
-    guard let marks = tghubHeldReadMarks(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account), marks: transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)) else {
-        return state
-    }
-    return tghubComputeHiddenRead(transaction: transaction, marks: marks, seedConfiguration: postbox.seedConfiguration).totalUnreadState(state, groupId: groupId)
+    return tghubHiddenRead(postbox: postbox, transaction: transaction).totalUnreadState(state, groupId: groupId)
 }
 
 /// Raises a mark inside a transaction and drops the marks the server's own read has reached.

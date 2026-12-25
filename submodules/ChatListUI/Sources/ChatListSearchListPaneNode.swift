@@ -2778,6 +2778,11 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
                 let _ = previousRecentlySearchedPeersState.swap(nil)
             }
+            // TGHub Ghost Mode v1.1: the badges without what "Hide read on my side" hides.
+            let tghubFoundLocalPeers = combineLatest(foundLocalPeers, context.account.tghubGhostMode.readMarks.hiddenRead)
+            |> map { found, tghubHiddenRead -> (peers: [EngineRenderedPeer], unread: [EnginePeer.Id: (Int32, Bool)], recentlySearchedPeerIds: Set<EnginePeer.Id>) in
+                return (peers: found.peers, unread: tghubHiddenRead.unreadBadges(found.unread), recentlySearchedPeerIds: found.recentlySearchedPeerIds)
+            }
 
             let foundRemotePeers: Signal<([FoundPeer], [FoundPeer], [AdPeer], Bool), NoError>
             let currentRemotePeersValue: ([FoundPeer], [FoundPeer], [AdPeer]) = currentRemotePeers.with { $0 } ?? ([], [], [])
@@ -3104,7 +3109,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             return combineLatest(
                 accountPeer,
-                foundLocalPeers,
+                tghubFoundLocalPeers,
                 foundRemotePeers,
                 foundRemoteMessages,
                 foundPublicMessages,
@@ -4390,7 +4395,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     }
                 }
 
-                return context.engine.data.subscribe(
+                let recentData = context.engine.data.subscribe(
                     EngineDataMap(
                         allChannelIds.map { peerId -> TelegramEngine.EngineData.Item.Peer.Peer in
                             return TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
@@ -4423,7 +4428,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     ),
                     TelegramEngine.EngineData.Item.NotificationSettings.Global()
                 )
-                |> map { peers, notificationSettings, unreadCounts, storyStats, readCounters, participantCounts, globalNotificationSettings -> RecentItems in
+                // TGHub Ghost Mode v1.1: the counts without what "Hide read on my side" hides.
+                return combineLatest(recentData, context.account.tghubGhostMode.readMarks.hiddenRead)
+                |> map { recentData, tghubHiddenRead -> RecentItems in
+                    let (peers, notificationSettings, _, storyStats, readCounters, participantCounts, globalNotificationSettings) = recentData
                     /*#if DEBUG
                     var localChannels = localChannels
                     localChannels.peerIds = []
@@ -4456,7 +4464,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         }
                         var unreadCount: Int32 = 0
                         if let value = readCounters[peer.id] {
-                            unreadCount = value.count
+                            unreadCount = tghubHiddenRead.unreadCount(peerId: peer.id, count: value.count)
                         }
                         result.append(.peer(
                             index: result.count,
@@ -4572,7 +4580,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     }
                 }
 
-                return context.engine.data.subscribe(
+                let recentData = context.engine.data.subscribe(
                     EngineDataMap(
                         allAppIds.map { peerId -> TelegramEngine.EngineData.Item.Peer.Peer in
                             return TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
@@ -4600,7 +4608,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     ),
                     TelegramEngine.EngineData.Item.NotificationSettings.Global()
                 )
-                |> map { peers, notificationSettings, unreadCounts, storyStats, readCounters, globalNotificationSettings -> RecentItems in
+                // TGHub Ghost Mode v1.1: the counts without what "Hide read on my side" hides.
+                return combineLatest(recentData, context.account.tghubGhostMode.readMarks.hiddenRead)
+                |> map { recentData, tghubHiddenRead -> RecentItems in
+                    let (peers, notificationSettings, _, storyStats, readCounters, globalNotificationSettings) = recentData
                     var result: [ChatListRecentEntry] = []
                     var existingIds = Set<PeerId>()
 
@@ -4620,7 +4631,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         }
                         var unreadCount: Int32 = 0
                         if let value = readCounters[peer.id] {
-                            unreadCount = value.count
+                            unreadCount = tghubHiddenRead.unreadCount(peerId: peer.id, count: value.count)
                         }
                         result.append(.peer(
                             index: result.count,

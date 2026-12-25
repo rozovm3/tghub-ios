@@ -1298,8 +1298,23 @@ public extension TelegramEngine {
             guard let position = position._asPosition() else {
                 return .single(nil)
             }
+            let tghubReadMarks = self.account.tghubGhostMode.readMarks
             return self.account.postbox.transaction { transaction -> EngineChatList.Item.Index? in
-                return transaction.getRelativeUnreadChatListIndex(filtered: filtered, position: position, groupId: groupId._asGroup()).flatMap(EngineChatList.Item.Index.chatList)
+                // TGHub Ghost Mode v1.1: past the chats that "Hide read on my side" shows as read.
+                let tghubHiddenRead = tghubReadMarks.currentHiddenRead
+                var position = position
+                while let index = transaction.getRelativeUnreadChatListIndex(filtered: filtered, position: position, groupId: groupId._asGroup()) {
+                    if !tghubHiddenRead.isFullyHidden(peerId: index.messageIndex.id.peerId) {
+                        return .chatList(index)
+                    }
+                    switch position {
+                    case .earlier:
+                        position = .earlier(than: index)
+                    case .later:
+                        position = .later(than: index)
+                    }
+                }
+                return nil
             }
         }
         

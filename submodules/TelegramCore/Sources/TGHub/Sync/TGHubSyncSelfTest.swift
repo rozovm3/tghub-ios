@@ -36,6 +36,7 @@ private final class TGHubSyncSelfTest {
         self.checkOwnEdits()
         self.checkSeenMarks()
         self.checkShownFirst()
+        self.checkHiddenBadges()
         self.checkAccountOrder()
         self.checkLinks()
         self.checkMoving()
@@ -437,6 +438,26 @@ private final class TGHubSyncSelfTest {
         self.check("other text", tghubSyncIsOtherText(content, than: "ab") && tghubSyncIsOtherText(content, than: ""))
         content.described = "b"
         self.check("described", !tghubSyncIsOtherText(content, than: tghubSyncShownText(content)) && !tghubSyncIsOtherText(content, than: "a\n\nc") && tghubSyncIsOtherText(content, than: "ab"))
+    }
+
+    /// The badges of chats whose reads Ghost Mode holds back: of a chat by messages, of a forum by topics.
+    private func checkHiddenBadges() {
+        let read = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1))
+        let partly = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(2))
+        let forum = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(3))
+        let other = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(4))
+        let tags = PeerSummaryCounterTags(rawValue: 0)
+        let hidden = TGHubHiddenReadState(peers: [
+            read: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 10, serverCount: 7, hiddenCount: 7, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false),
+            partly: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 10, serverCount: 7, hiddenCount: 5, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false),
+            forum: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 1, hiddenCount: 1, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, hiddenTopicCount: 3)
+        ])
+        let badges = hidden.unreadBadges([read: (7, false), partly: (7, true), forum: (3, false), other: (2, false)])
+        self.check("badge of a read chat", badges[read] == nil)
+        self.check("badge after the mark", badges[partly]?.0 == 2 && badges[partly]?.1 == true)
+        self.check("badge of a read forum", badges[forum] == nil)
+        self.check("badge of another chat", badges[other]?.0 == 2)
+        self.check("new message after the mark", hidden.unreadBadges([read: (8, false)])[read]?.0 == 1)
     }
 
     /// Which overwrites of a message of mine leave a previous version.

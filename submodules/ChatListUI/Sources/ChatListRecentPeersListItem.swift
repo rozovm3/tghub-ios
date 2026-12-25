@@ -143,7 +143,8 @@ class ChatListRecentPeersListItemNode: ListViewItemNode {
                             },
                             isPeerSelected: { _ in
                                 return false
-                            }
+                            },
+                            tghubHiddenRead: item.context.account.tghubGhostMode.readMarks.hiddenRead
                         )
                         strongSelf.ready.set(peersNode.isReady)
                         strongSelf.peersNode = peersNode

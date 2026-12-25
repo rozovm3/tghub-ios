@@ -483,9 +483,11 @@ private func communityChatPreviewSignal(context: AccountContext, peerId: EngineP
         context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.PeerReadCounters(id: peerId)),
         context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)),
         context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: peerId)),
-        context.engine.data.subscribe(TelegramEngine.EngineData.Item.NotificationSettings.Global())
+        context.engine.data.subscribe(TelegramEngine.EngineData.Item.NotificationSettings.Global()),
+        // TGHub Ghost Mode v1.1: the count without what "Hide read on my side" hides.
+        context.account.tghubGhostMode.readMarks.hiddenRead
     )
-    |> map { viewData, readCounters, peer, notificationSettings, globalNotificationSettings -> (EnginePeer.Id, CommunityChatPreviewData) in
+    |> map { viewData, readCounters, peer, notificationSettings, globalNotificationSettings, tghubHiddenRead -> (EnginePeer.Id, CommunityChatPreviewData) in
         let (view, _, _) = viewData
         var messages: [EngineMessage] = []
         for i in (0 ..< view.entries.count).reversed() {
@@ -514,7 +516,7 @@ private func communityChatPreviewSignal(context: AccountContext, peerId: EngineP
                 }
             }
         }
-        let effectiveReadCounters = EnginePeerReadCounters(state: readCounters._asReadCounters(), isMuted: isMuted)
+        let effectiveReadCounters = tghubHiddenRead.readCounters(peerId: peerId, EnginePeerReadCounters(state: readCounters._asReadCounters(), isMuted: isMuted))
 
         return (peerId, CommunityChatPreviewData(messages: messages, readCounters: effectiveReadCounters))
     }

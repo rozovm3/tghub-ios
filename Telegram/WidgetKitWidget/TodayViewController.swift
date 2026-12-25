@@ -138,6 +138,8 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
             
             var result: [ParsedPeer] = []
             let availableReplyColors = currentAvailableColorOptions(transaction: transaction, scope: .replies)
+            // TGHub Ghost Mode v1.1: the badges without what "Hide read on my side" hides.
+            let hiddenRead = tghubHiddenRead(postbox: postbox, transaction: transaction)
             
             for (peerId, _) in items {
                 guard let peer = transaction.getPeer(EnginePeer.Id(peerId)) else {
@@ -162,13 +164,14 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
                 
                 var badge: WidgetDataPeer.Badge?
                 
-                if let readState = transaction.getCombinedPeerReadState(peer.id), readState.count > 0 {
+                let unreadCount: Int32 = hiddenRead.isFullyHidden(peerId: peer.id) ? 0 : hiddenRead.unreadCount(peerId: peer.id, count: transaction.getCombinedPeerReadState(peer.id)?.count ?? 0)
+                if unreadCount > 0 {
                     var isMuted = false
                     if let notificationSettings = transaction.getPeerNotificationSettings(id: peer.id) as? TelegramPeerNotificationSettings {
                         isMuted = notificationSettings.isRemovedFromTotalUnreadCount(default: false)
                     }
                     badge = WidgetDataPeer.Badge(
-                        count: Int(readState.count),
+                        count: Int(unreadCount),
                         isMuted: isMuted
                     )
                 }

@@ -209,7 +209,8 @@ public final class ChatListSearchRecentPeersNode: ASDisplayNode {
         strings: PresentationStrings,
         peerSelected: @escaping (EnginePeer) -> Void, peerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void, isPeerSelected: @escaping (EnginePeer.Id) -> Bool, share: Bool = false,
         peerFilter: ((EnginePeer) -> Bool)? = nil,
-        displayUnreadBadges: Bool = true)
+        displayUnreadBadges: Bool = true,
+        tghubHiddenRead: Signal<TGHubHiddenReadState, NoError> = .single(.empty))
     {
         self.theme = theme
         self.strings = strings
@@ -308,11 +309,13 @@ public final class ChatListSearchRecentPeersNode: ASDisplayNode {
         
         let previous: Atomic<[ChatListSearchRecentPeersEntry]> = Atomic(value: [])
         let firstTime:Atomic<Bool> = Atomic(value: true)
-        peersDisposable.add((combineLatest(queue: .mainQueue(), recent, self.itemCustomWidthValuePromise.get(), self.themeAndStringsPromise.get()) |> deliverOnMainQueue).startStrict(next: { [weak self] peers, itemCustomWidth, themeAndStrings in
+        peersDisposable.add((combineLatest(queue: .mainQueue(), recent, self.itemCustomWidthValuePromise.get(), self.themeAndStringsPromise.get(), tghubHiddenRead) |> deliverOnMainQueue).startStrict(next: { [weak self] peers, itemCustomWidth, themeAndStrings, tghubHiddenRead in
             if let strongSelf = self {
+                // TGHub Ghost Mode v1.1: the badges without what "Hide read on my side" hides.
+                let unreadBadges = tghubHiddenRead.unreadBadges(peers.1)
                 var entries: [ChatListSearchRecentPeersEntry] = []
                 for peer in peers.0 {
-                    entries.append(ChatListSearchRecentPeersEntry(index: entries.count, peer: peer, presence: peers.2[peer.id], unreadBadge: displayUnreadBadges ? peers.1[peer.id] : nil, theme: themeAndStrings.0, strings: themeAndStrings.1, itemCustomWidth: itemCustomWidth))
+                    entries.append(ChatListSearchRecentPeersEntry(index: entries.count, peer: peer, presence: peers.2[peer.id], unreadBadge: displayUnreadBadges ? unreadBadges[peer.id] : nil, theme: themeAndStrings.0, strings: themeAndStrings.1, itemCustomWidth: itemCustomWidth))
                 }
                 
                 let animated = !firstTime.swap(false)

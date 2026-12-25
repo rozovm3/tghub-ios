@@ -669,7 +669,17 @@ public extension TelegramEngine {
         }
 
         public func recentlySearchedPeers() -> Signal<[RecentlySearchedPeer], NoError> {
-            return _internal_recentlySearchedPeers(postbox: self.account.postbox)
+            // TGHub Ghost Mode v1.1: the counts without what "Hide read on my side" hides.
+            return combineLatest(
+                _internal_recentlySearchedPeers(postbox: self.account.postbox),
+                self.account.tghubGhostMode.readMarks.hiddenRead
+            )
+            |> map { peers, tghubHiddenRead -> [RecentlySearchedPeer] in
+                return peers.map { item -> RecentlySearchedPeer in
+                    let unreadCount: Int32 = tghubHiddenRead.unreadCount(peerId: item.peer.peerId, count: item.unreadCount)
+                    return RecentlySearchedPeer(peer: item.peer, presence: item.presence, notificationSettings: item.notificationSettings, unreadCount: unreadCount, subpeerSummary: item.subpeerSummary)
+                }
+            }
         }
 
         public func removePeerChat(peerId: PeerId, reportChatSpam: Bool, deleteGloballyIfPossible: Bool = false) -> Signal<Void, NoError> {
@@ -1058,11 +1068,14 @@ public extension TelegramEngine {
 
         public func getNextUnreadChannel(peerId: PeerId, chatListFilterId: Int32?, getFilterPredicate: @escaping (ChatListFilterData) -> ChatListFilterPredicate) -> Signal<(peer: EnginePeer, unreadCount: Int, location: NextUnreadChannelLocation)?, NoError> {
             let startTime = CFAbsoluteTimeGetCurrent()
+            // TGHub Ghost Mode v1.1: not a channel that "Hide read on my side" shows as read, and its count without what is hidden.
+            let tghubReadMarks = self.account.tghubGhostMode.readMarks
             return self.account.postbox.transaction { transaction -> (peer: EnginePeer, unreadCount: Int, location: NextUnreadChannelLocation)? in
+                let tghubHiddenRead = tghubReadMarks.currentHiddenRead
                 func getForFilter(predicate: ChatListFilterPredicate?, isArchived: Bool) -> (peer: EnginePeer, unreadCount: Int)? {
                     let additionalFilter: (Peer) -> Bool = { peer in
                         if let channel = peer as? TelegramChannel, case .broadcast = channel.info {
-                            return true
+                            return !tghubHiddenRead.isFullyHidden(peerId: channel.id)
                         } else {
                             return false
                         }
@@ -1106,7 +1119,7 @@ public extension TelegramEngine {
 
                     if let peer = results.first?.0 {
                         let unreadCount: Int32 = transaction.getCombinedPeerReadState(peer.id)?.count ?? 0
-                        return (peer: peer, unreadCount: Int(unreadCount))
+                        return (peer: peer, unreadCount: tghubHiddenRead.unreadCount(peerId: peer.id, count: Int(unreadCount)))
                     } else {
                         return nil
                     }
@@ -1166,15 +1179,19 @@ public extension TelegramEngine {
         }
         
         public func getNextUnreadForumTopic(peerId: PeerId, topicId: Int32) -> Signal<(id: Int64, data: MessageHistoryThreadData)?, NoError> {
+            // TGHub Ghost Mode v1.1: the topics' counts without what "Hide read on my side" hides.
+            let tghubReadMarks = self.account.tghubGhostMode.readMarks
             return self.account.postbox.transaction { transaction -> (id: Int64, data: MessageHistoryThreadData)? in
+                let tghubHiddenRead = tghubReadMarks.currentHiddenRead
                 var unreadThreads: [(id: Int64, data: MessageHistoryThreadData, index: MessageIndex)] = []
                 for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: 100) {
                     if item.threadId == Int64(topicId) {
                         continue
                     }
-                    guard let data = item.info.data.get(MessageHistoryThreadData.self) else {
+                    guard var data = item.info.data.get(MessageHistoryThreadData.self) else {
                         continue
                     }
+                    data.incomingUnreadCount = tghubHiddenRead.unreadCount(peerId: peerId, threadId: item.threadId, count: data.incomingUnreadCount)
                     if data.incomingUnreadCount <= 0 {
                         continue
                     }

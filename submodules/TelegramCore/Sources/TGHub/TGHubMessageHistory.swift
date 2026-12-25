@@ -384,6 +384,24 @@ public extension Message {
     }
 }
 
+/// Whether an overwrite of a message of mine whose text, formatting or media differ is an edit: the server says so by the
+/// date of the edit. Without one it is the message as the server has stored it (links it has marked, a file with its new
+/// id). An edit made here is written with its answer and once more with the updates: the second time nothing differs.
+func tghubIsOwnEdit(previousText: String, previousAttributes: [MessageAttribute], text: String, attributes: [MessageAttribute]) -> Bool {
+    func date(_ attributes: [MessageAttribute]) -> Int32? {
+        for attribute in attributes {
+            if let attribute = attribute as? EditedMessageAttribute, !attribute.isHidden {
+                return attribute.date
+            }
+        }
+        return nil
+    }
+    guard let edited = date(attributes) else {
+        return false
+    }
+    return edited != date(previousAttributes) || previousText != text
+}
+
 /// When a message was written as it is: its edit date, also where the "edited" mark is hidden, or its own date. With TGHub
 /// Sync it is a part of the version's name and has to be the same on all devices.
 func tghubVersionDate(_ attributes: [MessageAttribute], timestamp: Int32) -> Int32 {
@@ -743,8 +761,11 @@ public final class TGHubMessageHistoryContext {
                 return nil
             }
         case let .replaced(text, attributes, media):
-            // Edits: others' messages only.
-            guard message.flags.contains(.Incoming), settings.saveEdits, settings.editsIn.contains(kinds.kind.rawValue), self.isEdit(previous: message, text: text, attributes: attributes, media: media) else {
+            // Edits: my own as well, made here or on another device of mine.
+            guard settings.saveEdits, settings.editsIn.contains(kinds.kind.rawValue), self.isEdit(previous: message, text: text, attributes: attributes, media: media) else {
+                return nil
+            }
+            if !message.flags.contains(.Incoming) && !tghubIsOwnEdit(previousText: message.text, previousAttributes: message.attributes, text: text, attributes: attributes) {
                 return nil
             }
         }
@@ -1106,7 +1127,22 @@ public final class TGHubMessageHistoryContext {
         var versions = tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: entryId))
         let media = keptMedia ?? message.media.compactMap(tghubUnkeptMedia)
         let entities = settings.saveFormatting ? message.textEntitiesAttribute : nil
-        versions.append(TGHubMessageVersion(text: message.text, entities: entities, media: media, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), replacedAt: replacedAt, messageDate: message.timestamp, mediaInfo: tghubSyncMissingMediaInfo(message: message, keptMedia: media)))
+        let version = TGHubMessageVersion(text: message.text, entities: entities, media: media, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), replacedAt: replacedAt, messageDate: message.timestamp, mediaInfo: tghubSyncMissingMediaInfo(message: message, keptMedia: media))
+        if let index = versions.firstIndex(where: { $0.date == version.date && $0.text == version.text }) {
+            // Another device of mine has seen the edit before this one, and Sync has brought its version already.
+            let known = versions[index]
+            let unused: [Media]
+            if !known.isForeign || media.isEmpty || media.contains(where: { $0 is TelegramMediaExpiredContent }) {
+                unused = keptMedia ?? []
+                versions[index] = known.savedHere()
+            } else {
+                unused = known.media
+                versions[index] = version.with(hiding: known.hiding)
+            }
+            self.removeResources(unused.flatMap(tghubLocalResources).map(\.id))
+        } else {
+            versions.append(version)
+        }
         transaction.putItemCacheEntry(id: entryId, entry: tghubEncodeVersions(versions))
         self.indexVersions(of: message.id, transaction: transaction)
         tghubSyncSavedVersions(transaction: transaction, id: message.id)

@@ -33,6 +33,9 @@ private final class TGHubSyncSelfTest {
         self.checkRefusals()
         self.checkTranslation()
         self.checkGhostMode()
+        self.checkOwnEdits()
+        self.checkSeenMarks()
+        self.checkShownFirst()
         self.checkAccountOrder()
         self.checkLinks()
         self.checkMoving()
@@ -416,7 +419,9 @@ private final class TGHubSyncSelfTest {
         // When the application is open; one has been locked meanwhile.
         var settings = locked
         let options = tghubSyncTurnOff(all, in: &settings)
-        self.check("ghost turned off", Set(options) == Set([.readMessages, .readStories, .typing, .offline]) && settings.dontSendOnline && !settings.dontReadMessages && !settings.dontSendTyping)
+        let expected: Set<TGHubGhostModeOption> = [.readMessages, .readStories, .typing, .offline]
+        self.check("ghost turned off", Set(options) == expected)
+        self.check("ghost turned off, the settings", settings.dontSendOnline && !settings.dontReadMessages && !settings.dontSendTyping)
         self.check("ghost turned off twice", tghubSyncTurnOff(all, in: &settings).isEmpty)
 
         // The ghost in the title is this device's own.
@@ -432,6 +437,39 @@ private final class TGHubSyncSelfTest {
         self.check("other text", tghubSyncIsOtherText(content, than: "ab") && tghubSyncIsOtherText(content, than: ""))
         content.described = "b"
         self.check("described", !tghubSyncIsOtherText(content, than: tghubSyncShownText(content)) && !tghubSyncIsOtherText(content, than: "a\n\nc") && tghubSyncIsOtherText(content, than: "ab"))
+    }
+
+    /// Which overwrites of a message of mine leave a previous version.
+    private func checkOwnEdits() {
+        let edited: (Int32) -> [MessageAttribute] = { date in
+            return [EditedMessageAttribute(date: date, isHidden: false)]
+        }
+        self.check("own edit", tghubIsOwnEdit(previousText: "a", previousAttributes: [], text: "b", attributes: edited(5)))
+        self.check("own edit again", tghubIsOwnEdit(previousText: "b", previousAttributes: edited(5), text: "c", attributes: edited(9)))
+        self.check("own edits in one second", tghubIsOwnEdit(previousText: "b", previousAttributes: edited(5), text: "c", attributes: edited(5)))
+        self.check("own edit of the formatting", tghubIsOwnEdit(previousText: "b", previousAttributes: edited(5), text: "b", attributes: edited(9)))
+        self.check("own edit told twice", !tghubIsOwnEdit(previousText: "b", previousAttributes: edited(5), text: "b", attributes: edited(5)))
+        // As the server has stored what was sent, and a change that it does not call an edit.
+        self.check("own message sent", !tghubIsOwnEdit(previousText: "a", previousAttributes: [], text: "a", attributes: []))
+        self.check("own message changed quietly", !tghubIsOwnEdit(previousText: "a", previousAttributes: [], text: "b", attributes: [EditedMessageAttribute(date: 5, isHidden: true)]))
+    }
+
+    /// A read mark of another device against the one here.
+    private func checkSeenMarks() {
+        self.check("mark where there is none", !tghubSyncKeepsOwnMark(nil, told: nil, received: 10))
+        self.check("mark above mine", !tghubSyncKeepsOwnMark(5, told: nil, received: 10))
+        self.check("mark below mine that they know", !tghubSyncKeepsOwnMark(20, told: 20, received: 10))
+        self.check("mark below mine that is not passed on yet", tghubSyncKeepsOwnMark(20, told: 15, received: 17) && tghubSyncKeepsOwnMark(20, told: nil, received: 10))
+        self.check("mark like mine", !tghubSyncKeepsOwnMark(10, told: 5, received: 10))
+    }
+
+    /// The order of the downloads.
+    private func checkShownFirst() {
+        let items: [Int64] = [1, 2, 3, 4]
+        let sorted = tghubSyncShownFirst(items, fileId: { $0 }, shown: Set([4, 2, 9]))
+        self.check("shown first", sorted.first == [2, 4] && sorted.others == [1, 3])
+        let same = tghubSyncShownFirst(items, fileId: { $0 }, shown: Set())
+        self.check("nothing shown", same.first.isEmpty && same.others == items)
     }
 
     /// Not a part of Sync: the order of the accounts, checked here as this is the only self-test.
@@ -503,7 +541,8 @@ private final class TGHubSyncSelfTest {
         var attempt = TGHubSyncMeta(host: "b.example.org", serverKey: otherKey)
         attempt.before = ended.ended
         let after = attempt.afterAttempt
-        self.check("after an attempt", after?.stop == .removed && after?.host == "a.example.org" && after?.serverKey == serverKey && after?.stopWasShown == true && after?.isConnected == false)
+        self.check("after an attempt", after?.stop == .removed && after?.host == "a.example.org" && after?.serverKey == serverKey)
+        self.check("after an attempt, as it was", after?.stopWasShown == true && after?.isConnected == false)
         let saved = (try? JSONEncoder().encode(attempt)).flatMap { try? JSONDecoder().decode(TGHubSyncMeta.self, from: $0) }
         self.check("an attempt saved", saved == attempt)
         var forked = TGHubSyncMeta(host: "a.example.org", serverKey: serverKey)

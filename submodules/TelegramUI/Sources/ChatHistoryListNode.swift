@@ -3471,6 +3471,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             var messageIdsWithUnseenReactions: [MessageId] = []
             var messageIdsWithInactiveExtendedMedia = Set<MessageId>()
             var downloadableResourceIds: [(messageId: MessageId, resourceId: String)] = []
+            // TGHub: the media of the kept copies on the screen that came with TGHub Sync.
+            var tghubSyncMedia: [EngineMedia] = []
             var allVisibleAnchorMessageIds: [(MessageId, Int)] = []
             var visibleAdOpaqueIds: [Data] = []
             var peerIdsWithRefreshStories: [PeerId] = []
@@ -3487,6 +3489,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                             peerIdsWithRefreshStories.append(author.id)
                         }
                         
+                        if message.id.namespace == Namespaces.Message.TGHubDeleted {
+                            tghubSyncMedia.append(contentsOf: message.media.map(EngineMedia.init).filter(tghubIsSyncMedia))
+                        }
+
                         var hasUnconsumedMention = false
                         var hasUnconsumedContent = false
                         // An unseen mention, as the counter index has it (`messageCounterKinds`).
@@ -3610,6 +3616,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                         }
                         
                         for (message, _, _, _, _) in messages {
+                            if message.id.namespace == Namespaces.Message.TGHubDeleted {
+                                tghubSyncMedia.append(contentsOf: message.media.map(EngineMedia.init).filter(tghubIsSyncMedia))
+                            }
+
                             var hasUnconsumedMention = false
                             var hasUnconsumedContent = false
                             var hasUnseenReactionsOrPollVotes = false
@@ -3830,6 +3840,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             if !messageIdsWithPossibleReactions.isEmpty {
                 self.messageWithReactionsProcessingManager.add(messageIdsWithPossibleReactions.map { MessageAndThreadId(messageId: $0, threadId: nil) })
             }
+            // TGHub: TGHub Sync loads their files before all others.
+            self.context.account.tghubSync?.show(tghubSyncMedia)
             if !downloadableResourceIds.isEmpty {
                 let _ = markRecentDownloadItemsAsSeen(postbox: self.context.account.postbox, items: downloadableResourceIds).startStandalone()
             }

@@ -104,6 +104,8 @@ public final class TGHubSyncContext {
     private let statePromise = ValuePromise<TGHubSyncState>(TGHubSyncState(), ignoreRepeated: true)
     private let stateValue = Atomic<TGHubSyncState>(value: TGHubSyncState())
     private let disposables = DisposableSet()
+    /// The files of `show`.
+    private let shown = Atomic<Set<Int64>>(value: [])
 
     public var state: Signal<TGHubSyncState, NoError> {
         return self.statePromise.get()
@@ -114,7 +116,7 @@ public final class TGHubSyncContext {
     }
 
     init(account: Account, accountManager: AccountManager<TelegramAccountManagerTypes>) {
-        let queue = Queue(name: "TGHubSync", qos: .utility)
+        let queue = Queue(name: "TGHubSync", qos: .default)
         self.queue = queue
         let accountId = account.id
         let accountPeerId = account.peerId
@@ -329,6 +331,18 @@ public final class TGHubSyncContext {
     }
 
     // MARK: - Files
+
+    /// What the open chat has on the screen of the media that came with Sync (`tghubIsSyncMedia`): their files are loaded
+    /// before all others.
+    public func show(_ media: [EngineMedia]) {
+        let fileIds = Set(media.compactMap { tghubLocalResources($0._asMedia()).first?.fileId })
+        if self.shown.swap(fileIds) == fileIds {
+            return
+        }
+        self.host.with { host in
+            host.show(fileIds)
+        }
+    }
 
     /// For a local file the MediaBox does not have (`setupAccount`). It waits for ever if the file is not Sync's.
     func fetch(_ resource: LocalFileMediaResource) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> {

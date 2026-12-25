@@ -52,18 +52,31 @@ final class TGHubSyncHost {
 
     private final class Download {
         let id: Int64
+        let fileId: Int64
         let subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>
         var file: TGHubSyncFile?
 
-        init(id: Int64, subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>) {
+        init(id: Int64, fileId: Int64, subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>) {
             self.id = id
+            self.fileId = fileId
             self.subscriber = subscriber
         }
+    }
+
+    /// A file asked for while the engine is being opened.
+    private struct EarlyDownload {
+        let resource: LocalFileMediaResource
+        let subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+        let lookup: MetaDisposable
     }
 
     private static let maxQueued: UInt32 = 2000
     private static let maxAutomaticDownloads = 3
     private static let maxNotices = 20
+    /// How long a read mark has to have stayed where it is before it is passed on. The engine limits how often it is sent.
+    private static let marksDelay = 2.0
+    /// How long the system is asked to let the application go on in the background.
+    private static let backgroundTime = 25.0
 
     private let queue: Queue
     private let accountId: AccountRecordId
@@ -73,10 +86,6 @@ final class TGHubSyncHost {
     private let history: TGHubMessageHistoryContext
     private let directory: String
     private let currentSession: () -> Signal<RecentAccountSession?, NoError>
-    /// How long a read mark has to have stayed where it is before it is passed on. The engine limits how often it is sent.
-    private static let marksDelay = 2.0
-    /// How long the system is asked to let the application go on in the background.
-    private static let backgroundTime = 25.0
     private let updated: (TGHubSyncState) -> Void
 
     private let network: TGHubSyncNetwork
@@ -102,6 +111,8 @@ final class TGHubSyncHost {
     private var queued: UInt32 = 0
     private var tasks: [UInt64: Disposable] = [:]
     private var wakeTimer: SwiftSignalKit.Timer?
+    /// When the engine wants to be called again, by the server's clock.
+    private var wakeAt: Double?
     private var reopenTimer: SwiftSignalKit.Timer?
     private var marksTimer: SwiftSignalKit.Timer?
     private var marksDisposable: Disposable?
@@ -112,8 +123,6 @@ final class TGHubSyncHost {
     private var isOnline = true
     private var allowsUploads = false
     private var isSynced = false
-    /// When the engine wants to be called again, by the server's clock.
-    private var wakeAt: Double?
     private var isUnreachable = false
     private var isLeaving = false
     /// What is hidden that the user can bring back.
@@ -127,16 +136,21 @@ final class TGHubSyncHost {
     /// Secrets of the person that the Keychain has not taken yet, by their names there.
     private var unsavedMembers: [String: Data] = [:]
     private var backgroundEnd: DispatchSemaphore?
+    private var backgroundUntil = 0.0
 
     private var nextDownloadId: Int64 = 1
     private var downloads: [TGHubSyncTarget: Download] = [:]
+    private var earlyDownloads: [Int64: EarlyDownload] = [:]
+    /// Finished downloads nobody has waited for: their pieces by the files' numbers.
+    private var ready: [Int64: Data] = [:]
+    /// The files on the screen of the open chat.
+    private var shown = Set<Int64>()
     private var automaticDownloads: [LocalFileMediaResource] = []
     /// Files of hidden messages: first, and also if others are not loaded without being asked.
     private var rescues: [LocalFileMediaResource] = []
     private var activeAutomaticDownloads: [Int64: Disposable] = [:]
 
     init(queue: Queue, accountId: AccountRecordId, accountPeerId: PeerId, basePath: String, postbox: Postbox, network: Network, history: TGHubMessageHistoryContext, currentSession: @escaping () -> Signal<RecentAccountSession?, NoError>, updated: @escaping (TGHubSyncState) -> Void) {
-    private var backgroundUntil = 0.0
         self.queue = queue
         self.accountId = accountId
         self.accountPeerId = accountPeerId
@@ -479,6 +493,11 @@ final class TGHubSyncHost {
         self.listen()
         self.applyUploads()
         self.applyWaiting()
+        let early = self.earlyDownloads.sorted(by: { $0.key < $1.key })
+        self.earlyDownloads = [:]
+        for (id, download) in early {
+            self.lookUp(id: id, resource: download.resource, subscriber: download.subscriber, lookup: download.lookup)
+        }
         self.findDownloads()
         self.watchMarks()
         self.passNews()
@@ -621,6 +640,11 @@ final class TGHubSyncHost {
             download.subscriber.putError(.generic)
         }
         self.downloads = [:]
+        for download in self.earlyDownloads.values {
+            download.subscriber.putError(.generic)
+        }
+        self.earlyDownloads = [:]
+        self.ready = [:]
         self.automaticDownloads = []
         self.rescues = []
         let active = self.activeAutomaticDownloads
@@ -1110,9 +1134,10 @@ final class TGHubSyncHost {
             self.failJoining(ends)
             return
         }
-        for finished in applied.finished {
-            let path = TGHubSyncFiles.partPath(directory: self.directory, blob: finished.blob)
-            self.postbox.mediaBox.moveResourceData(finished.resource.id, fromTempPath: path)
+        for finished in applied.finished where FileManager.default.fileExists(atPath: TGHubSyncFiles.partPath(directory: self.directory, blob: finished.blob)) {
+            // Through a download of its own (`download`): so whoever shows the file learns that it is here.
+            self.ready[finished.resource.fileId] = finished.blob
+            self.startAutomaticDownload(finished.resource)
         }
         if let last = outputs.last {
             self.queued = last.queued
@@ -1132,7 +1157,8 @@ final class TGHubSyncHost {
         if let nextShow {
             self.call(.show(nextShow))
         }
-        self.automaticDownloads.append(contentsOf: applied.downloads)
+        // The latest first.
+        self.automaticDownloads.insert(contentsOf: applied.downloads.reversed(), at: 0)
         self.rescues.append(contentsOf: applied.rescues)
         self.startAutomaticDownloads()
         call.completion?(refusal)
@@ -1144,6 +1170,7 @@ final class TGHubSyncHost {
     private func setWake(_ wakeMs: UInt64?) {
         self.wakeTimer?.invalidate()
         self.wakeTimer = nil
+        self.wakeAt = nil
         guard let wakeMs else {
             return
         }
@@ -1172,7 +1199,6 @@ final class TGHubSyncHost {
         switch event {
         case let .devices(devices):
             meta.devices = devices.map { device in
-        self.wakeAt = nil
                 return TGHubSyncDevice(id: device.id, name: device.session.deviceModel, platform: device.session.platform, created: Int32(clamping: device.session.created), apiId: device.session.apiId, joined: Int32(clamping: device.joinedMs / 1000), isThis: device.this, isConnected: device.connected, isPending: device.pending)
             }
         case .synced:
@@ -1300,16 +1326,7 @@ final class TGHubSyncHost {
             }
         case let .downloaded(file):
             if let download = self.downloads.removeValue(forKey: file.target) {
-                let path = TGHubSyncFiles.partPath(directory: self.directory, blob: file.blob)
-                let temporary = TempBox.shared.tempFile(fileName: "file")
-                let _ = try? FileManager.default.removeItem(atPath: temporary.path)
-                if (try? FileManager.default.moveItem(atPath: path, toPath: temporary.path)) != nil {
-                    download.subscriber.putNext(.moveTempFile(file: temporary))
-                    download.subscriber.putCompletion()
-                } else {
-                    TempBox.shared.dispose(temporary)
-                    download.subscriber.putError(.generic)
-                }
+                self.deliver(file.blob, to: download.subscriber)
             }
         case let .fileFailed(target, _):
             self.uploads.removeValue(forKey: target)
@@ -1578,6 +1595,8 @@ final class TGHubSyncHost {
     /// After the read marks have moved, and when the application comes to the foreground or leaves it. With the marks goes,
     /// once a day, what there is here.
     private func passNews() {
+        self.marksTimer?.invalidate()
+        self.marksTimer = nil
         self.saveMembers()
         guard case .open = self.phase else {
             return
@@ -1595,8 +1614,6 @@ final class TGHubSyncHost {
             }
             tghubSyncEnqueue([.command(.held(applier.held()))], transaction: transaction)
             meta.heldAt = now
-        self.marksTimer?.invalidate()
-        self.marksTimer = nil
             meta.write(applier.rows)
             return meta
         }
@@ -1714,7 +1731,7 @@ final class TGHubSyncHost {
             guard let self else {
                 return
             }
-            self.automaticDownloads.append(contentsOf: downloads)
+            self.automaticDownloads.insert(contentsOf: downloads.reversed(), at: 0)
             self.startAutomaticDownloads()
         })
     }
@@ -1742,6 +1759,7 @@ final class TGHubSyncHost {
         if value {
             self.isSynced = false
             self.applyWaiting()
+            self.passNews()
         } else {
             self.passNews()
             self.finishInBackground()
@@ -1756,10 +1774,11 @@ final class TGHubSyncHost {
         let end = DispatchSemaphore(value: 0)
         self.backgroundEnd?.signal()
         self.backgroundEnd = end
+        let time = TGHubSyncHost.backgroundTime
+        self.backgroundUntil = self.telegramNetwork.globalTime + time
         ProcessInfo.processInfo.performExpiringActivity(withReason: "TGHub Sync", using: { isExpiring in
             if isExpiring {
                 end.signal()
-            self.passNews()
             } else {
                 let _ = end.wait(timeout: .now() + time)
             }
@@ -1771,11 +1790,13 @@ final class TGHubSyncHost {
         guard let end = self.backgroundEnd, !self.isBusy, self.calls.isEmpty, self.tasks.isEmpty, !self.isReadingOutbox else {
             return
         }
+        if self.queued != 0, !self.isUnreachable, let wakeAt = self.wakeAt, wakeAt < self.backgroundUntil {
+            // Something still goes in this time: read marks have to wait a little after the last ones.
+            return
+        }
         self.backgroundEnd = nil
         end.signal()
     }
-        let time = TGHubSyncHost.backgroundTime
-        self.backgroundUntil = self.telegramNetwork.globalTime + time
 
     func setNetworkType(isOnline: Bool, isOnWifi: Bool) {
         let cameBack = isOnline && (!self.isOnline || self.isOnWifi != isOnWifi)
@@ -1790,10 +1811,6 @@ final class TGHubSyncHost {
     }
 
     func setRoute(_ route: TGHubSyncRoute) {
-        if self.queued != 0, !self.isUnreachable, let wakeAt = self.wakeAt, wakeAt < self.backgroundUntil {
-            // Something still goes in this time: read marks have to wait a little after the last ones.
-            return
-        }
         if self.network.route == route {
             return
         }
@@ -1970,40 +1987,74 @@ final class TGHubSyncHost {
         })
     }
 
+    /// The files of these media are on the screen now: they are loaded before all others.
+    func show(_ fileIds: Set<Int64>) {
+        let added = fileIds.subtracting(self.shown)
+        self.shown = fileIds
+        guard case .open = self.phase, !added.isEmpty else {
+            return
+        }
+        for download in self.downloads.values where added.contains(download.fileId) {
+            if let file = download.file {
+                self.call(.download(file))
+            }
+        }
+        self.startAutomaticDownloads()
+    }
+
     private func startAutomaticDownloads() {
         guard case .open = self.phase, let meta = self.meta, meta.stop == nil, self.isOnWifi || !meta.wifiOnly else {
             return
         }
+        if meta.downloadsMedia {
+            let (first, others) = tghubSyncShownFirst(self.automaticDownloads, fileId: { $0.fileId }, shown: self.shown)
+            self.automaticDownloads = others
+            // However many are being loaded already.
+            for resource in first {
+                self.startAutomaticDownload(resource)
+            }
+        }
         while self.activeAutomaticDownloads.count < TGHubSyncHost.maxAutomaticDownloads {
-            let resource: LocalFileMediaResource
             if !self.rescues.isEmpty {
-                resource = self.rescues.removeFirst()
+                self.startAutomaticDownload(self.rescues.removeFirst())
             } else if meta.downloadsMedia && !self.automaticDownloads.isEmpty {
-                resource = self.automaticDownloads.removeFirst()
+                self.startAutomaticDownload(self.automaticDownloads.removeFirst())
             } else {
                 break
             }
-            let id = resource.fileId
-            if self.activeAutomaticDownloads[id] != nil {
-                continue
-            }
-            let disposable = MetaDisposable()
-            self.activeAutomaticDownloads[id] = disposable
-            disposable.set((self.postbox.mediaBox.fetchedResource(resource, parameters: nil)
-            |> deliverOn(self.queue)).start(error: { [weak self] _ in
-                self?.automaticDownloadEnded(id)
-            }, completed: { [weak self] in
-                self?.automaticDownloadEnded(id)
-            }))
         }
+    }
+
+    private func startAutomaticDownload(_ resource: LocalFileMediaResource) {
+        let id = resource.fileId
+        if self.activeAutomaticDownloads[id] != nil {
+            return
+        }
+        let disposable = MetaDisposable()
+        self.activeAutomaticDownloads[id] = disposable
+        disposable.set((self.postbox.mediaBox.fetchedResource(resource, parameters: nil)
+        |> deliverOn(self.queue)).start(error: { [weak self] _ in
+            self?.automaticDownloadEnded(id)
+        }, completed: { [weak self] in
+            self?.automaticDownloadEnded(id)
+        }))
     }
 
     private func automaticDownloadEnded(_ id: Int64) {
         self.activeAutomaticDownloads.removeValue(forKey: id)
+        if let blob = self.ready.removeValue(forKey: id) {
+            // The file was here already.
+            TGHubSyncFiles.remove(directory: self.directory, blob: blob)
+        }
         // Not at once: an error would otherwise go through all of them in this very call.
         self.queue.justDispatch { [weak self] in
             self?.startAutomaticDownloads()
         }
+    }
+
+    /// Whether nobody waits for the file: it is neither on the screen nor asked for by the user.
+    private func isUnhurried(_ fileId: Int64) -> Bool {
+        return self.activeAutomaticDownloads[fileId] != nil && !self.shown.contains(fileId)
     }
 
     /// The MediaBox wants a local file that is not here (Account.swift, `setupAccount`): perhaps it is on the server.
@@ -2012,33 +2063,16 @@ final class TGHubSyncHost {
         let queue = self.queue
         let id = self.nextDownloadId
         self.nextDownloadId += 1
-        let history = self.history
         let lookup = MetaDisposable()
-        lookup.set((self.postbox.transaction { transaction -> TGHubSyncFile? in
-            guard let applier = history.syncApplier(transaction: transaction), let target = TGHubSyncApplier.target(of: resource, rows: applier.rows) else {
-                return nil
-            }
-            return applier.file(target)
-        }
-        |> deliverOn(queue)).start(next: { [weak self] file in
-            guard let self, let file, case .open = self.phase else {
-                return
-            }
-            let download = Download(id: id, subscriber: subscriber)
-            download.file = file
-            self.downloads[file.target] = download
-            self.call(.download(file), completion: { [weak self] error in
-                guard let self, error != nil, self.downloads[file.target]?.id == id else {
-                    return
-                }
-                self.downloads.removeValue(forKey: file.target)
-                subscriber.putError(.generic)
-            })
-        }))
+        self.lookUp(id: id, resource: resource, subscriber: subscriber, lookup: lookup)
         return ActionDisposable { [weak self] in
             queue.async {
                 lookup.dispose()
-                guard let self, let item = self.downloads.first(where: { $0.value.id == id }) else {
+                guard let self else {
+                    return
+                }
+                self.earlyDownloads.removeValue(forKey: id)
+                guard let item = self.downloads.first(where: { $0.value.id == id }) else {
                     return
                 }
                 self.downloads.removeValue(forKey: item.key)
@@ -2049,4 +2083,85 @@ final class TGHubSyncHost {
             }
         }
     }
+
+    private func lookUp(id: Int64, resource: LocalFileMediaResource, subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>, lookup: MetaDisposable) {
+        if let blob = self.ready.removeValue(forKey: resource.fileId) {
+            self.deliver(blob, to: subscriber)
+            return
+        }
+        if case .loading = self.phase {
+            // A photo on the screen right after the start: it is asked for as soon as the engine is open (`begin`).
+            self.earlyDownloads[id] = EarlyDownload(resource: resource, subscriber: subscriber, lookup: lookup)
+            return
+        }
+        let history = self.history
+        lookup.set((self.postbox.transaction { transaction -> TGHubSyncFile? in
+            guard let applier = history.syncApplier(transaction: transaction), let target = TGHubSyncApplier.target(of: resource, rows: applier.rows) else {
+                return nil
+            }
+            return applier.file(target)
+        }
+        |> deliverOn(self.queue)).start(next: { [weak self] file in
+            guard let self, let file else {
+                return
+            }
+            if let blob = self.ready.removeValue(forKey: resource.fileId) {
+                self.deliver(blob, to: subscriber)
+                return
+            }
+            if case .loading = self.phase {
+                self.earlyDownloads[id] = EarlyDownload(resource: resource, subscriber: subscriber, lookup: lookup)
+                return
+            }
+            guard case .open = self.phase else {
+                return
+            }
+            let download = Download(id: id, fileId: resource.fileId, subscriber: subscriber)
+            download.file = file
+            self.downloads[file.target] = download
+            self.call(.download(file), completion: { [weak self] error in
+                guard let self, error != nil, self.downloads[file.target]?.id == id else {
+                    return
+                }
+                self.downloads.removeValue(forKey: file.target)
+                subscriber.putError(.generic)
+            })
+            if self.isUnhurried(resource.fileId) {
+                // The engine loads first what was asked for last.
+                for other in self.downloads.values where !self.isUnhurried(other.fileId) {
+                    if let file = other.file {
+                        self.call(.download(file))
+                    }
+                }
+            }
+        }))
+    }
+
+    /// Hands a file that is here in full over to the MediaBox.
+    private func deliver(_ blob: Data, to subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>) {
+        let path = TGHubSyncFiles.partPath(directory: self.directory, blob: blob)
+        let temporary = TempBox.shared.tempFile(fileName: "file")
+        let _ = try? FileManager.default.removeItem(atPath: temporary.path)
+        if (try? FileManager.default.moveItem(atPath: path, toPath: temporary.path)) != nil {
+            subscriber.putNext(.moveTempFile(file: temporary))
+            subscriber.putCompletion()
+        } else {
+            TempBox.shared.dispose(temporary)
+            subscriber.putError(.generic)
+        }
+    }
+}
+
+/// What is on the screen and the rest, each in its order.
+func tghubSyncShownFirst<T>(_ items: [T], fileId: (T) -> Int64, shown: Set<Int64>) -> (first: [T], others: [T]) {
+    var first: [T] = []
+    var others: [T] = []
+    for item in items {
+        if shown.contains(fileId(item)) {
+            first.append(item)
+        } else {
+            others.append(item)
+        }
+    }
+    return (first: first, others: others)
 }

@@ -1658,9 +1658,9 @@ struct TGHubSyncApplier {
         return (path, TGHubSyncFiles.uploadLimit(info.kind))
     }
 
-    /// Photos and voice messages on the server that are not here yet.
+    /// Photos and voice messages on the server that are not here yet, those of the latest messages first.
     func missingDownloads() -> [LocalFileMediaResource] {
-        var result: [LocalFileMediaResource] = []
+        var result: [(date: UInt32, resource: LocalFileMediaResource)] = []
         for row in self.rows.rows(prefix: TGHubSyncRow.resource) {
             guard let target = try? TGHubSyncTarget.tghubSyncDecoded(row.value), let id = tghubSyncMessageId(target.message, accountPeerId: self.accountPeerId), let chat = self.chat(id.peerId), chat.settings.saveMedia, chat.settings.mediaIn.contains(chat.mediaKind.rawValue) else {
                 continue
@@ -1669,9 +1669,9 @@ struct TGHubSyncApplier {
             guard let info = tghubSyncMedia(media, spoiler: false), info.kind == .photo || info.kind == .voice, let resource = self.remoteResource(media), !self.isLocal(resource) else {
                 continue
             }
-            result.append(resource)
+            result.append((date: target.message.date, resource: resource))
         }
-        return result
+        return result.sorted(by: { $0.date > $1.date }).map(\.resource)
     }
 
     private func remoteResource(_ media: [Media]) -> LocalFileMediaResource? {

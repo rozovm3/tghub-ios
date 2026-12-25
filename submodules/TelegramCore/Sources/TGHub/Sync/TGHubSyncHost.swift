@@ -73,8 +73,6 @@ final class TGHubSyncHost {
     private static let maxQueued: UInt32 = 2000
     private static let maxAutomaticDownloads = 3
     private static let maxNotices = 20
-    /// How long a read mark has to have stayed where it is before it is passed on. The engine limits how often it is sent.
-    private static let marksDelay = 2.0
     /// How long the system is asked to let the application go on in the background.
     private static let backgroundTime = 25.0
 
@@ -115,6 +113,8 @@ final class TGHubSyncHost {
     private var wakeAt: Double?
     private var reopenTimer: SwiftSignalKit.Timer?
     private var marksTimer: SwiftSignalKit.Timer?
+    /// When the read marks first moved since they were last passed on, by the time since the start of the system.
+    private var marksMovedAt: Double?
     private var marksDisposable: Disposable?
     private var outboxDisposable: Disposable?
 
@@ -527,6 +527,7 @@ final class TGHubSyncHost {
         self.wakeAt = nil
         self.marksTimer?.invalidate()
         self.marksTimer = nil
+        self.marksMovedAt = nil
         self.marksDisposable?.dispose()
         self.marksDisposable = nil
         let tasks = self.tasks
@@ -1584,8 +1585,11 @@ final class TGHubSyncHost {
     }
 
     private func marksHaveMoved() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let movedAt = self.marksMovedAt ?? now
+        self.marksMovedAt = movedAt
         self.marksTimer?.invalidate()
-        let timer = SwiftSignalKit.Timer(timeout: TGHubSyncHost.marksDelay, repeat: false, completion: { [weak self] in
+        let timer = SwiftSignalKit.Timer(timeout: tghubSyncMarksDelay(sinceFirstMove: now - movedAt), repeat: false, completion: { [weak self] in
             self?.passNews()
         }, queue: self.queue)
         self.marksTimer = timer
@@ -1597,6 +1601,7 @@ final class TGHubSyncHost {
     private func passNews() {
         self.marksTimer?.invalidate()
         self.marksTimer = nil
+        self.marksMovedAt = nil
         self.saveMembers()
         guard case .open = self.phase else {
             return
@@ -2150,6 +2155,12 @@ final class TGHubSyncHost {
             subscriber.putError(.generic)
         }
     }
+}
+
+/// How long to wait after a read mark has moved before it is passed on: until it stays where it is, but not for long while
+/// the user goes on scrolling. The engine limits how often it is sent.
+func tghubSyncMarksDelay(sinceFirstMove: Double) -> Double {
+    return max(0.0, min(0.5, 2.0 - sinceFirstMove))
 }
 
 /// What is on the screen and the rest, each in its order.

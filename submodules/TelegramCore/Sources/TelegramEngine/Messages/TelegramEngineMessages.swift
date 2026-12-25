@@ -258,6 +258,8 @@ public extension TelegramEngine {
         }
 
         public func sendScheduledMessageNowInteractively(messageId: MessageId) -> Signal<Never, NoError> {
+            // TGHub: the user has done something.
+            self.account.tghubGhostMode?.releaseActions()
             return _internal_sendScheduledMessageNowInteractively(postbox: self.account.postbox, messageId: messageId)
         }
 

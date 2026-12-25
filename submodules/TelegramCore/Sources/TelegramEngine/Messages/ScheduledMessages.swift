@@ -155,6 +155,8 @@ private func sendScheduledMessageNow(postbox: Postbox, network: Network, stateMa
         }
         |> mapToSignal { updates -> Signal<Never, SendScheduledMessageNowError> in
             stateManager.addUpdates(updates)
+            // TGHub: for "Go offline automatically" (TGHubGhostActions.swift).
+            tghubScheduledMessagesSentPipe.putNext(stateManager.accountPeerId)
             return .complete()
         }
     }

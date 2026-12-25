@@ -168,7 +168,21 @@ func tghubAfterSend(account: Account, peerId: PeerId) {
     })
 }
 
+/// The server has answered that a scheduled message, sent by the user with "Send Now", is sent; with the account it is
+/// of. Not for one the server sends at its time: that does not make the account online.
+let tghubScheduledMessagesSentPipe = ValuePipe<PeerId>()
+
 extension TGHubGhostModeContext {
+    /// "Go offline automatically" after "Send Now", as after any other sent message.
+    func observeScheduledMessagesSent() -> Disposable {
+        let accountPeerId = self.accountPeerId
+        return tghubScheduledMessagesSentPipe.signal().start(next: { [weak self] peerId in
+            if peerId == accountPeerId {
+                self?.sendOfflineAfterAction(delay: 0.5)
+            }
+        })
+    }
+
     /// "Go offline automatically": a sent message or reaction makes the server show the account online, so
     /// `account.updateStatus(offline: true)` follows it once. Only while the app itself does not send "online"
     /// ("Don't send online status" on): otherwise its own 30-second online repeats would fight this. One request

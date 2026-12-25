@@ -197,6 +197,7 @@ public final class TGHubGhostModeContext {
     private let currentValue = Atomic<TGHubGhostModeSettings?>(value: nil)
     private let loadedPromise = ValuePromise<TGHubGhostModeSettings>(ignoreRepeated: true)
     private var disposable: Disposable?
+    private var scheduledMessagesDisposable: Disposable?
 
     let network: Network
     let accountPeerId: PeerId
@@ -232,10 +233,12 @@ public final class TGHubGhostModeContext {
                 self.recordOwnOffline()
             }
         })
+        self.scheduledMessagesDisposable = self.observeScheduledMessagesSent()
     }
 
     deinit {
         self.disposable?.dispose()
+        self.scheduledMessagesDisposable?.dispose()
         self.offlineTimer?.invalidate()
     }
 

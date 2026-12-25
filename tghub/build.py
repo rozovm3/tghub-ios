@@ -167,6 +167,10 @@ def fetch_pinned(repo, url, object_id):
     repo.mkdir(parents=True, exist_ok=True)
     run(["git", "init", "-q", repo])
     run(["git", "-C", repo, "config", "core.autocrlf", "false"])
+    # Maintenance started by one fetch goes on in the background and rewrites .git/shallow
+    # under the next one ("shallow file has changed since we read it").
+    run(["git", "-C", repo, "config", "maintenance.auto", "false"])
+    run(["git", "-C", repo, "config", "gc.auto", "0"])
     run(["git", "-C", repo, "remote", "add", "origin", url])
     run(["git", "-C", repo, "-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--depth=1",
          "--no-tags", "--no-recurse-submodules", "origin", object_id])
@@ -201,7 +205,7 @@ def source(root, variant):
         require(re.fullmatch(r"[0-9a-f]{40}", commit), "bad GITHUB_SHA")
         fetch_pinned(repo, url, commit)
         # Our commits must sit on top of the pinned official commit: deepen until it is reached.
-        depth = 1
+        depth = 64
         while base not in git(repo, "rev-list", "FETCH_HEAD").split():
             require(depth < 2000, f"{commit} is not based on the pinned upstream commit {base}")
             depth *= 4

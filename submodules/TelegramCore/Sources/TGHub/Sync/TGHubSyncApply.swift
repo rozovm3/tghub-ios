@@ -106,6 +106,15 @@ private func tghubSyncUnstashMedia(_ data: Data) -> [Media] {
     return tghubSyncDecodedStashedMedia(PostboxDecoder(buffer: MemoryBuffer(data: data)))
 }
 
+/// Whether a read mark of this device stays when another device's comes. `told`: the last one the two have had in common.
+/// One set here since that is above both has not been passed on yet, and would be lost.
+func tghubSyncKeepsOwnMark(_ own: Int32?, told: Int32?, received: Int32) -> Bool {
+    guard let own else {
+        return false
+    }
+    return own > received && own > (told ?? 0)
+}
+
 /// Whether one of these media was replaced by a placeholder: a photo or file that is not here.
 private func tghubSyncIsPlaceholder(_ media: [Media]) -> Bool {
     return media.contains(where: { $0 is TelegramMediaExpiredContent })
@@ -1438,9 +1447,13 @@ struct TGHubSyncApplier {
         if !self.exceptions.holdsReads(peerId: key.peerId, dontReadMessages: dontReadMessages) {
             return
         }
-        self.rows.set(TGHubSyncApplier.seenRow(peer: seen.peer, root: seen.root), seen.tghubSyncEncoded())
+        let row = TGHubSyncApplier.seenRow(peer: seen.peer, root: seen.root)
+        let last = self.rows.get(row).flatMap { try? TGHubSyncSeen.tghubSyncDecoded($0) }
+        self.rows.set(row, seen.tghubSyncEncoded())
         self.updateReadMarks { marks in
-            marks.set(key, id: id)
+            if !tghubSyncKeepsOwnMark(marks.marks[key], told: last.flatMap { Int32(exactly: $0.last.id) }, received: id) {
+                marks.set(key, id: id)
+            }
         }
     }
 

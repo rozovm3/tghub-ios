@@ -73,6 +73,10 @@ final class TGHubSyncHost {
     private let history: TGHubMessageHistoryContext
     private let directory: String
     private let currentSession: () -> Signal<RecentAccountSession?, NoError>
+    /// How long a read mark has to have stayed where it is before it is passed on. The engine limits how often it is sent.
+    private static let marksDelay = 2.0
+    /// How long the system is asked to let the application go on in the background.
+    private static let backgroundTime = 25.0
     private let updated: (TGHubSyncState) -> Void
 
     private let network: TGHubSyncNetwork
@@ -99,7 +103,8 @@ final class TGHubSyncHost {
     private var tasks: [UInt64: Disposable] = [:]
     private var wakeTimer: SwiftSignalKit.Timer?
     private var reopenTimer: SwiftSignalKit.Timer?
-    private var dailyTimer: SwiftSignalKit.Timer?
+    private var marksTimer: SwiftSignalKit.Timer?
+    private var marksDisposable: Disposable?
     private var outboxDisposable: Disposable?
 
     private var isInForeground = false
@@ -107,6 +112,8 @@ final class TGHubSyncHost {
     private var isOnline = true
     private var allowsUploads = false
     private var isSynced = false
+    /// When the engine wants to be called again, by the server's clock.
+    private var wakeAt: Double?
     private var isUnreachable = false
     private var isLeaving = false
     /// What is hidden that the user can bring back.
@@ -129,6 +136,7 @@ final class TGHubSyncHost {
     private var activeAutomaticDownloads: [Int64: Disposable] = [:]
 
     init(queue: Queue, accountId: AccountRecordId, accountPeerId: PeerId, basePath: String, postbox: Postbox, network: Network, history: TGHubMessageHistoryContext, currentSession: @escaping () -> Signal<RecentAccountSession?, NoError>, updated: @escaping (TGHubSyncState) -> Void) {
+    private var backgroundUntil = 0.0
         self.queue = queue
         self.accountId = accountId
         self.accountPeerId = accountPeerId
@@ -156,7 +164,8 @@ final class TGHubSyncHost {
         self.joinDisposable.dispose()
         self.wakeTimer?.invalidate()
         self.reopenTimer?.invalidate()
-        self.dailyTimer?.invalidate()
+        self.marksTimer?.invalidate()
+        self.marksDisposable?.dispose()
         self.backgroundEnd?.signal()
         for task in self.tasks.values {
             task.dispose()
@@ -471,12 +480,7 @@ final class TGHubSyncHost {
         self.applyUploads()
         self.applyWaiting()
         self.findDownloads()
-        let timer = SwiftSignalKit.Timer(timeout: 30.0 * 60.0, repeat: true, completion: { [weak self] in
-            self?.passNews()
-        }, queue: self.queue)
-        self.dailyTimer?.invalidate()
-        self.dailyTimer = timer
-        timer.start()
+        self.watchMarks()
         self.passNews()
         self.publish()
         self.pump()
@@ -501,8 +505,11 @@ final class TGHubSyncHost {
         self.isBusy = false
         self.wakeTimer?.invalidate()
         self.wakeTimer = nil
-        self.dailyTimer?.invalidate()
-        self.dailyTimer = nil
+        self.wakeAt = nil
+        self.marksTimer?.invalidate()
+        self.marksTimer = nil
+        self.marksDisposable?.dispose()
+        self.marksDisposable = nil
         let tasks = self.tasks
         self.tasks = [:]
         for task in tasks.values {
@@ -1140,7 +1147,9 @@ final class TGHubSyncHost {
         guard let wakeMs else {
             return
         }
-        let delay = Double(wakeMs) / 1000.0 - self.telegramNetwork.globalTime
+        let wakeAt = Double(wakeMs) / 1000.0
+        self.wakeAt = wakeAt
+        let delay = wakeAt - self.telegramNetwork.globalTime
         let timer = SwiftSignalKit.Timer(timeout: max(0.05, min(delay, 24.0 * 60.0 * 60.0)), repeat: false, completion: { [weak self] in
             self?.call(.tick)
         }, queue: self.queue)
@@ -1163,6 +1172,7 @@ final class TGHubSyncHost {
         switch event {
         case let .devices(devices):
             meta.devices = devices.map { device in
+        self.wakeAt = nil
                 return TGHubSyncDevice(id: device.id, name: device.session.deviceModel, platform: device.session.platform, created: Int32(clamping: device.session.created), apiId: device.session.apiId, joined: Int32(clamping: device.joinedMs / 1000), isThis: device.this, isConnected: device.connected, isPending: device.pending)
             }
         case .synced:
@@ -1543,7 +1553,30 @@ final class TGHubSyncHost {
 
     // MARK: - Now and then
 
-    /// Every half an hour and when the application goes to the background.
+    /// The read marks set on this device are passed on once they have stayed where they are for a moment.
+    private func watchMarks() {
+        self.marksDisposable?.dispose()
+        self.marksDisposable = (self.postbox.preferencesView(keys: [TGHubReadMarksKeys.account])
+        |> map { view -> TGHubReadMarks in
+            return view.values[TGHubReadMarksKeys.account]?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
+        }
+        |> distinctUntilChanged
+        |> deliverOn(self.queue)).start(next: { [weak self] _ in
+            self?.marksHaveMoved()
+        })
+    }
+
+    private func marksHaveMoved() {
+        self.marksTimer?.invalidate()
+        let timer = SwiftSignalKit.Timer(timeout: TGHubSyncHost.marksDelay, repeat: false, completion: { [weak self] in
+            self?.passNews()
+        }, queue: self.queue)
+        self.marksTimer = timer
+        timer.start()
+    }
+
+    /// After the read marks have moved, and when the application comes to the foreground or leaves it. With the marks goes,
+    /// once a day, what there is here.
     private func passNews() {
         self.saveMembers()
         guard case .open = self.phase else {
@@ -1562,6 +1595,8 @@ final class TGHubSyncHost {
             }
             tghubSyncEnqueue([.command(.held(applier.held()))], transaction: transaction)
             meta.heldAt = now
+        self.marksTimer?.invalidate()
+        self.marksTimer = nil
             meta.write(applier.rows)
             return meta
         }
@@ -1724,8 +1759,9 @@ final class TGHubSyncHost {
         ProcessInfo.processInfo.performExpiringActivity(withReason: "TGHub Sync", using: { isExpiring in
             if isExpiring {
                 end.signal()
+            self.passNews()
             } else {
-                let _ = end.wait(timeout: .now() + 20.0)
+                let _ = end.wait(timeout: .now() + time)
             }
         })
         #endif
@@ -1738,6 +1774,8 @@ final class TGHubSyncHost {
         self.backgroundEnd = nil
         end.signal()
     }
+        let time = TGHubSyncHost.backgroundTime
+        self.backgroundUntil = self.telegramNetwork.globalTime + time
 
     func setNetworkType(isOnline: Bool, isOnWifi: Bool) {
         let cameBack = isOnline && (!self.isOnline || self.isOnWifi != isOnWifi)
@@ -1752,6 +1790,10 @@ final class TGHubSyncHost {
     }
 
     func setRoute(_ route: TGHubSyncRoute) {
+        if self.queued != 0, !self.isUnreachable, let wakeAt = self.wakeAt, wakeAt < self.backgroundUntil {
+            // Something still goes in this time: read marks have to wait a little after the last ones.
+            return
+        }
         if self.network.route == route {
             return
         }

@@ -116,7 +116,8 @@ private final class RecordingNetworkEngineSession: NetworkEngineSession {
     }
 
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
-        if self.role == .main {
+        // TGHub: its listener beside the state sync's would count every session reset twice.
+        if self.role == .main && !(sink is TGHubPushedMessages) {
             self.session.addUpdateSink(RecordingUpdateSink(sink: sink, telemetry: self.telemetry))
         } else {
             self.session.addUpdateSink(sink)

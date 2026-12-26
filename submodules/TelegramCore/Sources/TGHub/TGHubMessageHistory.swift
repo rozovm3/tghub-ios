@@ -639,6 +639,8 @@ public final class TGHubMessageHistoryContext {
     let arrivedMediaPipe = ValuePipe<[TGHubAheadMedia]>()
     let collectsArrivedMedia = Atomic<Bool>(value: false)
     let allowsMediaAhead = Atomic<Bool>(value: false)
+    /// Messages pushed and not stored yet.
+    let pushedMessages: TGHubPushedMessages
 
     /// Now by Telegram's clock, as on Windows and Android: what is saved is dated by it, whatever the phone's shows.
     var serverTime: Int32 {
@@ -650,6 +652,7 @@ public final class TGHubMessageHistoryContext {
         self.network = network
         self.accountPeerId = accountPeerId
         self.chatExceptions = chatExceptions
+        self.pushedMessages = TGHubPushedMessages(peerId: accountPeerId, ignoresShortSentMessages: true)
         self.mediaCompletion = TGHubMediaCompletion(mediaBox: postbox.mediaBox, ended: { [weak self] item, isFinished in
             self?.mediaEnded(item, isFinished: isFinished)
         })
@@ -680,6 +683,7 @@ public final class TGHubMessageHistoryContext {
             self?.process(transaction: transaction, changes: changes)
         })
         self.observeArrivedMessages()
+        self.observePushedMessages()
         self.retentionDisposable = self.startRetention()
         let versionedIds = self.versionedIds
         let _ = postbox.transaction({ [weak self] transaction -> Set<MessageId> in
@@ -702,6 +706,28 @@ public final class TGHubMessageHistoryContext {
             self.removeVersion(id: id, index: index, erasing: erasing, transaction: transaction)
         }
         |> ignoreValues
+    }
+
+    /// Messages deleted before they were stored are kept as well (TGHubPushedMessages.swift).
+    private func observePushedMessages() {
+        let pushedMessages = self.pushedMessages
+        pushedMessages.isWanted = { [weak self] in
+            guard let self else {
+                return false
+            }
+            return self.current.saveDeleted || self.chatExceptions.current.hasAlwaysSaved
+        }
+        pushedMessages.checkDeleted = { [weak self, weak pushedMessages] in
+            let _ = self?.postbox.transaction({ transaction -> Void in
+                if let pushedMessages {
+                    pushedMessages.reportDeleted(transaction: transaction)
+                }
+            }).start()
+        }
+        self.postbox.tghubSetDeletionObserver({ transaction, ids, globalIds in
+            pushedMessages.willDelete(transaction: transaction, ids: ids, globalIds: globalIds)
+        })
+        self.network.addUpdateSink(pushedMessages)
     }
 
     deinit {

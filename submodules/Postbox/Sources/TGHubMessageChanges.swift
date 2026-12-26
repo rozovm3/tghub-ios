@@ -94,6 +94,14 @@ extension PostboxImpl {
         }
     }
 
+    /// A removed message that was never stored (TGHubUnstoredDeletions.swift).
+    func tghubReportRemoved(_ message: Message) {
+        guard self.tghubMessageChangeObserver != nil, !self.tghubIgnoresMessageChanges, self.tghubMessageChangeNamespaces.contains(message.id.namespace) else {
+            return
+        }
+        self.tghubAppend(TGHubMessageChange(message: message, kind: .removed))
+    }
+
     private func tghubAppend(_ change: TGHubMessageChange) {
         if let prepare = self.tghubMessageChangePrepare {
             self.tghubPendingMessageChanges.append(prepare(change))

@@ -76,7 +76,10 @@ extension TGHubMessageHistoryContext {
 
     func observeArrivedMessages() {
         let limit = tghubAheadMaxAge
+        let pushedMessages = self.pushedMessages
         self.postbox.tghubSetArrivedMessagesObserver(isWanted: { [weak self] message, id, location in
+            // Whatever is stored need not be remembered any longer (TGHubPushedMessages.swift).
+            pushedMessages.noteStored(id)
             guard message.flags.contains(.Incoming), !message.media.isEmpty else {
                 return false
             }

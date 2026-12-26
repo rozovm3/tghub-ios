@@ -213,7 +213,15 @@ public final class Transaction {
     
     public func deleteMessages(_ messageIds: [MessageId], forEachMedia: ((Media) -> Void)?) {
         assert(!self.disposed)
+        self.postbox?.tghubWillDelete(self, ids: messageIds, globalIds: [])
         self.postbox?.deleteMessages(messageIds, forEachMedia: forEachMedia)
+    }
+
+    /// TGHub: hands a message that was never stored to the message change observer as a removed one
+    /// (TGHubUnstoredDeletions.swift).
+    public func tghubReportRemoved(_ message: Message) {
+        assert(!self.disposed)
+        self.postbox?.tghubReportRemoved(message)
     }
 
     /// TGHub: while set, removals and overwrites are not handed to the message change observer
@@ -309,6 +317,7 @@ public final class Transaction {
             // Every requested global id, stored or not: a message never stored here maps to no MessageId
             // below, and a fetch in flight may be bringing it back (RecentlyDeletedMessages.swift).
             postbox.messageHistoryTable.recentlyDeletedMessages.add(globalIds: ids)
+            postbox.tghubWillDelete(self, ids: [], globalIds: ids)
             let messageIds = postbox.messageIdsForGlobalIds(ids)
             postbox.deleteMessages(messageIds, forEachMedia: forEachMedia)
         }
@@ -2121,6 +2130,8 @@ final class PostboxImpl {
     var tghubIsArrivedMessageWanted: ((StoreMessage, MessageId, AddMessagesLocation) -> Bool)?
     var tghubArrivedMessagesObserver: ((Transaction, [MessageId]) -> Void)?
     var tghubArrivedMessageIds: [MessageId] = []
+    // TGHub: see TGHubUnstoredDeletions.swift.
+    var tghubDeletionObserver: ((Transaction, [MessageId], [Int32]) -> Void)?
     private var currentUpdatedChatListInclusions: [PeerId: PeerChatListInclusion] = [:]
     private var currentUnsentOperations: [IntermediateMessageHistoryUnsentOperation] = []
     private var currentUpdatedSynchronizeReadStateOperations: [PeerId: PeerReadStateSynchronizationOperation?] = [:]
@@ -6229,6 +6240,14 @@ public class Postbox {
     public func tghubSetArrivedMessagesObserver(isWanted: ((StoreMessage, MessageId, AddMessagesLocation) -> Bool)?, _ f: ((Transaction, [MessageId]) -> Void)?) {
         self.impl.with { impl in
             impl.tghubSetArrivedMessagesObserver(isWanted: isWanted, f)
+        }
+    }
+
+    /// TGHub: tells `f` which messages a transaction is asked to delete, by id or by global id, stored or not, before it
+    /// does (TGHubUnstoredDeletions.swift). nil removes the observer.
+    public func tghubSetDeletionObserver(_ f: ((Transaction, [MessageId], [Int32]) -> Void)?) {
+        self.impl.with { impl in
+            impl.tghubDeletionObserver = f
         }
     }
 

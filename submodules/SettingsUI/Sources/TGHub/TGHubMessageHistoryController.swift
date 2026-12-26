@@ -26,23 +26,6 @@ private extension TGHubChatKind {
     }
 }
 
-private extension TGHubMediaChatKind {
-    func title(_ strings: TGHubStrings) -> String {
-        switch self {
-        case .privateChats:
-            return strings.inPrivateChats
-        case .privateGroups:
-            return strings.inPrivateGroups
-        case .publicGroups:
-            return strings.inPublicGroups
-        case .privateChannels:
-            return strings.inPrivateChannels
-        case .publicChannels:
-            return strings.inPublicChannels
-        }
-    }
-}
-
 extension TGHubRetention {
     func title(_ strings: TGHubStrings) -> String {
         switch self {
@@ -63,19 +46,20 @@ extension TGHubRetention {
 private enum TGHubExpandable: Hashable {
     case deleted
     case edits
-    case media
 }
 
 private final class TGHubMessageHistoryControllerArguments {
     let update: (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void
     let toggleExpanded: (TGHubExpandable) -> Void
     let chooseRetention: (TGHubChatKind) -> Void
+    let openMedia: () -> Void
     let openStorageUsage: () -> Void
 
-    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void, chooseRetention: @escaping (TGHubChatKind) -> Void, openStorageUsage: @escaping () -> Void) {
+    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void, chooseRetention: @escaping (TGHubChatKind) -> Void, openMedia: @escaping () -> Void, openStorageUsage: @escaping () -> Void) {
         self.update = update
         self.toggleExpanded = toggleExpanded
         self.chooseRetention = chooseRetention
+        self.openMedia = openMedia
         self.openStorageUsage = openStorageUsage
     }
 }
@@ -90,7 +74,7 @@ private enum TGHubMessageHistorySection: Int32 {
 private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
     case deleted(title: String, isOn: Bool, kinds: [(String, String, Bool)], isExpanded: Bool)
     case edits(title: String, isOn: Bool, kinds: [(String, String, Bool)], isExpanded: Bool)
-    case media(title: String, isOn: Bool, kinds: [(String, String, Bool)], isExpanded: Bool)
+    case media(title: String, label: String)
     case bots(String, Bool)
     case formatting(String, Bool)
     case reactions(String, Bool)
@@ -178,8 +162,8 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
                 return true
             }
             return false
-        case let .media(title, isOn, kinds, isExpanded):
-            if case let .media(rhsTitle, rhsIsOn, rhsKinds, rhsIsExpanded) = rhs, title == rhsTitle, isOn == rhsIsOn, isExpanded == rhsIsExpanded, kindsEqual(kinds, rhsKinds) {
+        case let .media(title, label):
+            if case .media(title, label) = rhs {
                 return true
             }
             return false
@@ -305,19 +289,9 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
                 }
                 return settings
             })
-        case let .media(title, isOn, kinds, isExpanded):
-            return self.expandableItem(presentationData: presentationData, arguments: arguments, which: .media, title: title, isOn: isOn, kinds: kinds, isExpanded: isExpanded, toggle: { settings, value in
-                var settings = settings
-                settings.saveMedia = value
-                return settings
-            }, toggleKind: { settings, rawValue in
-                var settings = settings
-                if settings.mediaIn.contains(rawValue) {
-                    settings.mediaIn.remove(rawValue)
-                } else {
-                    settings.mediaIn.insert(rawValue)
-                }
-                return settings
+        case let .media(title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+                arguments.openMedia()
             })
         case let .bots(text, value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
@@ -402,7 +376,7 @@ private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMe
     var entries: [TGHubMessageHistoryEntry] = []
     entries.append(.deleted(title: strings.saveDeleted, isOn: settings.saveDeleted, kinds: chatKinds(settings.deletedIn), isExpanded: expanded.contains(.deleted)))
     entries.append(.edits(title: strings.saveEdits, isOn: settings.saveEdits, kinds: chatKinds(settings.editsIn), isExpanded: expanded.contains(.edits)))
-    entries.append(.media(title: strings.saveMedia, isOn: settings.saveMedia, kinds: TGHubMediaChatKind.allCases.map { ($0.rawValue, $0.title(strings), settings.mediaIn.contains($0.rawValue)) }, isExpanded: expanded.contains(.media)))
+    entries.append(.media(title: strings.saveMedia, label: settings.saveMedia ? "\(TGHubMediaChatKind.allCases.filter({ settings.mediaIn.contains($0.rawValue) }).count)/\(TGHubMediaChatKind.allCases.count)" : strings.mediaChatsOff))
     entries.append(.bots(strings.saveInBots, settings.saveInBots))
     entries.append(.formatting(strings.saveFormatting, settings.saveFormatting))
     entries.append(.reactions(strings.saveReactions, settings.saveReactions))
@@ -467,6 +441,8 @@ public func tghubMessageHistoryController(context: AccountContext) -> ViewContro
             ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
         ])
         presentControllerImpl?(actionSheet)
+    }, openMedia: {
+        pushControllerImpl?(tghubMediaSavingController(context: context))
     }, openStorageUsage: {
         pushControllerImpl?(tghubMessageHistoryStorageController(context: context))
     })

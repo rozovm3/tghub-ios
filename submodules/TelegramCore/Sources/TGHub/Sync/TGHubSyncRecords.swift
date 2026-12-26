@@ -954,6 +954,18 @@ enum TGHubSyncSavingItem: UInt64, CaseIterable {
     case keepPrivate = 21
     case keepGroups = 22
     case keepChannels = 23
+    // The bits of `TGHubMediaKinds` that are not saved.
+    case mediaSkipPrivate = 24
+    case mediaSkipPrivateGroups = 25
+    case mediaSkipPublicGroups = 26
+    case mediaSkipPrivateChannels = 27
+    case mediaSkipPublicChannels = 28
+
+    /// The core in `third-party/tghub-sync` refuses a number it does not know, and older devices would keep the record
+    /// aside: the last five are sent once all cores know them.
+    var isKnownToCore: Bool {
+        return self.rawValue <= TGHubSyncSavingItem.keepChannels.rawValue
+    }
 }
 
 enum TGHubSyncGhostItem: UInt64, CaseIterable {

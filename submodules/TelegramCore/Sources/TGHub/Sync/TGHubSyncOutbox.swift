@@ -162,7 +162,7 @@ func tghubSyncSavingSettingsChanged(transaction: Transaction, from previous: TGH
     var items: [TGHubSyncOutboxItem] = []
     var acceptsMore = false
     let old = previous.tghubSyncValues
-    for (item, value) in settings.tghubSyncValues {
+    for (item, value) in settings.tghubSyncValues where item.isKnownToCore {
         guard let oldValue = old.first(where: { $0.item == item })?.value, oldValue != value else {
             continue
         }
@@ -170,6 +170,8 @@ func tghubSyncSavingSettingsChanged(transaction: Transaction, from previous: TGH
         switch item {
         case .keepPrivate, .keepGroups, .keepChannels:
             acceptsMore = acceptsMore || value == 0 || (oldValue != 0 && value > oldValue)
+        case .mediaSkipPrivate, .mediaSkipPrivateGroups, .mediaSkipPublicGroups, .mediaSkipPrivateChannels, .mediaSkipPublicChannels:
+            acceptsMore = acceptsMore || (oldValue & ~value) != 0
         default:
             acceptsMore = acceptsMore || value > oldValue
         }
@@ -221,7 +223,7 @@ func tghubSyncExceptionChanged(transaction: Transaction, peerId: PeerId, from pr
 func tghubSyncInitialSettings(transaction: Transaction, accountPeerId: PeerId) -> [TGHubSyncOutboxItem] {
     var items: [TGHubSyncOutboxItem] = []
     let saving = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
-    for (item, value) in saving.tghubSyncValues {
+    for (item, value) in saving.tghubSyncValues where item.isKnownToCore {
         items.append(tghubSyncSetItem(.saving(item), value))
     }
     let ghost = transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)?.get(TGHubGhostModeSettings.self) ?? .default

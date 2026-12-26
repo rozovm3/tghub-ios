@@ -11,6 +11,7 @@ extension TGHubMessageHistorySettings {
         let deleted: (TGHubChatKind) -> UInt32 = { flag(self.deletedIn.contains($0.rawValue)) }
         let edits: (TGHubChatKind) -> UInt32 = { flag(self.editsIn.contains($0.rawValue)) }
         let media: (TGHubMediaChatKind) -> UInt32 = { flag(self.mediaIn.contains($0.rawValue)) }
+        let skipped: (TGHubMediaChatKind) -> UInt32 = { UInt32(bitPattern: self.media($0).skipped.rawValue) }
         let keep: (TGHubChatKind) -> UInt32 = { UInt32(max(0, self.retention($0).rawValue)) }
         return [
             (.deleted, flag(self.saveDeleted)),
@@ -32,7 +33,12 @@ extension TGHubMessageHistorySettings {
             (.bots, flag(self.saveInBots)),
             (.keepPrivate, keep(.privateChats)),
             (.keepGroups, keep(.groups)),
-            (.keepChannels, keep(.channels))
+            (.keepChannels, keep(.channels)),
+            (.mediaSkipPrivate, skipped(.privateChats)),
+            (.mediaSkipPrivateGroups, skipped(.privateGroups)),
+            (.mediaSkipPublicGroups, skipped(.publicGroups)),
+            (.mediaSkipPrivateChannels, skipped(.privateChannels)),
+            (.mediaSkipPublicChannels, skipped(.publicChannels))
         ]
     }
 
@@ -81,7 +87,21 @@ extension TGHubMessageHistorySettings {
             self.tghubSyncKeep(.groups, value)
         case .keepChannels:
             self.tghubSyncKeep(.channels, value)
+        case .mediaSkipPrivate:
+            self.tghubSyncSkip(.privateChats, value)
+        case .mediaSkipPrivateGroups:
+            self.tghubSyncSkip(.privateGroups, value)
+        case .mediaSkipPublicGroups:
+            self.tghubSyncSkip(.publicGroups, value)
+        case .mediaSkipPrivateChannels:
+            self.tghubSyncSkip(.privateChannels, value)
+        case .mediaSkipPublicChannels:
+            self.tghubSyncSkip(.publicChannels, value)
         }
+    }
+
+    private mutating func tghubSyncSkip(_ kind: TGHubMediaChatKind, _ value: UInt32) {
+        self.updateMedia(kind, { $0.skipped = TGHubMediaKinds(rawValue: Int32(bitPattern: value)) })
     }
 
     /// A term this client does not offer becomes the next longer one it does: nothing goes earlier than was asked for.

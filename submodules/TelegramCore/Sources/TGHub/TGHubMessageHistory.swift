@@ -124,6 +124,10 @@ public struct TGHubMessageHistorySettings: Codable, Equatable {
     public var saveMedia: Bool
     /// `TGHubMediaChatKind` raw values.
     public var mediaIn: Set<String>
+    /// `TGHubMediaChatKind` raw value → what was chosen there (TGHubMediaChoice.swift); missing is the default.
+    public var mediaChoices: [String: TGHubMediaChoice]
+    /// Nothing is downloaded at once over mobile data.
+    public var mediaAheadWifiOnly: Bool
     public var saveFormatting: Bool
     public var saveReactions: Bool
     /// Shown beside the time of a deleted message.
@@ -145,6 +149,8 @@ public struct TGHubMessageHistorySettings: Codable, Equatable {
         self.saveInBots = true
         self.saveMedia = true
         self.mediaIn = Set([TGHubMediaChatKind.privateChats, .privateGroups, .privateChannels].map(\.rawValue))
+        self.mediaChoices = [:]
+        self.mediaAheadWifiOnly = false
         self.saveFormatting = true
         self.saveReactions = true
         self.deletedMark = "🧹"
@@ -164,6 +170,12 @@ public struct TGHubMessageHistorySettings: Codable, Equatable {
         self.saveInBots = try container.decodeIfPresent(Bool.self, forKey: "bots") ?? defaults.saveInBots
         self.saveMedia = try container.decodeIfPresent(Bool.self, forKey: "media") ?? defaults.saveMedia
         self.mediaIn = (try container.decodeIfPresent([String].self, forKey: "mediaIn")).map(Set.init) ?? defaults.mediaIn
+        var mediaChoices: [String: TGHubMediaChoice] = [:]
+        for kind in TGHubMediaChatKind.allCases {
+            mediaChoices[kind.rawValue] = try container.decodeIfPresent(TGHubMediaChoice.self, forKey: StringCodingKey("mediaChoice_" + kind.rawValue))
+        }
+        self.mediaChoices = mediaChoices
+        self.mediaAheadWifiOnly = try container.decodeIfPresent(Bool.self, forKey: "mediaAheadWifi") ?? defaults.mediaAheadWifiOnly
         self.saveFormatting = try container.decodeIfPresent(Bool.self, forKey: "formatting") ?? defaults.saveFormatting
         self.saveReactions = try container.decodeIfPresent(Bool.self, forKey: "reactions") ?? defaults.saveReactions
         self.deletedMark = try container.decodeIfPresent(String.self, forKey: "deletedMark") ?? defaults.deletedMark
@@ -187,6 +199,12 @@ public struct TGHubMessageHistorySettings: Codable, Equatable {
         try container.encode(self.saveInBots, forKey: "bots")
         try container.encode(self.saveMedia, forKey: "media")
         try container.encode(self.mediaIn.sorted(), forKey: "mediaIn")
+        for kind in TGHubMediaChatKind.allCases {
+            if let choice = self.mediaChoices[kind.rawValue] {
+                try container.encode(choice, forKey: StringCodingKey("mediaChoice_" + kind.rawValue))
+            }
+        }
+        try container.encode(self.mediaAheadWifiOnly, forKey: "mediaAheadWifi")
         try container.encode(self.saveFormatting, forKey: "formatting")
         try container.encode(self.saveReactions, forKey: "reactions")
         try container.encode(self.deletedMark, forKey: "deletedMark")
@@ -561,7 +579,10 @@ func tghubKeepsFilesOfDeletedMessage(transaction: Transaction, message: Message)
     }
     let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
     let kind = TGHubChatKind.privateChats.rawValue
-    return settings.saveDeleted && settings.deletedIn.contains(kind) && settings.saveMedia && settings.mediaIn.contains(TGHubMediaChatKind.privateChats.rawValue)
+    if message.media.contains(where: { TGHubMediaKinds($0) != nil && !settings.savesMedia($0, in: .privateChats) }) {
+        return false
+    }
+    return settings.saveDeleted && settings.deletedIn.contains(kind) && settings.savesMedia(in: .privateChats)
 }
 
 func tghubVersionsEntryId(_ id: MessageId) -> ItemCacheEntryId {
@@ -805,7 +826,7 @@ public final class TGHubMessageHistoryContext {
     /// same transaction (a secret chat's at once, others' with a few kinds of deletion), before the batch is handed
     /// over. Reads the settings last seen; the transaction is not used here.
     private func prepare(_ change: TGHubMessageChange) -> TGHubMessageChange {
-        guard let kinds = self.savedKinds(change, peer: change.message.peers[change.message.id.peerId], settings: self.currentValue.with { $0 }, exceptions: self.chatExceptions.current), kinds.settings.saveMedia, kinds.settings.mediaIn.contains(kinds.mediaKind.rawValue) else {
+        guard let kinds = self.savedKinds(change, peer: change.message.peers[change.message.id.peerId], settings: self.currentValue.with { $0 }, exceptions: self.chatExceptions.current), kinds.settings.savesMedia(in: kinds.mediaKind) else {
             return change
         }
         var change = change
@@ -813,7 +834,12 @@ public final class TGHubMessageHistoryContext {
         if case .replaced = change.kind {
             media = media.filter { !($0 is TelegramMediaWebpage) }
         }
-        change.keptMedia = media.compactMap { self.copyMedia($0) }
+        change.keptMedia = media.compactMap { item -> Media? in
+            if TGHubMediaKinds(item) != nil && !kinds.settings.savesMedia(item, in: kinds.mediaKind) {
+                return tghubUnkeptMedia(item)
+            }
+            return self.copyMedia(item)
+        }
         return change
     }
 
@@ -846,20 +872,22 @@ public final class TGHubMessageHistoryContext {
                 continue
             }
             let settings = kinds.settings
+            // A placeholder of what is not to be saved stays one.
+            let keptMedia = message.media.contains(where: { settings.savesMedia($0, in: kinds.mediaKind) }) ? change.keptMedia : nil
             switch change.kind {
             case .removed:
                 copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
                 copiedPeerIds.insert(message.id.peerId)
-                if !self.completeLater(message, keptMedia: change.keptMedia, target: .copy(tghubCopyId(message.id)), originalIds: originalIds) {
+                if !self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)), originalIds: originalIds) {
                     secretResourceIds.append(contentsOf: originalIds)
                 }
             case .replaced where self.isBurning(change):
                 copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: TGHubDeletedMessageAttribute(deletedAt: now, originalNamespace: message.id.namespace, burnt: true, viewed: message.flags.contains(.Incoming), isDeleted: false, noForwards: message.isCopyProtected(), selfDestruct: true)))
                 copiedPeerIds.insert(message.id.peerId)
-                let _ = self.completeLater(message, keptMedia: change.keptMedia, target: .copy(tghubCopyId(message.id)))
+                let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
             case .replaced:
                 self.storeVersion(of: message, keptMedia: change.keptMedia, transaction: transaction, settings: settings, replacedAt: now)
-                let _ = self.completeLater(message, keptMedia: change.keptMedia, target: .version(message.id, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), text: message.text))
+                let _ = self.completeLater(message, keptMedia: keptMedia, target: .version(message.id, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), text: message.text))
             }
         }
         if !secretResourceIds.isEmpty {

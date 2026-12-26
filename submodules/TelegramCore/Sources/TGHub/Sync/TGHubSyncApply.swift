@@ -341,7 +341,7 @@ struct TGHubSyncApplier {
         guard let file = self.file(target), self.rows.get(TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)) == nil, !self.isMediaHiddenHere(target, info.kind, captured: captured), let remote = self.remoteMedia(target, info: info, file: file) else {
             return [tghubSyncPlaceholder(info)]
         }
-        if self.downloadsMedia, info.kind == .photo || info.kind == .voice, let chat = self.chat(peerId), chat.settings.saveMedia, chat.settings.mediaIn.contains(chat.mediaKind.rawValue) {
+        if self.downloadsMedia, let chat = self.chat(peerId), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind) {
             self.downloads.append(remote.resource)
         }
         return [remote.media]
@@ -1670,11 +1670,11 @@ struct TGHubSyncApplier {
     func missingDownloads() -> [LocalFileMediaResource] {
         var result: [(date: UInt32, resource: LocalFileMediaResource)] = []
         for row in self.rows.rows(prefix: TGHubSyncRow.resource) {
-            guard let target = try? TGHubSyncTarget.tghubSyncDecoded(row.value), let id = tghubSyncMessageId(target.message, accountPeerId: self.accountPeerId), let chat = self.chat(id.peerId), chat.settings.saveMedia, chat.settings.mediaIn.contains(chat.mediaKind.rawValue) else {
+            guard let target = try? TGHubSyncTarget.tghubSyncDecoded(row.value), let id = tghubSyncMessageId(target.message, accountPeerId: self.accountPeerId), let chat = self.chat(id.peerId) else {
                 continue
             }
             let media = self.media(target)
-            guard let info = tghubSyncMedia(media, spoiler: false), info.kind == .photo || info.kind == .voice, let resource = self.remoteResource(media), !self.isLocal(resource) else {
+            guard let info = tghubSyncMedia(media, spoiler: false), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind), let resource = self.remoteResource(media), !self.isLocal(resource) else {
                 continue
             }
             result.append((date: target.message.date, resource: resource))

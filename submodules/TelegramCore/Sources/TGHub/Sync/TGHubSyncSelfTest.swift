@@ -28,6 +28,7 @@ private final class TGHubSyncSelfTest {
         let core = TGHubSyncEngine.selfTest()
         self.check("core \(core)", core == 0)
         self.checkCommands()
+        self.checkSavingSettings()
         self.checkRecords()
         self.checkOutput()
         self.checkRefusals()
@@ -143,6 +144,27 @@ private final class TGHubSyncSelfTest {
     }
 
     // MARK: - Checks
+
+    /// What is stored is read again as it was, and what goes to other devices comes back the same.
+    private func checkSavingSettings() {
+        self.check("default saving settings", PreferencesEntry(TGHubMessageHistorySettings.default)?.get(TGHubMessageHistorySettings.self) == TGHubMessageHistorySettings.default)
+        var settings = TGHubMessageHistorySettings.default
+        settings.retention[TGHubChatKind.groups.rawValue] = TGHubRetention.month.rawValue
+        settings.updateMedia(.publicGroups, { choice in
+            choice.skipped = [.video, .file]
+            choice.ahead = [.photo]
+            choice.limit = 50
+        })
+        settings.mediaAheadWifiOnly = true
+        self.check("saving settings", PreferencesEntry(settings)?.get(TGHubMessageHistorySettings.self) == settings)
+        var other = TGHubMessageHistorySettings.default
+        for (item, value) in settings.tghubSyncValues {
+            other.tghubSyncApply(item, value)
+        }
+        self.check("what to save is shared", other.media(.publicGroups).skipped == [.video, .file] && !other.media(.publicGroups).saves(.file) && other.media(.publicGroups).saves(.photo))
+        self.check("at once is not shared", other.media(.publicGroups).ahead.isEmpty && other.media(.publicGroups).limit == 10 && !other.mediaAheadWifiOnly)
+        self.check("not sent yet", settings.tghubSyncValues.filter({ !$0.item.isKnownToCore }).count == TGHubMediaChatKind.allCases.count)
+    }
 
     private func checkCommands() {
         let commands: [(String, TGHubSyncCommand)] = [

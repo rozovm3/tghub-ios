@@ -635,6 +635,10 @@ public final class TGHubMessageHistoryContext {
     private let openedIds = Atomic<Set<MessageId>>(value: Set())
     /// Placeholders whose files are still being downloaded (TGHubMediaCompletion.swift); set once, in `init`.
     private(set) var mediaCompletion: TGHubMediaCompletion?
+    // Downloading at once (TGHubMediaAhead.swift).
+    let arrivedMediaPipe = ValuePipe<[TGHubAheadMedia]>()
+    let collectsArrivedMedia = Atomic<Bool>(value: false)
+    let allowsMediaAhead = Atomic<Bool>(value: false)
 
     /// Now by Telegram's clock, as on Windows and Android: what is saved is dated by it, whatever the phone's shows.
     var serverTime: Int32 {
@@ -675,6 +679,7 @@ public final class TGHubMessageHistoryContext {
         }, { [weak self] transaction, changes in
             self?.process(transaction: transaction, changes: changes)
         })
+        self.observeArrivedMessages()
         self.retentionDisposable = self.startRetention()
         let versionedIds = self.versionedIds
         let _ = postbox.transaction({ [weak self] transaction -> Set<MessageId> in
@@ -1103,7 +1108,7 @@ public final class TGHubMessageHistoryContext {
     /// Ordinary messages, mine as well (deleted by the other side or another of my devices): not service messages,
     /// not in Saved Messages. The user's own deletions here never reach the observer
     /// (`Transaction.tghubSetIgnoringMessageChanges`), as in AyuGram.
-    private func isSaved(message: Message, isBot: Bool, settings: TGHubMessageHistorySettings) -> Bool {
+    func isSaved(message: Message, isBot: Bool, settings: TGHubMessageHistorySettings) -> Bool {
         if message.id.peerId == self.accountPeerId {
             return false
         }

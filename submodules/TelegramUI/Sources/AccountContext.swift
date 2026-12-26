@@ -138,6 +138,7 @@ public final class AccountContextImpl: AccountContext {
     
     public let fetchManager: FetchManager
     public let prefetchManager: PrefetchManager?
+    private let tghubAheadDownloads: TGHubAheadDownloads?
     
     public var keyShortcutsController: KeyShortcutsController?
     
@@ -345,6 +346,7 @@ public final class AccountContextImpl: AccountContext {
         self.fetchManager = FetchManagerImpl(postbox: account.postbox, storeManager: self.downloadedMediaStoreManager)
         if sharedContext.applicationBindings.isMainApp && !temp {
             self.prefetchManager = PrefetchManagerImpl(sharedContext: sharedContext, account: account, engine: self.engine, fetchManager: self.fetchManager)
+            self.tghubAheadDownloads = TGHubAheadDownloads(sharedContext: sharedContext, account: account, engine: self.engine, fetchManager: self.fetchManager)
             self.wallpaperUploadManager = WallpaperUploadManagerImpl(sharedContext: sharedContext, account: account, presentationData: sharedContext.presentationData)
             self.themeUpdateManager = ThemeUpdateManagerImpl(sharedContext: sharedContext, account: account)
             
@@ -377,6 +379,7 @@ public final class AccountContextImpl: AccountContext {
             self.giftAuctionsManager = GiftAuctionsManager(account: account)
         } else {
             self.prefetchManager = nil
+            self.tghubAheadDownloads = nil
             self.wallpaperUploadManager = nil
             self.themeUpdateManager = nil
             self.inAppPurchaseManager = nil

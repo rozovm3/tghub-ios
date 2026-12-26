@@ -2117,6 +2117,10 @@ final class PostboxImpl {
     var tghubIgnoresMessageChanges = false
     var tghubMessageChangeNamespaces = Set<MessageId.Namespace>()
     var tghubPendingMessageChanges: [TGHubMessageChange] = []
+    // TGHub: see TGHubArrivedMessages.swift.
+    var tghubIsArrivedMessageWanted: ((StoreMessage, MessageId, AddMessagesLocation) -> Bool)?
+    var tghubArrivedMessagesObserver: ((Transaction, [MessageId]) -> Void)?
+    var tghubArrivedMessageIds: [MessageId] = []
     private var currentUpdatedChatListInclusions: [PeerId: PeerChatListInclusion] = [:]
     private var currentUnsentOperations: [IntermediateMessageHistoryUnsentOperation] = []
     private var currentUpdatedSynchronizeReadStateOperations: [PeerId: PeerReadStateSynchronizationOperation?] = [:]
@@ -2741,6 +2745,7 @@ final class PostboxImpl {
     }
     
     fileprivate func addMessages(transaction: Transaction, messages: [StoreMessage], location: AddMessagesLocation) -> [Int64: MessageId] {
+        self.tghubCollectArrivedMessages(messages, location: location)
         // R2 holes below each new message only: one already stored is where it was, its spaces as they were. Each
         // anchored chat's anchor is read before its batch is stored, so a first read's initial anchor (the seed's hook)
         // sees the store as it was and a first store above the history never takes itself as the anchor. The derived
@@ -4196,6 +4201,7 @@ final class PostboxImpl {
         self.afterBegin(transaction: transaction)
         let result = f(transaction)
         self.tghubFlushMessageChanges(transaction)
+        self.tghubFlushArrivedMessages(transaction)
         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
         transaction.disposed = true
         self.valueBox.commit()
@@ -6214,6 +6220,15 @@ public class Postbox {
     public func tghubSetMessageChangeObserver(namespaces: Set<MessageId.Namespace>, mayBeEdit: (([MessageAttribute]) -> Bool)? = nil, prepare: ((TGHubMessageChange) -> TGHubMessageChange)?, _ f: ((Transaction, [TGHubMessageChange]) -> Void)?) {
         self.impl.with { impl in
             impl.tghubSetMessageChangeObserver(namespaces: namespaces, mayBeEdit: mayBeEdit, prepare: prepare, f)
+        }
+    }
+
+    /// TGHub: hands every transaction's messages that were not stored before and are `isWanted` to `f`, inside the
+    /// transaction, before it commits (TGHubArrivedMessages.swift). `isWanted` must not use the transaction. nil removes the
+    /// observer.
+    public func tghubSetArrivedMessagesObserver(isWanted: ((StoreMessage, MessageId, AddMessagesLocation) -> Bool)?, _ f: ((Transaction, [MessageId]) -> Void)?) {
+        self.impl.with { impl in
+            impl.tghubSetArrivedMessagesObserver(isWanted: isWanted, f)
         }
     }
 

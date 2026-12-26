@@ -45,7 +45,12 @@ struct TGHubUnfinishedMedia {
     let resource: TelegramMediaResource
     /// The files the deletion would have removed at once (a secret chat's); they go when nothing waits for them.
     let originalIds: [MediaResourceId]
+    /// The file may be asked for, once, if nobody was downloading it.
+    let mayBegin: Bool
 }
+
+/// So many downloads at most are begun in a chat for messages that are gone, however many go at once.
+private let tghubMaxBegunDownloads = 50
 
 final class TGHubMediaCompletion {
     private struct State {
@@ -69,19 +74,22 @@ final class TGHubMediaCompletion {
         }
     }
 
-    /// Joins the download of the item's file if one is running, so that it does not stop with the message.
+    /// Joins the download of the item's file if one is running, so that it does not stop with the message, or begins one
+    /// if the item allows it.
     func add(_ item: TGHubUnfinishedMedia) {
         let disposable = MetaDisposable()
         var id = 0
+        var mayBegin = item.mayBegin
         let _ = self.state.modify { state in
             var state = state
+            mayBegin = item.mayBegin && state.items.values.filter({ $0.item.mayBegin && $0.item.target.peerId == item.target.peerId }).count < tghubMaxBegunDownloads
             id = state.nextId
             state.nextId += 1
             state.items[id] = (item, disposable)
             return state
         }
         let itemId = id
-        disposable.set(self.isFinished(item).start(next: { [weak self] isFinished in
+        disposable.set(self.isFinished(item, mayBegin: mayBegin).start(next: { [weak self] isFinished in
             self?.end(itemId, isFinished: isFinished)
         }))
     }
@@ -106,11 +114,11 @@ final class TGHubMediaCompletion {
         }
     }
 
-    private func isFinished(_ item: TGHubUnfinishedMedia) -> Signal<Bool, NoError> {
+    private func isFinished(_ item: TGHubUnfinishedMedia, mayBegin: Bool) -> Signal<Bool, NoError> {
         let mediaBox = self.mediaBox
         return mediaBox.tghubIsFetchedInFull(item.resource)
         |> mapToSignal { isFetched -> Signal<Bool, NoError> in
-            if !isFetched {
+            if !isFetched && !mayBegin {
                 return .single(false)
             }
             return tghubFetchInFull(item, mediaBox: mediaBox)
@@ -118,8 +126,8 @@ final class TGHubMediaCompletion {
     }
 }
 
-/// Telegram's own download of the item's file; it joins the one that runs. The message is gone, so nobody is asked for a
-/// new reference to the file: without a valid one the download just fails.
+/// Telegram's own download of the item's file; it joins the one that runs, if there is one. The message is gone, so
+/// nobody is asked for a new reference to the file: without a valid one the download just fails.
 private func tghubFetchInFull(_ item: TGHubUnfinishedMedia, mediaBox: MediaBox) -> Signal<Bool, NoError> {
     var contentType: MediaResourceUserContentType = .image
     var statsCategory: MediaResourceStatsCategory = .image
@@ -145,7 +153,7 @@ extension TGHubMessageHistoryContext {
         }
         for media in message.media {
             if let resource = tghubMainResource(media) {
-                self.mediaCompletion?.add(TGHubUnfinishedMedia(target: target, media: media, resource: resource, originalIds: originalIds))
+                self.mediaCompletion?.add(TGHubUnfinishedMedia(target: target, media: media, resource: resource, originalIds: originalIds, mayBegin: self.beginsForDeleted(message)))
                 return true
             }
         }

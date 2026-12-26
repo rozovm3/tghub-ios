@@ -136,6 +136,7 @@ private final class TGHubSyncSelfTest {
             ("eraseMessages", .eraseMessages(TGHubSyncEraseMessages(peer: TGHubSyncPeer(kind: .channel, id: 42), ids: [self.ids[1], self.ids[0], self.ids[1]], until: nil))),
             ("eraseVersions", .eraseVersions(TGHubSyncEraseVersions(peer: self.peer, keys: [self.versionKey], until: 1_700_000_300))),
             ("eraseMedia", .eraseMedia(TGHubSyncEraseMedia(peer: self.peer, ids: self.ids, kinds: [.sticker, .photo], until: nil))),
+            ("eraseMediaUntil", .eraseMedia(TGHubSyncEraseMedia(peer: self.peer, ids: self.ids, kinds: [], until: 1_700_000_100))),
             ("ownClear", .ownClear(TGHubSyncOwnClear(peer: self.peer, last: self.ids[1], at: 1_700_000_400))),
             ("seen", .seen(TGHubSyncSeen(peer: self.peer, root: 12, last: self.ids[0]))),
             ("file", .file(self.file)),
@@ -602,6 +603,13 @@ private final class TGHubSyncSelfTest {
         let other = TGHubSyncMessageKey(peer: self.peer, date: 1_700_000_000, id: 70001)
         let version = TGHubSyncTarget.version(TGHubSyncVersionKey(message: self.key, date: 1_700_000_001, text: tghubSyncTextHash("a")))
         self.check("erased count", tghubSyncErasedCount(copies: [], others: []) == 0 && tghubSyncErasedCount(copies: [self.key], others: [version, .copy(self.key), .copy(other)]) == 2 && tghubSyncErasedCount(copies: [], others: [version]) == 1)
+
+        // Media erased at 100: what was saved before or in that second goes, what was saved later stays, in whatever order
+        // several erasures come.
+        self.check("media erased up to a moment", tghubSyncErases(until: 100, captured: 99) && tghubSyncErases(until: 100, captured: 100) && !tghubSyncErases(until: 100, captured: 101))
+        let untils: [UInt32] = [100, 200, 100]
+        self.check("media erased twice", untils.map({ tghubSyncErases(until: $0, captured: 150) }) == [false, true, false])
+        self.check("media erased without a time", tghubSyncErases(until: nil, captured: UInt32.max) && tghubSyncErases(until: nil, captured: nil) && tghubSyncErases(until: 100, captured: nil))
     }
 
     /// An engine of nobody, with nothing saved: it must do nothing by itself and refuse what it cannot do.
@@ -682,6 +690,7 @@ private let tghubSyncTestVectors: [String: String] = [
     831a6553f22c
     """,
     "eraseMedia": "8214820082048482021a499602d282821a6553f10007821a6553f10019012c820007f6",
+    "eraseMediaUntil": "8214820082048482021a499602d282821a6553f10007821a6553f10019012c801a6553f164",
     "ownClear": "8214820082058382021a499602d2821a6553f10019012c1a6553f290",
     "seen": "8214820082068382021a499602d20c821a6553f10007",
     "file": """

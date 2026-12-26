@@ -47,6 +47,9 @@ enum TGHubSyncRow {
     /// There while nothing is deleted by age, until the user has confirmed the terms: they may have come from a device that
     /// is not theirs. It outlives every connection.
     static let termsHeld = Data([0x10])
+    /// + target: when what this device has saved itself was saved first, if another device was earlier. What is erased up
+    /// to a moment goes by that; the time shown and counted here stays this device's own.
+    static let captured = Data([0x11])
 
     static func key(_ prefix: Data, _ value: TGHubSyncCodable) -> Data {
         return prefix + value.tghubSyncEncoded()
@@ -85,7 +88,7 @@ enum TGHubSyncRow {
     /// The engine's own rows and what only makes sense with them. What was saved stays, also what is hidden or waits for its
     /// chat.
     static func removeConnection(_ rows: TGHubSyncRows, keepingEngine: Bool = false) {
-        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common] {
+        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured] {
             rows.removeAll(prefix: prefix)
         }
         if !keepingEngine {

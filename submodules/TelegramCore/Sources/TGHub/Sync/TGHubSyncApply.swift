@@ -148,6 +148,15 @@ func tghubSyncErasedCount(copies: Set<TGHubSyncMessageKey>, others: Set<TGHubSyn
     return copies.count + others.filter { !copies.contains($0.message) }.count
 }
 
+/// Whether media saved at `captured` is erased with what was saved up to `until`; in the same second it is. Without
+/// `until` all is meant, whenever it is saved. Without `captured` there is nothing here that could stay.
+func tghubSyncErases(until: UInt32?, captured: UInt32?) -> Bool {
+    guard let until, let captured else {
+        return true
+    }
+    return captured <= until
+}
+
 // MARK: - The rows beside the history
 
 /// One transaction's view of the history and of Sync's rows.
@@ -477,9 +486,9 @@ struct TGHubSyncApplier {
                 self.eraseVersion(key)
             }
         case let .eraseMedia(erase):
-            // `kinds` belongs to `until`: of the messages named here all media are meant.
+            // `until` is about these messages alone: the engine tells what else is erased by naming it.
             for id in erase.ids {
-                self.eraseMedia(id, peer: erase.peer)
+                self.eraseMedia(id, peer: erase.peer, until: erase.until)
             }
         case let .seen(seen):
             self.applySeen(seen)
@@ -579,6 +588,7 @@ struct TGHubSyncApplier {
             return
         }
         self.unstash(copy.key)
+        self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.captured, target))
         let copyId = tghubCopyId(id)
         var facts = tghubSyncFacts(copy, now: self.now)
         if let current = self.transaction.getMessage(copyId), let currentFacts = current.tghubDeleted {
@@ -600,6 +610,7 @@ struct TGHubSyncApplier {
                     mediaInfo: currentFacts.mediaInfo ?? (tghubSyncIsPlaceholder(current.media) ? facts.mediaInfo : nil)
                 )
                 self.history.updateFacts(copyId: copyId, transaction: self.transaction, { _ in updated })
+                self.noteCaptured(target, copy.captured, own: updated.deletedAt)
                 if isOtherText {
                     self.keepOtherText(copy, id: id)
                 }
@@ -669,12 +680,14 @@ struct TGHubSyncApplier {
             return
         }
         self.forgetGone(target, message: true)
+        self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.captured, target))
         var versions = self.versions(id)
         if let index = versions.firstIndex(where: { self.key(of: $0, id: id) == key }) {
             let current = versions[index]
             if !current.isForeign {
                 let info = current.mediaInfo ?? (tghubSyncIsPlaceholder(current.media) ? record.media?.tghubSyncEncoded() : nil)
                 versions[index] = current.with(media: current.media, mediaInfo: info).with(hiding: 0)
+                self.noteCaptured(target, record.captured, own: current.replacedAt)
             } else {
                 var media = current.media
                 if media.isEmpty || tghubSyncIsPlaceholder(media) {
@@ -699,6 +712,67 @@ struct TGHubSyncApplier {
         self.history.refreshShownVersions(of: id, transaction: self.transaction)
     }
 
+    // MARK: When it was saved
+
+    private func noteCaptured(_ target: TGHubSyncTarget, _ captured: UInt32, own: Int32) {
+        if captured < tghubSyncTimestamp(own) {
+            self.rows.set(TGHubSyncRow.key(TGHubSyncRow.captured, target), TGHubSyncRow.key(Data([0]), number: Int64(captured)))
+        }
+    }
+
+    /// When this copy or version was saved first on any device; nil if it is not here. A hidden copy has to be taken out
+    /// before.
+    private func captured(_ target: TGHubSyncTarget) -> UInt32? {
+        for prefix in [TGHubSyncRow.waiting, TGHubSyncRow.waitingAside] {
+            if let merged = self.rows.get(TGHubSyncRow.key(prefix, target)).flatMap({ try? TGHubSyncMerged.tghubSyncDecoded($0) }) {
+                switch merged.body {
+                case let .copy(copy):
+                    return copy.captured
+                case let .version(version):
+                    return version.captured
+                default:
+                    break
+                }
+            }
+        }
+        guard let id = tghubSyncMessageId(target.message, accountPeerId: self.accountPeerId) else {
+            return nil
+        }
+        let own: Int32
+        switch target {
+        case let .copy(key):
+            guard let message = self.transaction.getMessage(tghubCopyId(id)), message.timestamp == tghubSyncLocalTimestamp(key.date), let facts = message.tghubDeleted else {
+                return nil
+            }
+            own = facts.deletedAt
+        case let .version(key):
+            guard let version = self.versions(id).first(where: { self.key(of: $0, id: id) == key }) else {
+                return nil
+            }
+            // As in the record (`tghubSyncVersionRecord`).
+            own = version.replacedAt > 0 ? version.replacedAt : version.date
+        }
+        let earlier = self.rows.get(TGHubSyncRow.key(TGHubSyncRow.captured, target)).flatMap(TGHubSyncRow.number).flatMap { UInt32(exactly: $0) }
+        return min(tghubSyncTimestamp(own), earlier ?? UInt32.max)
+    }
+
+    /// The copy, the versions and the waiting records of a message whose media is erased with what was saved up to
+    /// `until`. Found anew each time: several erasures of one message may come, and `captured` may have changed since.
+    private func erasedTargets(_ key: TGHubSyncMessageKey, until: UInt32?) -> [TGHubSyncTarget] {
+        var targets: [TGHubSyncTarget] = [.copy(key)]
+        for target in self.waitingTargets(of: key) where !targets.contains(target) {
+            targets.append(target)
+        }
+        if let id = tghubSyncMessageId(key, accountPeerId: self.accountPeerId) {
+            for version in self.versions(id) {
+                if let versionKey = self.key(of: version, id: id), versionKey.message == key {
+                    targets.append(.version(versionKey))
+                }
+            }
+        }
+        return targets.filter { tghubSyncErases(until: until, captured: self.captured($0)) }
+    }
+
     // MARK: Erased here for good
 
     private func key(_ id: TGHubSyncMessageId, peer: TGHubSyncPeer) -> TGHubSyncMessageKey {
@@ -706,7 +780,7 @@ struct TGHubSyncApplier {
     }
 
     private func forgetTarget(_ target: TGHubSyncTarget) {
-        for prefix in [TGHubSyncRow.file, TGHubSyncRow.hidden, TGHubSyncRow.waiting, TGHubSyncRow.waitingAside, TGHubSyncRow.gone] {
+        for prefix in [TGHubSyncRow.file, TGHubSyncRow.hidden, TGHubSyncRow.waiting, TGHubSyncRow.waitingAside, TGHubSyncRow.gone, TGHubSyncRow.captured] {
             self.rows.remove(TGHubSyncRow.key(prefix, target))
         }
         let stashed = TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)
@@ -795,22 +869,18 @@ struct TGHubSyncApplier {
         return rows.compactMap { self.waitingTarget($0.value) }.filter { $0.message == key }
     }
 
-    private func eraseMedia(_ id: TGHubSyncMessageId, peer: TGHubSyncPeer) {
+    private func eraseMedia(_ id: TGHubSyncMessageId, peer: TGHubSyncPeer, until: UInt32?) {
         let key = self.key(id, peer: peer)
         let wasHidden = self.takeOut(key)
-        var targets: [TGHubSyncTarget] = [.copy(key)]
-        targets.append(contentsOf: self.waitingTargets(of: key))
+        let targets = Set(self.erasedTargets(key, until: until))
         if let messageId = tghubSyncMessageId(key, accountPeerId: self.accountPeerId) {
             self.history.mediaCompletion?.cancel(where: { item in
                 switch item.target {
                 case let .copy(id):
-                    return id == tghubCopyId(messageId)
-                case let .version(id, _, _):
-                    return id == messageId
+                    return id == tghubCopyId(messageId) && targets.contains(.copy(key))
+                case let .version(id, date, text):
+                    return id == messageId && targets.contains(.version(tghubSyncVersionKey(message: key, date: date, text: text)))
                 }
-            })
-            targets.append(contentsOf: self.versions(messageId).compactMap { version -> TGHubSyncTarget? in
-                return self.key(of: version, id: messageId).map { TGHubSyncTarget.version($0) }
             })
         }
         for target in targets {
@@ -822,7 +892,7 @@ struct TGHubSyncApplier {
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.file, target))
             self.forgetGone(target, file: true)
         }
-        for item in self.mediaTargets(id, peer: peer) {
+        for item in self.mediaTargets(id, peer: peer) where targets.contains(item.target) {
             self.deleteFiles(item.media)
             self.replaceMedia(item.target, self.placeholders(item.media), info: tghubSyncMedia(item.media, spoiler: false)?.tghubSyncEncoded())
         }
@@ -855,25 +925,21 @@ struct TGHubSyncApplier {
             for id in erase.ids {
                 let key = self.key(id, peer: erase.peer)
                 let wasHidden = self.takeOut(key)
+                let targets = Set(self.erasedTargets(key, until: erase.until))
                 // Nothing is here of these yet: an empty row keeps their files from being shown.
-                for target in self.waitingTargets(of: key) {
+                for target in self.waitingTargets(of: key) where targets.contains(target) {
                     let row = TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)
                     if self.rows.get(row) == nil {
                         self.rows.set(row, tghubSyncStashMedia([]))
                     }
                 }
-                for item in self.mediaTargets(id, peer: erase.peer) {
+                for item in self.mediaTargets(id, peer: erase.peer) where targets.contains(item.target) {
                     self.rows.set(TGHubSyncRow.key(TGHubSyncRow.stashedMedia, item.target), tghubSyncStashMedia(item.media))
                     self.replaceMedia(item.target, self.placeholders(item.media), info: tghubSyncMedia(item.media, spoiler: false)?.tghubSyncEncoded())
                 }
                 // From now on the engine counts the days.
-                self.forgetGone(.copy(key), file: true)
-                if let messageId = tghubSyncMessageId(key, accountPeerId: self.accountPeerId) {
-                    for version in self.versions(messageId) {
-                        if let versionKey = self.key(of: version, id: messageId), versionKey.message == key {
-                            self.forgetGone(.version(versionKey), file: true)
-                        }
-                    }
+                for target in targets {
+                    self.forgetGone(target, file: true)
                 }
                 if wasHidden {
                     self.stash(key)
@@ -1032,14 +1098,12 @@ struct TGHubSyncApplier {
                     continue
                 }
                 let wasHidden = self.takeOut(key)
-                var targets: [TGHubSyncTarget] = [.copy(key)]
-                targets.append(contentsOf: self.waitingTargets(of: key))
-                targets.append(contentsOf: self.versions(messageId).compactMap { version -> TGHubSyncTarget? in
-                    return self.key(of: version, id: messageId).map { TGHubSyncTarget.version($0) }
-                })
-                // What is gone with a disconnected device stays hidden until the user decides.
-                for target in targets where !(self.gone(target)?.isFile ?? false) {
+                // What is gone with a disconnected device stays hidden until the user decides. If an earlier erasure still
+                // counts, it comes next.
+                for target in self.erasedTargets(key, until: erase.until) where !(self.gone(target)?.isFile ?? false) {
                     self.returnMedia(target, id: messageId)
+                    // The server may have deleted the file since. If it has not, the engine tells of it again.
+                    self.forgetFile(target)
                 }
                 if wasHidden {
                     self.stash(key)
@@ -1945,9 +2009,10 @@ struct TGHubSyncApplier {
             }
             let sortedKinds = wanted.sorted(by: { $0.rawValue < $1.rawValue })
             let sortedIds = ids.sorted()
+            // Each piece says until when: what is saved of these messages later keeps its media.
             for start in stride(from: 0, to: sortedIds.count, by: TGHubSyncEraseMessages.maxCount) {
                 let part = Array(sortedIds[start ..< min(start + TGHubSyncEraseMessages.maxCount, sortedIds.count)])
-                items.append(.command(.record(TGHubSyncMerged(.eraseMedia(TGHubSyncEraseMedia(peer: peer, ids: part, kinds: sortedKinds, until: nil))))))
+                items.append(.command(.record(TGHubSyncMerged(.eraseMedia(TGHubSyncEraseMedia(peer: peer, ids: part, kinds: [], until: until))))))
             }
             items.append(.command(.record(TGHubSyncMerged(.eraseMedia(TGHubSyncEraseMedia(peer: peer, ids: [], kinds: sortedKinds, until: until))))))
         }

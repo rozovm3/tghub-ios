@@ -661,8 +661,10 @@ struct TGHubSyncEraseMedia: TGHubSyncCodable {
     let peer: TGHubSyncPeer
     /// Sorted, each once.
     let ids: [TGHubSyncMessageId]
-    /// Sorted, each once.
+    /// Sorted, each once. Of these all media of the chat saved up to `until`, whatever `ids` names. Never in events.
     let kinds: [TGHubSyncMediaKind]
+    /// Of the messages in `ids` only what was saved up to then; nil: all their media, also what is saved later, as in
+    /// everything erased before there were times.
     let until: UInt32?
 
     init(peer: TGHubSyncPeer, ids: [TGHubSyncMessageId], kinds: [TGHubSyncMediaKind], until: UInt32?) {

@@ -1,5 +1,6 @@
 import Foundation
 import Postbox
+import SwiftSignalKit
 
 public extension Account {
     /// TGHub Ghost Mode, reading: whether an automatic read up to `messageIndex` is held back. When it is,
@@ -9,9 +10,25 @@ public extension Account {
         guard self.tghubGhostMode.hidesAutomaticRead(peerId: messageIndex.id.peerId) else {
             return false
         }
-        self.stateManager.notifyAppliedIncomingReadMessages([messageIndex.id])
+        // Of a topic only its own notifications go, by its mark (`tghubClearSeenNotifications`): this goes by the chat.
+        if threadId == nil {
+            self.stateManager.notifyAppliedIncomingReadMessages([messageIndex.id])
+        }
         // TGHub: v1.1, the message the read would have reached is marked as seen ("Hide read on my side").
         self.tghubGhostMode.readMarks.record(index: messageIndex, threadId: threadId)
         return true
+    }
+
+    /// `AccountStateManager.notificationMessages` without what was already seen while reads were held back, here or on
+    /// another device with Sync: the server still has it unread, so messages fetched later would sound once more.
+    var tghubNotificationMessages: Signal<[([Message], PeerGroupId, Bool, MessageHistoryThreadData?)], NoError> {
+        let readMarks: TGHubReadMarksContext = self.tghubGhostMode.readMarks
+        return self.stateManager.notificationMessages
+        |> map { messageList -> [([Message], PeerGroupId, Bool, MessageHistoryThreadData?)] in
+            let marks = readMarks.currentStoredMarks
+            return messageList.filter { item in
+                return !item.0.allSatisfy({ marks.isSeen($0) })
+            }
+        }
     }
 }

@@ -88,6 +88,34 @@ public struct TGHubReadMarks: Codable, Equatable {
         return self.order.filter({ $0.threadId == nil }).map(\.peerId)
     }
 
+    /// Whether a message of a chat (not a secret one), `threadId`: its topic, was seen while reads were held back, here or on
+    /// another device with Sync. What Ghost Mode hides does not matter here: seen stays seen after it has been turned off.
+    public func isSeen(peerId: PeerId, threadId: Int64?, id: Int32) -> Bool {
+        if let mark = self.mark(peerId: peerId, threadId: nil), id <= mark {
+            return true
+        }
+        if let threadId, let mark = self.mark(peerId: peerId, threadId: threadId), id <= mark {
+            return true
+        }
+        return false
+    }
+
+    func isSeen(_ message: Message) -> Bool {
+        guard message.flags.contains(.Incoming) else {
+            return false
+        }
+        if message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+            guard let mark = self.mark(peerId: message.id.peerId, threadId: nil) else {
+                return false
+            }
+            return message.timestamp <= mark
+        }
+        guard message.id.namespace == Namespaces.Message.Cloud else {
+            return false
+        }
+        return self.isSeen(peerId: message.id.peerId, threadId: message.threadId, id: message.id.id)
+    }
+
     mutating func set(_ key: TGHubReadMarkKey, id: Int32) {
         if self.marks[key] == nil {
             self.order.append(key)
@@ -1082,6 +1110,11 @@ public final class TGHubReadMarksContext {
             return view.values[TGHubReadMarksKeys.account]?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
         }
         |> distinctUntilChanged
+    }
+
+    /// `marks` now; none before they have been read at the start.
+    var currentStoredMarks: TGHubReadMarks {
+        return self.currentMarks.with { $0 } ?? TGHubReadMarks()
     }
 
     /// What the UI hides now; empty (the real state) while no chat's reads are held back.

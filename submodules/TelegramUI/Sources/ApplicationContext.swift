@@ -149,6 +149,7 @@ final class AuthorizedApplicationContext {
     private var presentationDataDisposable: Disposable?
     private var displayAlertsDisposable: Disposable?
     private var removeNotificationsDisposable: Disposable?
+    private var tghubSeenNotificationsDisposable: Disposable?
     
     private var applicationInForegroundDisposable: Disposable?
     
@@ -304,7 +305,8 @@ final class AuthorizedApplicationContext {
         }))
 
         let engine = context.engine
-        self.notificationMessagesDisposable.set((context.account.stateManager.notificationMessages
+        // TGHub: without what was seen under Ghost Mode, here or on another device with Sync.
+        self.notificationMessagesDisposable.set((context.account.tghubNotificationMessages
         |> mapToSignal { messageList in
             return engine.data.get(EngineDataMap(
                 messageList.compactMap { item -> TelegramEngine.EngineData.Item.Messages.ChatListIndex? in
@@ -787,6 +789,7 @@ final class AuthorizedApplicationContext {
                 strongSelf.context.sharedContext.applicationBindings.clearMessageNotifications(ids)
             }
         })
+        self.tghubSeenNotificationsDisposable = tghubClearSeenNotifications(account: context.account, applicationInForeground: context.sharedContext.applicationBindings.applicationInForeground)
        
         let importableContacts = self.context.sharedContext.contactDataManager?.importable() ?? .single([:])
         let optionalImportableContacts = self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.contactsSettings))
@@ -873,6 +876,7 @@ final class AuthorizedApplicationContext {
         self.passcodeStatusDisposable.dispose()
         self.displayAlertsDisposable?.dispose()
         self.removeNotificationsDisposable?.dispose()
+        self.tghubSeenNotificationsDisposable?.dispose()
         self.presentationDataDisposable?.dispose()
         self.enablePostboxTransactionsDiposable?.dispose()
         self.termsOfServiceProceedToBotDisposable.dispose()

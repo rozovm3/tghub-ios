@@ -103,7 +103,10 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
             // TGHub Ghost Mode: the read mark (the chat's or the topic's) stays where it is; shown
             // notifications are dismissed. Mentions and reactions above are still consumed.
             if let tghubGhostMode, tghubGhostMode.hidesAutomaticRead(peerId: peerId) {
-                stateManager.notifyAppliedIncomingReadMessages([index.id])
+                // Of a topic only its own notifications go, by its mark: this goes by the chat.
+                if threadId == nil {
+                    stateManager.notifyAppliedIncomingReadMessages([index.id])
+                }
                 // TGHub: v1.1, the message the read would have reached is marked as seen ("Hide read on my side").
                 tghubGhostMode.readMarks.record(transaction: transaction, index: index, threadId: threadId)
                 continue

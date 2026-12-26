@@ -5917,6 +5917,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         var shouldClipOnTransitions = true
         var unsupportedZones: [CGRect] = []
         var contentNodeIndex = 0
+        let tghubDimsDeletedParts = tghubTranslucentDeleted(item) == .deletedParts
         for (relativeFrame, properties, useContentOrigin, apply) in contentNodeFramesPropertiesAndApply {
             apply(animation, synchronousLoads, applyInfo)
             
@@ -5926,6 +5927,17 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             
             let contentNode = strongSelf.contentNodes[contentNodeIndex]
             
+            // TGHub: "Semi-transparent deleted" of an album with some of its messages still there. A node may be passed on
+            // from one message to another.
+            if contentNode is ChatMessageMediaBubbleContentNode || contentNode is ChatMessageFileBubbleContentNode {
+                let dims = tghubDimsDeletedParts && contentNode.item?.message.id.namespace == Namespaces.Message.TGHubDeleted
+                let alpha: CGFloat = dims ? tghubDeletedAlpha : 1.0
+                if contentNode.alpha != alpha {
+                    contentNode.allowsGroupOpacity = dims
+                    contentNode.alpha = alpha
+                }
+            }
+
             if contentNode.disablesClipping {
                 shouldClipOnTransitions = false
             }

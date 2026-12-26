@@ -700,6 +700,23 @@ public protocol ChatMessageBubblelessStickySelectionCheck: AnyObject {
     func updateBubblelessSelectionVisibleTop(_ visibleTop: CGFloat)
 }
 
+/// TGHub: how see-through the kept copies of deleted messages are with "Semi-transparent deleted".
+public let tghubDeletedAlpha: CGFloat = 0.5
+
+public enum TGHubTranslucentDeleted {
+    case none
+    case whole
+    /// An album with some of its messages still there.
+    case deletedParts
+}
+
+public func tghubTranslucentDeleted(_ item: ChatMessageItem) -> TGHubTranslucentDeleted {
+    guard item.content.contains(where: { $0.0.id.namespace == Namespaces.Message.TGHubDeleted }), item.context.account.tghubMessageHistory.current.semiTransparent else {
+        return .none
+    }
+    return item.content.allSatisfy({ $0.0.id.namespace == Namespaces.Message.TGHubDeleted }) ? .whole : .deletedParts
+}
+
 open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     public let layoutConstants = (ChatMessageItemLayoutConstants.compact, ChatMessageItemLayoutConstants.regular)
     
@@ -755,13 +772,16 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     open func setupItem(_ item: ChatMessageItem, synchronousLoad: Bool) {
         self.item = item
         
-        // TGHub: "Semi-transparent deleted" of the message history settings; the alpha is touched only for such copies
-        // (not for an album with some of its messages still there).
-        let tghubTranslucent = item.content.allSatisfy({ $0.0.id.namespace == Namespaces.Message.TGHubDeleted }) && item.context.account.tghubMessageHistory.current.semiTransparent
-        if tghubTranslucent {
-            self.alpha = 0.5
+        // TGHub: "Semi-transparent deleted" of the message history settings; the alpha is touched only for such copies. Of an
+        // album with some of its messages still there only the deleted parts are dimmed (`ChatMessageBubbleItemNode`).
+        // The app has group opacity off (`UIViewGroupOpacity`): without it here the bubble, the picture, the text and the time
+        // would each be half-transparent by themselves and show through one another.
+        if tghubTranslucentDeleted(item) == .whole {
+            self.allowsGroupOpacity = true
+            self.alpha = tghubDeletedAlpha
             self.tghubIsTranslucent = true
         } else if self.tghubIsTranslucent {
+            self.allowsGroupOpacity = false
             self.alpha = 1.0
             self.tghubIsTranslucent = false
         }

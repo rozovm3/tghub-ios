@@ -170,7 +170,12 @@ public struct TGHubMessageHistorySettings: Codable, Equatable {
         self.editedMark = try container.decodeIfPresent(String.self, forKey: "editedMark") ?? defaults.editedMark
         self.useIcons = try container.decodeIfPresent(Bool.self, forKey: "icons") ?? defaults.useIcons
         self.semiTransparent = try container.decodeIfPresent(Bool.self, forKey: "semiTransparent") ?? defaults.semiTransparent
-        self.retention = try container.decodeIfPresent([String: Int32].self, forKey: "retention") ?? defaults.retention
+        // One key for each kind: Postbox's coder stops the app at a dictionary with string keys.
+        var retention: [String: Int32] = [:]
+        for kind in TGHubChatKind.allCases {
+            retention[kind.rawValue] = try container.decodeIfPresent(Int32.self, forKey: StringCodingKey("retention_" + kind.rawValue))
+        }
+        self.retention = retention
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -188,7 +193,11 @@ public struct TGHubMessageHistorySettings: Codable, Equatable {
         try container.encode(self.editedMark, forKey: "editedMark")
         try container.encode(self.useIcons, forKey: "icons")
         try container.encode(self.semiTransparent, forKey: "semiTransparent")
-        try container.encode(self.retention, forKey: "retention")
+        for kind in TGHubChatKind.allCases {
+            if let days = self.retention[kind.rawValue] {
+                try container.encode(days, forKey: StringCodingKey("retention_" + kind.rawValue))
+            }
+        }
     }
 
     public func retention(_ kind: TGHubChatKind) -> TGHubRetention {

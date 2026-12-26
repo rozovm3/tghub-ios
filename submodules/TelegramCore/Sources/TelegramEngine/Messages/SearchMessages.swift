@@ -685,7 +685,8 @@ func _internal_downloadMessage(accountPeerId: PeerId, postbox: Postbox, network:
     return postbox.transaction { transaction -> Message? in
         return transaction.getMessage(messageId)
     } |> mapToSignal { message in
-        if let _ = message {
+        // TGHub: a kept copy is not on the server; one erased here is gone.
+        if message != nil || messageId.tghubIsCopy {
             return .single(message)
         } else {
             return postbox.loadedPeerWithId(messageId.peerId)
@@ -773,6 +774,10 @@ func _internal_downloadMessage(accountPeerId: PeerId, postbox: Postbox, network:
 
 func fetchRemoteMessage(accountPeerId: PeerId, postbox: Postbox, source: FetchMessageHistoryHoleSource, message: MessageReference) -> Signal<Message?, NoError> {
     guard case let .message(peer, _, id, _, _, _, threadId) = message.content else {
+        return .single(nil)
+    }
+    // TGHub: a kept copy is not on the server.
+    if id.tghubIsCopy {
         return .single(nil)
     }
     let signal: Signal<Api.messages.Messages, MTRpcError>

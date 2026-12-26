@@ -96,7 +96,8 @@ func apiInputPeer(_ peer: Peer) -> Api.InputPeer? {
 }
 
 private func apiInputPeerFromSourceMessage(_ sourceMessageId: MessageId?, transaction: Transaction) -> (MessageId, Api.InputPeer)? {
-    guard let sourceMessageId else {
+    // TGHub: a kept copy is not on the server.
+    guard let sourceMessageId, !sourceMessageId.tghubIsCopy else {
         return nil
     }
     guard let sourcePeer = transaction.getPeer(sourceMessageId.peerId) else {

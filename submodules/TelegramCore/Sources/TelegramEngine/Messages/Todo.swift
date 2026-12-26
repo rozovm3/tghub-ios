@@ -10,6 +10,10 @@ public enum RequestUpdateTodoMessageError {
 }
 
 func _internal_requestUpdateTodoMessageItems(account: Account, messageId: MessageId, completedIds: [Int32], incompletedIds: [Int32]) -> Signal<Never, RequestUpdateTodoMessageError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Signal<Never, RequestUpdateTodoMessageError> in
         guard let peer = transaction.getPeer(messageId.peerId), let inputPeer = apiInputPeer(peer) else {
             return .complete()
@@ -51,6 +55,10 @@ public enum AppendTodoMessageError {
 }
 
 func _internal_appendTodoMessageItems(account: Account, messageId: MessageId, items: [TelegramMediaTodo.Item]) -> Signal<Never, AppendTodoMessageError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Signal<Never, AppendTodoMessageError> in
         guard let peer = transaction.getPeer(messageId.peerId), let inputPeer = apiInputPeer(peer) else {
             return .complete()

@@ -873,6 +873,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 var displayTranscribe = false
                 if Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) {
                     displayTranscribe = false
+                } else if arguments.message.id.namespace == Namespaces.Message.TGHubDeleted && arguments.message.id.peerId.namespace != Namespaces.Peer.SecretChat {
+                    // TGHub: a kept copy is not on the server, which would transcribe it.
+                    displayTranscribe = false
                 } else if !isViewOnceMessage && !arguments.presentationData.isPreview {
                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
                     if arguments.message.id.peerId.namespace == Namespaces.Peer.SecretChat {

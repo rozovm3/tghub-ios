@@ -19,6 +19,13 @@ public extension Namespaces.Message {
     static let TGHubDeleted: Int32 = 0x5447
 }
 
+public extension MessageId {
+    /// TGHub: a kept copy of a deleted message. It lives on this device only, so no request may name it.
+    var tghubIsCopy: Bool {
+        return self.namespace == Namespaces.Message.TGHubDeleted
+    }
+}
+
 public enum TGHubMessageHistoryKeys {
     /// The settings ("TGH" 04).
     public static let account: ValueBoxKey = {

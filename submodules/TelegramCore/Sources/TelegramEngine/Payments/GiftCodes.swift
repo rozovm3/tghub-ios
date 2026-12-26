@@ -101,6 +101,10 @@ public struct PrepaidGiveaway: Equatable {
 }
 
 func _internal_getPremiumGiveawayInfo(account: Account, peerId: EnginePeer.Id, messageId: EngineMessage.Id) -> Signal<PremiumGiveawayInfo?, NoError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .single(nil)
+    }
     return account.postbox.loadedPeerWithId(peerId)
     |> mapToSignal { peer in
         guard let inputPeer = apiInputPeer(peer) else {

@@ -32,7 +32,7 @@ private func _internal_updateExtendedMediaById(account: Account, peerId: EngineP
 
 func _internal_updateExtendedMedia(account: Account, messageIds: [EngineMessage.Id]) -> Signal<Never, NoError> {
     var signals: [Signal<Never, NoError>] = []
-    for (peerId, messageIds) in messagesIdsGroupedByPeerId(messageIds) {
+    for (peerId, messageIds) in messagesIdsGroupedByPeerId(messageIds.filter({ !$0.tghubIsCopy })) {
         signals.append(_internal_updateExtendedMediaById(account: account, peerId: peerId, messageIds: messageIds))
     }
     return combineLatest(signals)

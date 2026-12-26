@@ -1601,6 +1601,11 @@ extension ChatControllerImpl {
             guard let strongSelf = self, strongSelf.isNodeLoaded else {
                 return
             }
+            // TGHub: a kept copy is not on the server, so nothing can reply to it.
+            if let messageId, messageId.namespace == Namespaces.Message.TGHubDeleted {
+                completion(.immediate, {})
+                return
+            }
             
             guard !strongSelf.presentAccountFrozenInfoIfNeeded(delay: true) else {
                 completion(.immediate, {})

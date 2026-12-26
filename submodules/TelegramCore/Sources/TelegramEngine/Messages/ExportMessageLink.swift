@@ -4,6 +4,10 @@ internal import TelegramApi
 import SwiftSignalKit
 
 public func _internal_exportMessageLink(postbox: Postbox, network: Network, peerId: PeerId, messageId: MessageId, isThread: Bool = false) -> Signal<String?, NoError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .single(nil)
+    }
     return postbox.transaction { transaction -> (Peer, MessageId)? in
         let peer: Peer? = transaction.getPeer(messageId.peerId)
         if let peer = peer {

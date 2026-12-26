@@ -3580,6 +3580,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                                 }
                             }
                         }
+                        // TGHub: a kept copy is not on the server: nothing of it is asked for or marked as seen there.
+                        if message.id.namespace == Namespaces.Message.TGHubDeleted {
+                            contentRequiredValidation = false
+                            hasUnseenReactionsOrPollVotes = false
+                            messageIdsWithInactiveExtendedMedia.remove(message.id)
+                            messageIdsWithLiveLocation.removeAll(where: { $0 == message.id })
+                        }
                         if contentRequiredValidation {
                             messageIdsWithUnsupportedMedia.append(MessageAndThreadId(messageId: message.id, threadId: message.threadId))
                         }
@@ -3663,7 +3670,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                             if hasUnconsumedMention && !hasUnconsumedContent {
                                 messageIdsWithUnseenPersonalMention.append(message.id)
                             }
-                            if hasUnseenReactionsOrPollVotes {
+                            // TGHub: a kept copy's are not marked as seen on the server.
+                            if hasUnseenReactionsOrPollVotes && message.id.namespace != Namespaces.Message.TGHubDeleted {
                                 messageIdsWithUnseenReactions.append(message.id)
                             }
                             if factCheckRequired {
@@ -5156,7 +5164,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     strongSelf.onFreshIncomingReactions?(newIncomingReactions.values.map { $0.value })
                 }
                 if !newIncomingReactions.isEmpty {
-                    let messageIds = Array(newIncomingReactions.keys)
+                    let messageIds = Array(newIncomingReactions.keys).filter({ $0.namespace != Namespaces.Message.TGHubDeleted })
                     
                     let visibleNewIncomingReactionMessageIds = strongSelf.displayUnseenReactionAnimations(messageIds: messageIds)
                     if !visibleNewIncomingReactionMessageIds.isEmpty {

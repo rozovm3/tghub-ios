@@ -32,7 +32,8 @@ func _internal_getMessagesLoadIfNecessary(_ messageIds: [MessageId], postbox: Po
         var missingMessageIds:Set<MessageId> = Set()
         var supportPeers: SimpleDictionary<PeerId, Peer> = SimpleDictionary()
         for messageId in ids {
-            if case let .cloud(skipLocal) = strategy, skipLocal {
+            // TGHub: a kept copy is not on the server.
+            if case let .cloud(skipLocal) = strategy, skipLocal, !messageId.tghubIsCopy {
                 missingMessageIds.insert(messageId)
                 if let peer = transaction.getPeer(messageId.peerId) {
                     supportPeers[messageId.peerId] = peer
@@ -41,7 +42,7 @@ func _internal_getMessagesLoadIfNecessary(_ messageIds: [MessageId], postbox: Po
                 if let message = transaction.getMessage(messageId) {
                     messages.append(message)
                     
-                } else {
+                } else if !messageId.tghubIsCopy {
                     missingMessageIds.insert(messageId)
                     if let peer = transaction.getPeer(messageId.peerId) {
                         supportPeers[messageId.peerId] = peer

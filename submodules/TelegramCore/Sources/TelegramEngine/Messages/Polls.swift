@@ -38,6 +38,10 @@ public enum RequestMessageSelectPollOptionError {
 }
 
 func _internal_requestMessageSelectPollOption(account: Account, messageId: MessageId, opaqueIdentifiers: [Data]) -> Signal<TelegramMediaPoll?, RequestMessageSelectPollOptionError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .single(nil)
+    }
     return account.postbox.loadedPeerWithId(messageId.peerId)
     |> take(1)
     |> castError(RequestMessageSelectPollOptionError.self)
@@ -130,6 +134,10 @@ public enum AddPollOptionError {
 }
 
 func _internal_addPollOption(account: Account, messageId: MessageId, text: String, entities: [MessageTextEntity], mediaReference: AnyMediaReference?) -> Signal<Never, AddPollOptionError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .complete()
+    }
     return account.postbox.loadedPeerWithId(messageId.peerId)
     |> take(1)
     |> castError(AddPollOptionError.self)
@@ -161,6 +169,10 @@ public enum DeletePollOptionError {
 }
 
 func _internal_deletePollOption(account: Account, messageId: MessageId, opaqueIdentifier: Data) -> Signal<Never, DeletePollOptionError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .complete()
+    }
     return account.postbox.loadedPeerWithId(messageId.peerId)
     |> take(1)
     |> castError(DeletePollOptionError.self)
@@ -185,6 +197,10 @@ func _internal_deletePollOption(account: Account, messageId: MessageId, opaqueId
 }
 
 func _internal_requestClosePoll(postbox: Postbox, network: Network, stateManager: AccountStateManager, messageId: MessageId) -> Signal<Void, NoError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .complete()
+    }
     return postbox.transaction { transaction -> (TelegramMediaPoll, Api.InputPeer)? in
         guard let inputPeer = transaction.getPeer(messageId.peerId).flatMap(apiInputPeer) else {
             return nil
@@ -396,6 +412,10 @@ private final class PollResultsOptionContext {
         let nextOffset = self.nextOffset
         let populateCache = self.populateCache
         self.disposable.set((self.account.postbox.transaction { transaction -> Api.InputPeer? in
+            // TGHub: a kept copy is not on the server.
+            if messageId.tghubIsCopy {
+                return nil
+            }
             return transaction.getPeer(messageId.peerId).flatMap(apiInputPeer)
         }
         |> mapToSignal { inputPeer -> Signal<([PollResultsOptionState.Voter], Int, String?), NoError> in

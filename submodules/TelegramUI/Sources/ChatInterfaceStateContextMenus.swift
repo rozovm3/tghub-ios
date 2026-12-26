@@ -2959,6 +2959,11 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                 }
             }
             
+            // TGHub: a kept copy is not on the server, so it can't be reported.
+            if id.namespace == Namespaces.Message.TGHubDeleted {
+                optionsMap[id]!.remove(.report)
+            }
+
             if !isShareProtected && !isExternalShareProtected {
                 optionsMap[id]!.insert(.externalShare)
             }

@@ -16,6 +16,10 @@ private enum InternalAudioTranscriptionResult {
 }
 
 func _internal_transcribeAudio(postbox: Postbox, network: Network, messageId: MessageId) -> Signal<EngineAudioTranscriptionResult, NoError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .single(.error)
+    }
     return postbox.transaction { transaction -> Api.InputPeer? in
         return transaction.getPeer(messageId.peerId).flatMap(apiInputPeer)
     }

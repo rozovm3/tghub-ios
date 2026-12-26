@@ -24,6 +24,10 @@ public enum MessageActionCallbackError {
 }
 
 func _internal_requestMessageActionCallbackPasswordCheck(account: Account, messageId: MessageId, isGame: Bool, data: MemoryBuffer?) -> Signal<Never, MessageActionCallbackError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .fail(.generic)
+    }
     if Namespaces.Message.allEphemeral.contains(messageId.namespace) {
         return .fail(.generic)
     }
@@ -76,6 +80,10 @@ func _internal_requestMessageActionCallbackPasswordCheck(account: Account, messa
 }
 
 func _internal_requestMessageActionCallback(account: Account, messageId: MessageId, isGame :Bool, password: String?, data: MemoryBuffer?) -> Signal<MessageActionCallbackResult, MessageActionCallbackError> {
+    // TGHub: a kept copy is not on the server.
+    if messageId.tghubIsCopy {
+        return .fail(.generic)
+    }
     if Namespaces.Message.allEphemeral.contains(messageId.namespace) {
         if isGame || password != nil {
             return .fail(.generic)

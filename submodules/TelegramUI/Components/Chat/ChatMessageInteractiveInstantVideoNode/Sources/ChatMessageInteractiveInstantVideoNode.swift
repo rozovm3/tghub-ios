@@ -869,7 +869,9 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     }
                                                             
                     var displayTranscribe = false
-                    if statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
+                    // TGHub: a kept copy is not on the server, which would transcribe it.
+                    let tghubIsCloudCopy = item.message.id.namespace == Namespaces.Message.TGHubDeleted && item.message.id.peerId.namespace != Namespaces.Peer.SecretChat
+                    if statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview && !tghubIsCloudCopy {
                         let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
                         if item.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
                             // A secret chat's are transcribed on the device only, and offered only where it can (the guide

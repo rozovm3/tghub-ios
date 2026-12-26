@@ -47,7 +47,19 @@ private let ephemeralReportOptions: [(title: String, value: String)] = [
     ("Other", "other")
 ]
 
+/// TGHub: the subject without the kept copies of deleted messages, which are not on the server; nil if nothing is left.
+private func tghubReportSubject(_ subject: ReportContentSubject) -> ReportContentSubject? {
+    guard case let .messages(messageIds) = subject, messageIds.contains(where: { $0.tghubIsCopy }) else {
+        return subject
+    }
+    let sentIds = messageIds.filter { !$0.tghubIsCopy }
+    return sentIds.isEmpty ? nil : .messages(sentIds)
+}
+
 func _internal_reportContent(account: Account, subject: ReportContentSubject, option: Data?, message: String?) -> Signal<ReportContentResult, ReportContentError> {
+    guard let subject = tghubReportSubject(subject) else {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> Signal<ReportContentResult, ReportContentError> in
         if case let .messages(messageIds) = subject, !messageIds.isEmpty, messageIds.allSatisfy({ Namespaces.Message.allEphemeral.contains($0.namespace) }) {
             guard let option else {

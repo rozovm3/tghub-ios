@@ -17,6 +17,10 @@ extension ChatControllerImpl {
     /// Whether the reply shortcuts may make `message` the reply: not an EphemeralLocal message whose bot is unknown,
     /// as a reply to it cannot be sent (`ephemeralReplyBotPeerId`).
     private func canReplyByShortcut(to message: EngineMessage) -> Bool {
+        // TGHub: a kept copy is not on the server, so nothing can reply to it.
+        if message.id.namespace == Namespaces.Message.TGHubDeleted {
+            return false
+        }
         if message.id.namespace == Namespaces.Message.EphemeralLocal {
             return ephemeralReplyBotPeerId(message._asMessage(), accountPeerId: self.context.account.peerId) != nil
         }

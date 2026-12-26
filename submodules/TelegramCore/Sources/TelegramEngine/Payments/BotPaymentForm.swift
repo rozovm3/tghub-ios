@@ -255,7 +255,8 @@ extension BotPaymentRequestedInfo {
 func _internal_parseInputInvoice(transaction: Transaction, source: BotPaymentInvoiceSource) -> Api.InputInvoice? {
     switch source {
     case let .message(messageId):
-        guard let inputPeer = transaction.getPeer(messageId.peerId).flatMap(apiInputPeer) else {
+        // TGHub: a kept copy is not on the server.
+        guard !messageId.tghubIsCopy, let inputPeer = transaction.getPeer(messageId.peerId).flatMap(apiInputPeer) else {
             return nil
         }
         return .inputInvoiceMessage(.init(peer: inputPeer, msgId: messageId.id))

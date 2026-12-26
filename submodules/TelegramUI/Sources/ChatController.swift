@@ -2000,6 +2000,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             if Namespaces.Message.allEphemeral.contains(message.id.namespace) {
                 return
             }
+            // TGHub: a kept copy takes no reactions.
+            if message.id.namespace == Namespaces.Message.TGHubDeleted {
+                return
+            }
             if case .default = reaction, strongSelf.chatLocation.peerId == strongSelf.context.account.peerId {
                 return
             }
@@ -3763,7 +3767,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     attributes.append(TextEntitiesMessageAttribute(entities: entities))
                 }
                 var replyToMessageId: EngineMessageReplySubject?
-                if postAsReply, let messageId {
+                if postAsReply, let messageId, messageId.namespace != Namespaces.Message.TGHubDeleted {
                     replyToMessageId = EngineMessageReplySubject(messageId: messageId, quote: nil, innerSubject: nil)
                 }
                 strongSelf.sendMessages([.message(text: command, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: strongSelf.chatLocation.threadId, replyToMessageId: replyToMessageId, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])])
@@ -3913,6 +3917,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 guard let strongSelf = self, let message else {
                     return
                 }
+                // TGHub: a kept copy can't be paid for; its receipt is a message of its own.
+                if message.id.namespace == Namespaces.Message.TGHubDeleted, !message.media.contains(where: { ($0 as? TelegramMediaInvoice)?.receiptMessageId != nil }) {
+                    return
+                }
                 
                 for media in message.media {
                     if let paidContent = media as? TelegramMediaPaidContent {
@@ -4026,6 +4034,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }, setupReply: { [weak self] messageId in
             self?.interfaceInteraction?.setupReplyMessage(messageId, nil, { _, f in f() })
         }, canSetupReply: { [weak self] message in
+            // TGHub: a kept copy is not on the server, so nothing can reply to it.
+            if message.id.namespace == Namespaces.Message.TGHubDeleted {
+                return .none
+            }
             if Namespaces.Message.allEphemeral.contains(message.id.namespace) {
                 if !message.flags.contains(.Incoming) {
                     return .none
@@ -4314,6 +4326,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let strongSelf = self, let controllerInteraction = strongSelf.controllerInteraction else {
                 return
             }
+            // TGHub: a kept copy only shows what it was.
+            if id.namespace == Namespaces.Message.TGHubDeleted {
+                return
+            }
             
             guard strongSelf.presentationInterfaceState.subject != .scheduledMessages else {
                 strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: nil, text: strongSelf.presentationData.strings.ScheduledMessages_PollUnavailable, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
@@ -4445,6 +4461,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
         }, requestAddMessagePollOption: { [weak self] id, text, entities, opaqueIdentifier, mediaReference in
             guard let strongSelf = self, let controllerInteraction = strongSelf.controllerInteraction else {
+                return
+            }
+            // TGHub: a kept copy only shows what it was.
+            if id.namespace == Namespaces.Message.TGHubDeleted {
                 return
             }
 
@@ -5807,6 +5827,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             self.updateChatLocationThread(threadId: threadId, animationDirection: animationDirection ?? defaultDirection)
         }, requestToggleTodoMessageItem: { [weak self] messageId, itemId, value in
             guard let self else {
+                return
+            }
+            // TGHub: a kept copy only shows what it was.
+            if messageId.namespace == Namespaces.Message.TGHubDeleted {
                 return
             }
 

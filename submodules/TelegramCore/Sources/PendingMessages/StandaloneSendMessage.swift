@@ -153,6 +153,16 @@ public func standaloneSendEnqueueMessages(
         var groupingKey: Int64?
     }
     
+    // TGHub: a kept copy is not on the server, so it can't be forwarded by its id.
+    if messages.contains(where: { message in
+        if case let .forward(forward) = message.content {
+            return forward.sourceId.tghubIsCopy
+        }
+        return false
+    }) {
+        return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil))
+    }
+
     let signals: [Signal<MessageResult, PendingMessageUploadError>] = messages.map { message in
         var attributes: [MessageAttribute] = []
         var text: String = ""

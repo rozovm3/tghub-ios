@@ -1116,7 +1116,8 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                     
                     attributes.append(contentsOf: outgoingMessageAttributes(requestedAttributes: requestedAttributes, isSecretChat: peer is TelegramSecretChat, peerAutoremoveTimeout: peerAutoremoveTimeout))
 
-                    if let replyToMessageId = replyToMessageId {
+                    // TGHub: a kept copy is not on the server, so nothing can reply to it.
+                    if let replyToMessageId = replyToMessageId, !replyToMessageId.messageId.tghubIsCopy {
                         var threadMessageId: MessageId?
                         var quote = replyToMessageId.quote
                         let isQuote = quote != nil

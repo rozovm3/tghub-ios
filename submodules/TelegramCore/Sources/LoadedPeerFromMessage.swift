@@ -13,7 +13,10 @@ public func loadedPeerFromMessage(account: Account, peerId: PeerId, messageId: M
                     return .single(user)
                 } else {
                     let messageSignal: Signal<Api.messages.Messages?, NoError>?
-                    if messageId.peerId.namespace == Namespaces.Peer.CloudUser || messageId.peerId.namespace == Namespaces.Peer.CloudGroup {
+                    // TGHub: a kept copy is not on the server.
+                    if messageId.tghubIsCopy {
+                        messageSignal = nil
+                    } else if messageId.peerId.namespace == Namespaces.Peer.CloudUser || messageId.peerId.namespace == Namespaces.Peer.CloudGroup {
                         messageSignal = account.network.request(Api.functions.messages.getMessages(id: [Api.InputMessage.inputMessageID(.init(id: messageId.id))]))
                             |> map(Optional.init)
                             |> `catch` { _ -> Signal<Api.messages.Messages?, NoError> in

@@ -26,6 +26,10 @@ extension ChatControllerImpl {
         guard let message = params.message, let todo = message.media.first(where: { $0 is TelegramMediaTodo }) as? TelegramMediaTodo, let todoItem = todo.items.first(where: { $0.id == todoItemId }), let contentNode = params.contentNode else {
             return
         }
+        // TGHub: a kept copy only shows what it was.
+        if message.id.namespace == Namespaces.Message.TGHubDeleted {
+            return
+        }
         
         let completion = todo.completions.first(where: { $0.id == todoItemId })
                 

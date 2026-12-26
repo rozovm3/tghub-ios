@@ -8,6 +8,10 @@ import QuickShareScreen
 
 extension ChatControllerImpl {
     func displayQuickShare(id: EngineMessage.Id, node: ASDisplayNode, gesture: ContextGesture) {
+        // TGHub: a kept copy is not on the server, so it can't be forwarded.
+        if id.namespace == Namespaces.Message.TGHubDeleted {
+            return
+        }
         let controller = QuickShareScreen(
             context: self.context,
             sourceNode: node,

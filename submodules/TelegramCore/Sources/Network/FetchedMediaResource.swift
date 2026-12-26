@@ -878,6 +878,9 @@ func revalidateMediaResourceReference(accountPeerId: PeerId, postbox: Postbox, n
                         revalidateWithStickerpack = true
                     } else if case .none = messageReference.content {
                         revalidateWithStickerpack = true
+                    } else if messageReference.id?.tghubIsCopy == true {
+                        // TGHub: a kept copy is not on the server, its sticker's pack is.
+                        revalidateWithStickerpack = true
                     }
                 }
                 

@@ -12,8 +12,8 @@ use crate::chain::{Chain, Hash, Id, LogHead, Session};
 use crate::codec::{Codec, structure};
 use crate::envelope::Log;
 use crate::keys::Scope;
-use crate::merge::{Entry, Slot};
-use crate::record::{Announcement, Body, File, Held, Reached, Stamp, Target};
+use crate::merge::{ALWAYS, Entry, Slot, State};
+use crate::record::{Announcement, Body, File, Held, Reached, Stamp, Target, UNDERSTANDS};
 
 pub(super) const IDENTITY: u8 = b'i';
 pub(super) const META: u8 = b'm';
@@ -42,6 +42,8 @@ pub(super) const DELETE: u8 = b'x';
 pub(super) const MARK: u8 = b't';
 /// What another device has erased, by scope and slot: since when it is hidden.
 pub(super) const HIDDEN: u8 = b'h';
+/// The same for media erased up to a moment, by scope, moment and slot.
+pub(super) const HIDDEN_MEDIA: u8 = b'o';
 /// Files on the server that another device has erased: since when.
 pub(super) const KEPT_BLOB: u8 = b'b';
 
@@ -349,7 +351,13 @@ impl Loading {
             }
             HIDDEN => {
                 let (code, slot) = rest.split_first().ok_or(Malformed)?;
-                engine.hidden.insert((scope(code)?, decoded(slot)?), decoded(value)?);
+                engine.hidden.insert((scope(code)?, decoded(slot)?, ALWAYS), decoded(value)?);
+            }
+            HIDDEN_MEDIA => {
+                let (code, rest) = rest.split_first().ok_or(Malformed)?;
+                let (until, slot) = rest.split_first_chunk::<4>().ok_or(Malformed)?;
+                let key = (scope(code)?, decoded(slot)?, u32::from_be_bytes(*until));
+                engine.hidden.insert(key, decoded(value)?);
             }
             KEPT_BLOB => {
                 engine.kept.insert(id()?, decoded(value)?);
@@ -420,12 +428,19 @@ impl Engine {
         engine
     }
 
+    pub(super) fn warn_not_understood(&mut self) {
+        for device in self.states.iter().flat_map(State::not_understood).collect::<Vec<_>>() {
+            self.warn(Warning::NotUnderstood(device));
+        }
+    }
+
     /// What the client has been told before, or was to be, and still holds. The rest comes when it is met again.
     fn tell_again(&mut self) {
         self.devices_changed = self.chain.is_some();
         self.out.events.extend(self.meta.stop.clone().map(Event::Stopped));
-        for device in self.states.iter().flat_map(|state| state.not_understood()).collect::<Vec<_>>() {
-            self.warn(Warning::NotUnderstood(device));
+        // After an update they are read once more first.
+        if self.meta.understands >= UNDERSTANDS {
+            self.warn_not_understood();
         }
         for device in self.holes().map(|hole| hole.device).collect::<Vec<_>>() {
             self.warn(Warning::Unreadable(device));

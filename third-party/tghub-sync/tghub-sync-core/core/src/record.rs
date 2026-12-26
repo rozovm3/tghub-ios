@@ -13,9 +13,10 @@ use crate::codec::{Codec, code, structure, variants};
 use crate::crypto::{hkdf_sha256, sha256};
 
 const VERSION: u64 = 1;
-/// What records this version of the core understands; it grows with every new kind or value. Before writing something
-/// new, look whether every device's [`Report`] says it is understood there.
-pub const UNDERSTANDS: u32 = 1;
+/// What records this version of the core understands; it grows with every new kind or value, and
+/// [`Body::understood_since`] must know of them. Before writing something new, look whether every device's [`Report`]
+/// says it is understood there.
+pub const UNDERSTANDS: u32 = 2;
 /// Longest record that removes something and is still accepted when the space on the server is used up. Split longer
 /// lists.
 pub const MAX_REMOVAL: usize = 3 * 1024;
@@ -307,7 +308,9 @@ structure! {
 }
 
 structure! {
-    /// Media erased everywhere; the messages stay. `until` applies to the listed kinds.
+    /// Media erased everywhere; the messages stay. `until` is when that was: of the messages in `ids` it erases what
+    /// had been saved by then, of the listed kinds also what others had saved in this chat by then. Without it all media
+    /// of the messages in `ids` is meant, whenever it is saved.
     EraseMedia { peer: Peer, ids: Vec<MsgId>, kinds: Vec<MediaKind>, until: Option<u32>, }
 }
 
@@ -347,6 +350,11 @@ code! {
         EditedMark = 20,
         /// Days; 0: for ever.
         KeepPrivate = 21, KeepGroups = 22, KeepChannels = 23,
+        /// One bit for each kind of media that is **not** saved: 1 photos, 2 videos, 4 voice and round video messages,
+        /// 8 GIFs, 16 music, 32 other files. Leave bits you do not know as they are. Of no account where `Media` or the
+        /// switch of that kind of chat is off.
+        MediaSkipPrivate = 24, MediaSkipPrivateGroups = 25, MediaSkipPublicGroups = 26, MediaSkipPrivateChannels = 27,
+        MediaSkipPublicChannels = 28,
     }
 }
 
@@ -397,6 +405,16 @@ impl SettingKey {
             (_, Value::Text(_)) => false,
             (Self::Saving(Saving::DeletedMark | Saving::EditedMark), _) => false,
             (Self::Saving(Saving::KeepPrivate | Saving::KeepGroups | Saving::KeepChannels), _) => true,
+            (
+                Self::Saving(
+                    Saving::MediaSkipPrivate
+                    | Saving::MediaSkipPrivateGroups
+                    | Saving::MediaSkipPublicGroups
+                    | Saving::MediaSkipPrivateChannels
+                    | Saving::MediaSkipPublicChannels,
+                ),
+                _,
+            ) => true,
             (Self::Server(_), _) => true,
             (Self::Exception(_) | Self::Ghost(Ghost::Silent), Value::Number(number)) => *number <= 2,
             (_, Value::Number(number)) => *number <= 1,
@@ -643,11 +661,25 @@ impl Body {
         (!self.is_empty() && self.reach() <= last).then_some(self)
     }
 
+    /// The [`UNDERSTANDS`] of the first core that can read it.
+    pub(crate) fn understood_since(&self) -> u32 {
+        match self {
+            Self::Change(Change { key: SettingKey::Saving(saving), .. })
+                if *saving >= Saving::MediaSkipPrivate =>
+            {
+                2
+            }
+            _ => 1,
+        }
+    }
+
     /// Whether it is an erasure that names nothing.
     fn is_empty(&self) -> bool {
         match self {
-            Self::EraseMessages(EraseMessages { ids, until, .. })
-            | Self::EraseMedia(EraseMedia { ids, until, .. }) => ids.is_empty() && until.is_none(),
+            Self::EraseMessages(EraseMessages { ids, until, .. }) => ids.is_empty() && until.is_none(),
+            Self::EraseMedia(EraseMedia { ids, kinds, until, .. }) => {
+                ids.is_empty() && (until.is_none() || kinds.is_empty())
+            }
             Self::EraseVersions(EraseVersions { keys, until, .. }) => keys.is_empty() && until.is_none(),
             _ => false,
         }
@@ -674,8 +706,15 @@ impl Body {
                     .map(|(ids, until)| Self::EraseMessages(EraseMessages { peer, ids, until }))
             }
             Self::EraseMedia(EraseMedia { peer, ids, kinds, until }) => {
-                halves(ids, until, now, |message| message.date)
-                    .map(|(ids, until)| Self::EraseMedia(EraseMedia { peer, ids, kinds: kinds.clone(), until }))
+                let half = |ids, kinds, until| Self::EraseMedia(EraseMedia { peer, ids, kinds, until });
+                let [(present, time), (later, ahead)] = halves(ids.clone(), until, now, |message| message.date);
+                if ahead.is_some() {
+                    // What has been saved by now is erased now.
+                    let time = u32::try_from(now).unwrap_or(u32::MAX);
+                    [half(present, Vec::new(), Some(time)), half(ids, kinds, ahead)]
+                } else {
+                    [half(present, kinds, time), half(later, Vec::new(), until)]
+                }
             }
             Self::EraseVersions(EraseVersions { peer, keys, until }) => {
                 halves(keys, until, now, VersionKey::since)
@@ -691,9 +730,11 @@ impl Body {
     /// When the first part of it can be merged.
     pub(crate) fn due(&self) -> u64 {
         let first = match self {
-            Self::EraseMessages(EraseMessages { ids, until, .. })
-            | Self::EraseMedia(EraseMedia { ids, until, .. }) => {
+            Self::EraseMessages(EraseMessages { ids, until, .. }) => {
                 ids.iter().map(|message| message.date).chain(*until).min()
+            }
+            Self::EraseMedia(EraseMedia { ids, until, .. }) => {
+                ids.iter().map(|message| message.date).min().max(*until)
             }
             Self::EraseVersions(EraseVersions { keys, until, .. }) => {
                 keys.iter().map(VersionKey::since).chain(*until).min()

@@ -220,7 +220,87 @@ def sanitize_entry_identifer(string: str) -> str:
     return string.replace('.', '_')
 
 
-def generate(header_path: str, implementation_path: str, data_path: str, entries: [Entry]):
+# TGHub: how languages write "Telegram", also with the endings of Russian and Ukrainian. Not inside links and names such
+# as t.me/Telegram or TelegramTips. `re` and NSRegularExpression read it alike.
+TGHUB_APP_NAME = 'TGHub'
+TGHUB_ORIGINAL_NAME_PATTERN = (
+    r'(?<![A-Za-z0-9/@_])(?:Telegram|TELEGRAM)(?![A-Z0-9_]|\.[a-z])'
+    r'|Телеграм(?:ом|а|у|е|і)?(?![\u0400-\u04FF])'
+    r'|(?:تيليجرام|تيليغرام|تليجرام|تلغرام|تلگرام)(?:\s*\(Telegram\))?'
+    r'|텔레그램|טלגרם|テレグラム'
+)
+
+
+def parse_tghub_app_name_keys(filename: str) -> Dict[str, bool]:
+    """The keys of TGHubAppNameKeys.txt; True: only the last of several names is the program's."""
+    result = {}
+    for line in _get_content(filename=filename).splitlines():
+        words = line.split('#')[0].split()
+        if not words:
+            continue
+        if len(words) > 2 or (len(words) == 2 and words[1] != 'last') or words[0] in result:
+            raise Exception('{}: unexpected line: {}'.format(filename, line))
+        result[words[0]] = len(words) == 2
+    return result
+
+
+def objc_string(string: str) -> str:
+    return '@"{}"'.format(string.replace('\\', '\\\\').replace('"', '\\"'))
+
+
+def tghub_app_name_implementation(app_name_keys: Dict[str, bool]) -> str:
+    entries = ''.join('            {}: @{},\n'.format(objc_string(key), 'YES' if last else 'NO')
+                      for key, last in sorted(app_name_keys.items()))
+    return '''
+@implementation TGHubAppName
+
++ (NSDictionary<NSString *, NSNumber *> * _Nonnull)lastOnlyByKey {
+    static NSDictionary<NSString *, NSNumber *> *result = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        result = @{
+''' + entries + '''        };
+    });
+    return result;
+}
+
++ (NSArray<NSString *> * _Nonnull)keys {
+    return [self lastOnlyByKey].allKeys;
+}
+
++ (NSString * _Nonnull)text:(NSString * _Nonnull)text key:(NSString * _Nonnull)key {
+    NSNumber *lastOnly = [self lastOnlyByKey][key];
+    if (!lastOnly) {
+        return text;
+    }
+    static NSRegularExpression *regex = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        regex = [NSRegularExpression regularExpressionWithPattern:''' + objc_string(TGHUB_ORIGINAL_NAME_PATTERN) + '''
+            options:0 error:nil];
+        assert(regex);
+    });
+    NSArray<NSTextCheckingResult *> *matches = [regex matchesInString:text options:0
+        range:NSMakeRange(0, text.length)];
+    if (lastOnly.boolValue) {
+        matches = matches.count > 1 ? @[matches.lastObject] : @[];
+    }
+    if (matches.count == 0) {
+        return text;
+    }
+    NSMutableString *result = [[NSMutableString alloc] initWithString:text];
+    for (NSTextCheckingResult *match in matches.reverseObjectEnumerator) {
+        [result replaceCharactersInRange:match.range withString:''' + objc_string(TGHUB_APP_NAME) + '''];
+    }
+    return [result copy];
+}
+
+@end
+'''
+
+
+def generate(header_path: str, implementation_path: str, data_path: str, entries: [Entry],
+             tghub_app_name_keys: Dict[str, bool]):
     print('Generating strings into:\n{}\n{}'.format(header_path, implementation_path))
     with open(header_path, 'wb') as header_file, open(implementation_path, 'wb') as source_file,\
             open(data_path, 'wb') as data_file:
@@ -285,6 +365,17 @@ static _FormattedString * _Nonnull getFormatted{num_arguments}(_PresentationStri
     localizedName:(NSString * _Nonnull)localizedName
     pluralizationRulesCode:(NSString * _Nullable)pluralizationRulesCode
     dict:(NSDictionary<NSString *, NSString *> * _Nonnull)dict;
+
+@end
+
+/// TGHub: what our app calls itself. `keys` are the texts in which "Telegram" is the program and not the service.
+@interface TGHubAppName : NSObject
+
+@property (class, nonatomic, strong, readonly) NSArray<NSString *> * _Nonnull keys;
+
+/// The text of `key` in any language as it is to be shown; unchanged if the key is not one of `keys`.
++ (NSString * _Nonnull)text:(NSString * _Nonnull)text key:(NSString * _Nonnull)key
+    __attribute__((__swift_name__("text(_:key:)")));
 
 @end
 
@@ -355,7 +446,7 @@ static _FormattedString * _Nonnull getFormatted{num_arguments}(_PresentationStri
 }
 
 @end
-
+''' + tghub_app_name_implementation(tghub_app_name_keys) + '''
 @interface _PresentationStrings () {
     @public
     NSDictionary<NSNumber *, NSString *> *_idToKey;
@@ -473,6 +564,9 @@ static NSString * _Nonnull getSingle(_PresentationStrings * _Nullable strings, N
             fallbackDict = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:stringsPath]];
         });
         result = fallbackDict[key]; 
+        if (result) {
+            result = [TGHubAppName text:result key:key];
+        }
     }
     if (!result) {
         result = key;
@@ -682,6 +776,12 @@ if __name__ == '__main__':
         metavar='path'
     )
     parser.add_argument(
+        '--tghubAppNameKeys',
+        required=True,
+        help='Path to TGHubAppNameKeys.txt',
+        metavar='path'
+    )
+    parser.add_argument(
         '--outImplementation',
         required=True,
         help='Path to PresentationStrings.m',
@@ -709,4 +809,4 @@ if __name__ == '__main__':
     parsed_strings = parse_strings(args.source)
     all_entries = parse_entries(parsed_strings)
     generate(header_path=args.outHeader, implementation_path=args.outImplementation, data_path=args.outData,
-             entries=all_entries)
+             entries=all_entries, tghub_app_name_keys=parse_tghub_app_name_keys(args.tghubAppNameKeys))

@@ -1,0 +1,95 @@
+# TGHub: the texts in which "Telegram" is the program itself, not the service. In these it is called TGHub, in every
+# language, when they are read; the language pack stays as the server has sent it. Everything else keeps "Telegram":
+# accounts, the cloud, Premium, Stars, support, terms, invitations, other people's apps.
+# "last": the text speaks of the service first and of the program last; only the last name is replaced, if there are two.
+
+# The program and its versions
+Application.Name
+AppUpgrade.Running
+ChatImportActivity.OpenApp
+Conversation.UnsupportedMedia
+Conversation.UnsupportedMedia.Text
+Conversation.UnsupportedMediaPlaceholder
+Conversation.UpdateTelegram
+Gift.Transfer.UpdateRequired.Text
+Login.ErrorAppOutdated
+Passport.UpdateRequiredError
+PowerSavingScreen.OptionAutoplayEffectsText
+Share.AuthDescription
+Story.UnsupportedAction
+Story.UnsupportedText
+Update.AppVersion
+Update.Title
+Update.UpdateApp
+Watch.AppName
+Widget.GalleryTitle
+
+# The passcode
+DialogList.PasscodeLockHelp
+EnterPasscode.EnterPasscode
+EnterPasscode.EnterTitle
+EnterPasscode.TouchId
+Intents.ErrorLockedText
+Passcode.AppLockedAlert
+PasscodeSettings.EncryptDataHelp
+PasscodeSettings.LockTelegram
+
+# What the system lets the program do
+AccessDenied.AgeVerificationCamera
+AccessDenied.CallMicrophone
+AccessDenied.Camera
+AccessDenied.CameraRestricted
+AccessDenied.Contacts
+AccessDenied.LocationAlwaysDenied
+AccessDenied.LocationDenied
+AccessDenied.LocationDisabled
+AccessDenied.LocationPreciseDenied
+AccessDenied.LocationTracking
+AccessDenied.LocationWeather
+AccessDenied.MicrophoneRestricted
+AccessDenied.PhotosAndVideos
+AccessDenied.PhotosRestricted
+AccessDenied.QrCamera
+AccessDenied.QrCode
+AccessDenied.SaveMedia
+AccessDenied.VideoCallCamera
+AccessDenied.VideoMessageCamera
+AccessDenied.VideoMessageMicrophone
+AccessDenied.VideoMicrophone
+AccessDenied.VoiceMicrophone
+AccessDenied.Wallpapers
+Attachment.CameraAccessText
+Attachment.LimitedMediaAccessText
+Chat.Dictation.ErrorSpeechDenied
+Contacts.AccessDeniedError
+Contacts.AccessDeniedHelpLandscape
+Contacts.AccessDeniedHelpPortrait
+Contacts.LimitedAccess.Text
+Contacts.PermissionsText
+InfoPlist.NSLocationAlwaysAndWhenInUseUsageDescription
+InfoPlist.NSLocationAlwaysUsageDescription
+InfoPlist.NSLocationWhenInUseUsageDescription
+Map.HomeAndWorkInfo
+Media.LimitedAccessText
+Notifications.PermissionsSuppressWarningText last
+Permissions.CellularDataText.v0
+Story.Camera.AccessPlaceholderTitle
+Watch.Location.Access
+Watch.Microphone.Access
+
+# Files, storage and links on this device
+Cache.Indexing
+ClearCache.ClearCache
+ClearCache.StorageCache
+ClearCache.StorageServiceFiles
+Conversation.FileHowToText
+ShareFileTip.Text
+StorageManagement.DescriptionAppUsage
+StorageManagement.DescriptionChatUsage
+WebBrowser.ClearCookies.Info
+WebBrowser.OpenLinksInfo
+WebBrowser.Telegram
+
+# The name shown in a call
+Call.StatusIncoming
+Call.StatusOngoing

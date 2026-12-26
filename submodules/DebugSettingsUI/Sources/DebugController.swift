@@ -253,7 +253,7 @@ private enum DebugLogAction {
                 if destination == .email {
                     let composeController = MFMailComposeViewController()
                     composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                    composeController.setSubject("Telegram Logs")
+                    composeController.setSubject("TGHub Logs")
                     for (name, path) in logs {
                         if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
                             composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
@@ -316,7 +316,7 @@ private enum DebugLogAction {
                     if destination == .email {
                         let composeController = MFMailComposeViewController()
                         composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                        composeController.setSubject("Telegram Logs")
+                        composeController.setSubject("TGHub Logs")
                         for (name, path) in logs {
                             if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
                                 composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
@@ -382,7 +382,7 @@ private enum DebugLogAction {
                 if destination == .email {
                     let composeController = MFMailComposeViewController()
                     composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                    composeController.setSubject("Telegram Logs")
+                    composeController.setSubject("TGHub Logs")
                     for (name, path) in logs {
                         if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
                             composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
@@ -448,7 +448,7 @@ private enum DebugLogAction {
                 if destination == .email {
                     let composeController = MFMailComposeViewController()
                     composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                    composeController.setSubject("Telegram Logs")
+                    composeController.setSubject("TGHub Logs")
                     for (name, path) in logs {
                         if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
                             composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
@@ -515,7 +515,7 @@ private enum DebugLogAction {
                 if destination == .email {
                     let composeController = MFMailComposeViewController()
                     composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                    composeController.setSubject("Telegram Logs")
+                    composeController.setSubject("TGHub Logs")
                     for (name, path) in logs {
                         if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
                             composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
@@ -551,7 +551,7 @@ private enum DebugLogAction {
                     if destination == .email {
                         let composeController = MFMailComposeViewController()
                         composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                        composeController.setSubject("Telegram Logs")
+                        composeController.setSubject("TGHub Logs")
                         for (name, path) in logs {
                             if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
                                 composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
@@ -2391,7 +2391,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             let bundleId = bundle.bundleIdentifier ?? ""
             let bundleVersion = bundle.infoDictionary?["CFBundleShortVersionString"] ?? ""
             let bundleBuild = bundle.infoDictionary?[kCFBundleVersionKey as String] ?? ""
-            return ItemListTextItem(presentationData: presentationData, text: .plain("Telegram for iOS \(bundleVersion) (\(bundleBuild))\n\(bundleId)"), sectionId: self.section, textAlignment: .center)
+            return ItemListTextItem(presentationData: presentationData, text: .plain("TGHub \(bundleVersion) (\(bundleBuild))\n\(bundleId)"), sectionId: self.section, textAlignment: .center)
         case .collectCpuProfile:
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Collect CPU Profile (10s)", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
@@ -2486,7 +2486,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     actions.append(.init(title: "Via Email", action: {
                         let composeController = MFMailComposeViewController()
                         composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                        composeController.setSubject("Telegram CPU Profiles")
+                        composeController.setSubject("TGHub CPU Profiles")
                         for (name, path) in logs {
                             if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
                                 composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)

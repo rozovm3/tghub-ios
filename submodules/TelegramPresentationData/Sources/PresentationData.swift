@@ -169,7 +169,7 @@ public func dictFromLocalization(_ value: Localization) -> [String: String] {
                 dict["\(key)_any"] = other
         }
     }
-    return dict
+    return tghubNamed(dict)
 }
 
 private func currentDateTimeFormat() -> PresentationDateTimeFormat {

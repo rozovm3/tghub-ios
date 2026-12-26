@@ -22,4 +22,5 @@ config_setting(
 
 exports_files([
     "GenerateStrings/GenerateStrings.py",
+    "GenerateStrings/TGHubAppNameKeys.txt",
 ])

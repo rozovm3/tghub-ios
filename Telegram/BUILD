@@ -148,11 +148,13 @@ genrule(
     name = "GeneratedPresentationStrings",
     srcs = [
         "//build-system:GenerateStrings/GenerateStrings.py",
+        "//build-system:GenerateStrings/TGHubAppNameKeys.txt",
         "Telegram-iOS/en.lproj/Localizable.strings",
     ],
     cmd = '''
         python3 $(location //build-system:GenerateStrings/GenerateStrings.py) \\
             --source=$(location Telegram-iOS/en.lproj/Localizable.strings) \\
+            --tghubAppNameKeys=$(location //build-system:GenerateStrings/TGHubAppNameKeys.txt) \\
             --outImplementation=$(location GeneratedPresentationStrings/Sources/PresentationStrings.m) \\
             --outHeader=$(location GeneratedPresentationStrings/PublicHeaders/PresentationStrings/PresentationStrings.h) \\
             --outData=$(location GeneratedPresentationStrings/Resources/PresentationStrings.data) \\

@@ -603,6 +603,8 @@ public final class TGHubMessageHistoryContext {
     let versionedIds = Atomic<Set<MessageId>>(value: Set())
     /// Self-destructing media opened and kept unburnt, for the "burnt" mark the chat draws at once.
     private let openedIds = Atomic<Set<MessageId>>(value: Set())
+    /// Placeholders whose files are still being downloaded (TGHubMediaCompletion.swift); set once, in `init`.
+    private(set) var mediaCompletion: TGHubMediaCompletion?
 
     /// Now by Telegram's clock, as on Windows and Android: what is saved is dated by it, whatever the phone's shows.
     var serverTime: Int32 {
@@ -614,6 +616,9 @@ public final class TGHubMessageHistoryContext {
         self.network = network
         self.accountPeerId = accountPeerId
         self.chatExceptions = chatExceptions
+        self.mediaCompletion = TGHubMediaCompletion(mediaBox: postbox.mediaBox, ended: { [weak self] item, isFinished in
+            self?.mediaEnded(item, isFinished: isFinished)
+        })
         let currentValue = self.currentValue
         let openedIds = self.openedIds
         self.disposable = (postbox.preferencesView(keys: [TGHubMessageHistoryKeys.account, TGHubMessageHistoryKeys.openedSelfDestructing])
@@ -819,14 +824,16 @@ public final class TGHubMessageHistoryContext {
             let message = change.message
             // A secret chat's deletion left the original files to us (tghubKeepsFilesOfDeletedMessage). `prepare`
             // copied them while the message was stored; now they go, as they would have gone.
+            var originalIds: [MediaResourceId] = []
             if case .removed = change.kind, tghubKeepsFilesOfDeletedMessage(transaction: transaction, message: message) {
-                addMessageMediaResourceIdsToRemove(message: message, resourceIds: &secretResourceIds)
+                addMessageMediaResourceIdsToRemove(message: message, resourceIds: &originalIds)
             }
             // Media that burnt left "expired" in the chat, which is not saved: its copy learns of the deletion.
             if case .removed = change.kind, message.media.contains(where: { $0 is TelegramMediaExpiredContent }) {
                 deletedLater.append(tghubCopyId(message.id))
             }
             guard let kinds = self.savedKinds(change, peer: message.peers[message.id.peerId] ?? transaction.getPeer(message.id.peerId), settings: settings, exceptions: exceptions) else {
+                secretResourceIds.append(contentsOf: originalIds)
                 continue
             }
             let settings = kinds.settings
@@ -834,11 +841,16 @@ public final class TGHubMessageHistoryContext {
             case .removed:
                 copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
                 copiedPeerIds.insert(message.id.peerId)
+                if !self.completeLater(message, keptMedia: change.keptMedia, target: .copy(tghubCopyId(message.id)), originalIds: originalIds) {
+                    secretResourceIds.append(contentsOf: originalIds)
+                }
             case .replaced where self.isBurning(change):
                 copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: TGHubDeletedMessageAttribute(deletedAt: now, originalNamespace: message.id.namespace, burnt: true, viewed: message.flags.contains(.Incoming), isDeleted: false, noForwards: message.isCopyProtected(), selfDestruct: true)))
                 copiedPeerIds.insert(message.id.peerId)
+                let _ = self.completeLater(message, keptMedia: change.keptMedia, target: .copy(tghubCopyId(message.id)))
             case .replaced:
                 self.storeVersion(of: message, keptMedia: change.keptMedia, transaction: transaction, settings: settings, replacedAt: now)
+                let _ = self.completeLater(message, keptMedia: change.keptMedia, target: .version(message.id, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), text: message.text))
             }
         }
         if !secretResourceIds.isEmpty {
@@ -898,7 +910,13 @@ public final class TGHubMessageHistoryContext {
         if !added.isEmpty {
             let _ = transaction.addMessages(added, location: .Random)
         }
+        var unused: [StoreMessage] = []
         for (id, copy) in repeated {
+            // Another device of mine has saved it first, without its file, and this one has the file.
+            if let facts = transaction.getMessage(id)?.tghubDeleted, facts.isForeign, let media = copy.media.first(where: { !tghubLocalResources($0).isEmpty }), self.fillCopy(id, with: media, transaction: transaction) {
+            } else {
+                unused.append(copy)
+            }
             for attribute in copy.attributes {
                 if let facts = attribute as? TGHubDeletedMessageAttribute {
                     self.updateFacts(copyId: id, transaction: transaction, { $0.adding(burnt: facts.burnt, viewed: facts.viewed, isDeleted: facts.isDeleted, at: facts.deletedAt).savedHere(keptByMe: facts.keptByMe) })
@@ -911,7 +929,7 @@ public final class TGHubMessageHistoryContext {
             }
             return nil
         } + repeated.map(\.id))
-        self.removeFiles(of: repeated.map(\.copy))
+        self.removeFiles(of: unused)
         transaction.updatePreferencesEntry(key: TGHubMessageHistoryKeys.peers, { entry in
             var peers = Set(entry?.get([Int64].self) ?? [])
             for peerId in peerIds {
@@ -939,8 +957,10 @@ public final class TGHubMessageHistoryContext {
             if message.media.contains(where: { $0 is TelegramMediaAction }) {
                 continue
             }
-            copies.append(self.copy(of: message, keptMedia: message.media.compactMap { self.copyMedia($0) }, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true)))
+            let keptMedia = message.media.compactMap { self.copyMedia($0) }
+            copies.append(self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true)))
             peerIds.insert(id.peerId)
+            let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(id)))
         }
         self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
     }
@@ -1180,15 +1200,15 @@ public final class TGHubMessageHistoryContext {
     /// files. Nothing of a copy points at the server: a photo or file that was not downloaded becomes the "expired"
     /// placeholder, and a link preview goes (the link stays in the text). Stickers and custom emoji are shared sets,
     /// fetched by Telegram as everywhere: they stay as they are.
-    private func copyMedia(_ media: Media) -> Media? {
+    func copyMedia(_ media: Media) -> Media? {
         if media is TelegramMediaWebpage {
             return nil
         } else if let image = media as? TelegramMediaImage {
-            let representations = image.representations.compactMap(self.copyRepresentation)
-            if representations.isEmpty {
+            // With only a preview here it is not the photo: a placeholder, not a small picture taken for the whole.
+            if let main = tghubMainRepresentation(image), !image.representations.contains(where: { $0.dimensions.width >= main.dimensions.width && $0.dimensions.height >= main.dimensions.height && self.postbox.mediaBox.completedResourcePath($0.resource) != nil }) {
                 return tghubExpiredPlaceholder(image)
             }
-            return TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: 1 ... Int64.max)), representations: representations, videoRepresentations: [], immediateThumbnailData: image.immediateThumbnailData, reference: nil, partialReference: nil, flags: image.flags)
+            return self.copyPhoto(image) ?? tghubExpiredPlaceholder(image)
         } else if let file = media as? TelegramMediaFile {
             if file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji {
                 return file
@@ -1196,10 +1216,19 @@ public final class TGHubMessageHistoryContext {
             guard let resource = self.copyResource(file.resource) else {
                 return tghubExpiredPlaceholder(file)
             }
-            let videoCover = file.videoCover.flatMap { self.copyMedia($0) as? TelegramMediaImage }
+            let videoCover = file.videoCover.flatMap(self.copyPhoto)
             return TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: 1 ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: file.previewRepresentations.compactMap(self.copyRepresentation), videoThumbnails: [], videoCover: videoCover, immediateThumbnailData: file.immediateThumbnailData, mimeType: file.mimeType, size: file.size, attributes: file.attributes, alternativeRepresentations: [])
         }
         return media
+    }
+
+    /// A photo, or a video's cover, with those of its representations that are here; nil when none is.
+    private func copyPhoto(_ image: TelegramMediaImage) -> TelegramMediaImage? {
+        let representations = image.representations.compactMap(self.copyRepresentation)
+        if representations.isEmpty {
+            return nil
+        }
+        return TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: 1 ... Int64.max)), representations: representations, videoRepresentations: [], immediateThumbnailData: image.immediateThumbnailData, reference: nil, partialReference: nil, flags: image.flags)
     }
 }
 

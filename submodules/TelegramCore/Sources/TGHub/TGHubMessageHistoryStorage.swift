@@ -487,6 +487,12 @@ extension TGHubMessageHistoryContext {
     public func clear(peerIds: [EnginePeer.Id]?, kinds: Set<TGHubSavedKind>, includingVersions: Bool = true, erasing: TGHubSyncErasing = .thisDevice) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in
             let peers = peerIds ?? self.keptPeerIds(transaction)
+            self.mediaCompletion?.cancel(where: { item in
+                if case .version = item.target, !includingVersions {
+                    return false
+                }
+                return peers.contains(item.target.peerId) && (tghubSavedKind(item.media).map { kinds.contains($0) } ?? false)
+            })
             var keepsErased = false
             if let applier = self.syncApplier(transaction: transaction) {
                 for peerId in peers {

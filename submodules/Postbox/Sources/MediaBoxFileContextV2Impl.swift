@@ -121,6 +121,10 @@ public final class MediaBoxFileContextV2Impl: MediaBoxFileContext {
         
         private let fileMap: MediaBoxFileMap
         private var rangeRequests = Bag<RangeRequest>()
+        /// TGHub: see `MediaBox.tghubIsFetchedInFull`.
+        var tghubHasFullRangeRequest: Bool {
+            return self.rangeRequests.copyItems().contains(where: { $0.isFullRange })
+        }
         private var statusRequests = Bag<StatusRequest>()
         private var rangeStatusRequests = Bag<RangeStatusRequest>()
         private var partialDataRequests = Bag<PartialDataRequest>()
@@ -1022,6 +1026,11 @@ public final class MediaBoxFileContextV2Impl: MediaBoxFileContext {
     
     var isEmpty: Bool {
         return self.references.isEmpty
+    }
+
+    /// TGHub: see `MediaBox.tghubIsFetchedInFull`.
+    var tghubHasFullRangeRequest: Bool {
+        return self.partialState?.tghubHasFullRangeRequest ?? false
     }
     
     public init?(

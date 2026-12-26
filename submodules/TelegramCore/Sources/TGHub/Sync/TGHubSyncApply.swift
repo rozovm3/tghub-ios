@@ -801,6 +801,14 @@ struct TGHubSyncApplier {
         var targets: [TGHubSyncTarget] = [.copy(key)]
         targets.append(contentsOf: self.waitingTargets(of: key))
         if let messageId = tghubSyncMessageId(key, accountPeerId: self.accountPeerId) {
+            self.history.mediaCompletion?.cancel(where: { item in
+                switch item.target {
+                case let .copy(id):
+                    return id == tghubCopyId(messageId)
+                case let .version(id, _, _):
+                    return id == messageId
+                }
+            })
             targets.append(contentsOf: self.versions(messageId).compactMap { version -> TGHubSyncTarget? in
                 return self.key(of: version, id: messageId).map { TGHubSyncTarget.version($0) }
             })

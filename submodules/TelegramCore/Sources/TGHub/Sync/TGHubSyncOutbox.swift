@@ -219,6 +219,12 @@ func tghubSyncExceptionChanged(transaction: Transaction, peerId: PeerId, from pr
     tghubSyncEnqueue(items, transaction: transaction)
 }
 
+/// Which media are not saved, as chosen here while the core could not be told: once, after what other devices have chosen
+/// has been read. That everything is saved is what the others assume anyway.
+func tghubSyncSkippedMediaItems(_ settings: TGHubMessageHistorySettings) -> [TGHubSyncOutboxItem] {
+    return settings.tghubSyncValues.filter({ $0.item.isSkippedMedia && $0.value != 0 }).map { tghubSyncSetItem(.saving($0.item), $0.value) }
+}
+
 /// Everything a new space begins with: once, when it is made.
 func tghubSyncInitialSettings(transaction: Transaction, accountPeerId: PeerId) -> [TGHubSyncOutboxItem] {
     var items: [TGHubSyncOutboxItem] = []

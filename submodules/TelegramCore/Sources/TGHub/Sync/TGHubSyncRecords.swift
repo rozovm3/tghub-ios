@@ -963,10 +963,15 @@ enum TGHubSyncSavingItem: UInt64, CaseIterable {
     case mediaSkipPrivateChannels = 27
     case mediaSkipPublicChannels = 28
 
-    /// The core in `third-party/tghub-sync` refuses a number it does not know, and older devices would keep the record
-    /// aside: the last five are sent once all cores know them.
+    /// The core in `third-party/tghub-sync` refuses a number it does not know. An older core on another device keeps the
+    /// record aside until it is updated.
     var isKnownToCore: Bool {
-        return self.rawValue <= TGHubSyncSavingItem.keepChannels.rawValue
+        return self.rawValue <= TGHubSyncSavingItem.mediaSkipPublicChannels.rawValue
+    }
+
+    /// Which kinds of media are not saved: what a core older than these items could not be told.
+    var isSkippedMedia: Bool {
+        return self.rawValue >= TGHubSyncSavingItem.mediaSkipPrivate.rawValue && self.rawValue <= TGHubSyncSavingItem.mediaSkipPublicChannels.rawValue
     }
 }
 

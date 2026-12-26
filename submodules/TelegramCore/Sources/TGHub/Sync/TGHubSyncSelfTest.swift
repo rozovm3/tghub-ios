@@ -164,7 +164,10 @@ private final class TGHubSyncSelfTest {
         }
         self.check("what to save is shared", other.media(.publicGroups).skipped == [.video, .file] && !other.media(.publicGroups).saves(.file) && other.media(.publicGroups).saves(.photo))
         self.check("at once is not shared", other.media(.publicGroups).ahead.isEmpty && other.media(.publicGroups).limit == 10 && !other.mediaAheadWifiOnly)
-        self.check("not sent yet", settings.tghubSyncValues.filter({ !$0.item.isKnownToCore }).count == TGHubMediaChatKind.allCases.count)
+        self.check("all are sent", !settings.tghubSyncValues.contains(where: { !$0.item.isKnownToCore }) && settings.tghubSyncValues.filter({ $0.item.isSkippedMedia }).count == TGHubMediaChatKind.allCases.count)
+        // After an update only what is not saved is told once.
+        let skipped = TGHubSyncCommand.set(TGHubSyncSetting(key: .saving(.mediaSkipPublicGroups), value: .number(UInt32(bitPattern: settings.media(.publicGroups).skipped.rawValue)))).encoded()
+        self.check("skipped media are told once", tghubSyncSkippedMediaItems(settings).map(\.data) == [skipped] && tghubSyncSkippedMediaItems(.default).isEmpty)
     }
 
     private func checkCommands() {
@@ -630,7 +633,7 @@ private final class TGHubSyncSelfTest {
     }
 }
 
-/// Written by the core itself from the values above.
+/// Written by the core itself from the values above; `eraseMediaUntil` is `eraseMedia` with other `kinds` and `until`.
 private let tghubSyncTestEventCount = 58
 
 private let tghubSyncTestVectors: [String: String] = [

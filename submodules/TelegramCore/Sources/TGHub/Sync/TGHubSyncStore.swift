@@ -269,6 +269,9 @@ struct TGHubSyncMeta: Codable, Equatable {
     /// The user is disconnecting this device and was told how much others have erased: it goes too. Otherwise it is shown
     /// again.
     var deletesErased: Bool?
+    /// Which kinds of media are not saved has been told, or need not be: nil after an update from a version that could
+    /// not tell it.
+    var toldSkippedMedia: Bool?
 
     init(host: String, serverKey: Data) {
         self.host = host

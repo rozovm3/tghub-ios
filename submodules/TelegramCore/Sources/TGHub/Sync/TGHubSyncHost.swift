@@ -884,6 +884,14 @@ final class TGHubSyncHost {
             return
         }
         let connects = self.connects(outputs)
+        let isSynced = outputs.contains(where: { output in
+            return output.events.contains(where: { event in
+                if case .synced = event {
+                    return true
+                }
+                return false
+            })
+        })
         let isFirst = !(self.joining?.byCode ?? true)
         let waitingDownloads = Set(self.downloads.keys)
         let accountPeerId = self.accountPeerId
@@ -997,6 +1005,8 @@ final class TGHubSyncHost {
             }
             if connects {
                 meta.isConnected = true
+                // A new space gets it with all settings below, and one that was there before has its own.
+                meta.toldSkippedMedia = true
                 applied.hasConnected = true
                 rows.set(TGHubSyncRow.active, TGHubSyncRow.key(Data([0]), number: accountPeerId.toInt64()))
                 if isFirst {
@@ -1033,6 +1043,11 @@ final class TGHubSyncHost {
                     meta.stopDevice = device
                     meta.stopWasShown = false
                 }
+            }
+            if meta.isConnected && meta.toldSkippedMedia == nil && isSynced {
+                meta.toldSkippedMedia = true
+                let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
+                tghubSyncEnqueue(tghubSyncSkippedMediaItems(settings), transaction: transaction)
             }
             meta.write(rows)
             applied.meta = meta

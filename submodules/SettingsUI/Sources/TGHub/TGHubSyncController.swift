@@ -287,6 +287,8 @@ public func tghubSyncController(context: AccountContext) -> ViewController {
     navigationControllerImpl = { [weak controller] in
         return controller?.navigationController as? NavigationController
     }
+    // The screen shows what is so now, not what was at the last attempt, which may be hours ago.
+    sync.tryNow()
     // Asked anew each time the screen opens or the device has just been connected.
     let usageDisposable = (sync.state
     |> map { state -> Bool in

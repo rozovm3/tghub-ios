@@ -1961,6 +1961,21 @@ final class TGHubSyncHost {
         })
     }
 
+    /// The screen has been opened: the server is asked at once, however long the pause after the failures before is by now.
+    func tryNow() {
+        switch self.phase {
+        case .loading:
+            if self.meta != nil, self.engine == nil, self.reopenTimer != nil {
+                self.reopen(after: 0.1)
+            }
+        case .joining, .open:
+            self.listen()
+            self.publish()
+        case .off:
+            break
+        }
+    }
+
     func requestUsage() {
         guard case .open = self.phase else {
             return

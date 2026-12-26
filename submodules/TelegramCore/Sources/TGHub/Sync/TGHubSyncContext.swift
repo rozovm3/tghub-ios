@@ -275,6 +275,13 @@ public final class TGHubSyncContext {
         }
     }
 
+    /// For the Sync screen when it opens: does not wait for the pause after failures to end.
+    public func tryNow() {
+        self.host.with { host in
+            host.tryNow()
+        }
+    }
+
     public func requestUsage() {
         self.host.with { host in
             host.requestUsage()

@@ -980,14 +980,21 @@ public final class TGHubMessageHistoryContext {
         }
         var unused: [StoreMessage] = []
         for (id, copy) in repeated {
-            // Another device of mine has saved it first, without its file, and this one has the file.
-            if let facts = transaction.getMessage(id)?.tghubDeleted, facts.isForeign, let media = copy.media.first(where: { !tghubLocalResources($0).isEmpty }), self.fillCopy(id, with: media, transaction: transaction) {
+            // Another device of mine has saved it first, without its file or with a smaller one, and this one has the file.
+            if let current = transaction.getMessage(id), let facts = current.tghubDeleted, facts.isForeign || current.media.contains(where: { $0.id?.namespace == Namespaces.Media.TGHubSync }), let media = copy.media.first(where: { !tghubLocalResources($0).isEmpty }), self.fillCopy(id, with: media, transaction: transaction) {
             } else {
                 unused.append(copy)
             }
             for attribute in copy.attributes {
                 if let facts = attribute as? TGHubDeletedMessageAttribute {
                     self.updateFacts(copyId: id, transaction: transaction, { $0.adding(burnt: facts.burnt, viewed: facts.viewed, isDeleted: facts.isDeleted, at: facts.deletedAt).savedHere(keptByMe: facts.keptByMe) })
+                }
+            }
+        }
+        if let applier = self.syncApplier(transaction: transaction) {
+            for id in addedIds {
+                if let copy = transaction.getMessage(id) {
+                    applier.noteOwnFile(of: copy)
                 }
             }
         }
@@ -1227,12 +1234,25 @@ public final class TGHubMessageHistoryContext {
             // Another device of mine has seen the edit before this one, and Sync has brought its version already.
             let known = versions[index]
             let unused: [Media]
-            if !known.isForeign || media.isEmpty || media.contains(where: { $0 is TelegramMediaExpiredContent }) {
+            let applier = self.rowsApplier(transaction: transaction)
+            let target = applier?.key(of: known, id: message.id).map { TGHubSyncTarget.version($0) }
+            var keepsKnown = !known.isForeign
+            if known.media.contains(where: { $0.id?.namespace == Namespaces.Media.TGHubSync }) {
+                // It shows the server's file: the larger one stays.
+                keepsKnown = !media.contains(where: { self.smallerServerMedium(known.media, than: $0) != nil })
+            }
+            if let applier, let target, applier.isMediaErased(target) {
+                keepsKnown = true
+            }
+            if keepsKnown || media.isEmpty || media.contains(where: { $0 is TelegramMediaExpiredContent }) {
                 unused = keptMedia ?? []
                 versions[index] = known.savedHere()
             } else {
                 unused = known.media
                 versions[index] = version.with(hiding: known.hiding)
+                if let applier, let target, let shown = known.media.first, tghubSyncOwnResource(media) != nil {
+                    applier.ownFileCame(target, insteadOf: shown)
+                }
             }
             self.removeResources(unused.flatMap(tghubLocalResources).map(\.id))
         } else {
@@ -1240,6 +1260,9 @@ public final class TGHubMessageHistoryContext {
         }
         transaction.putItemCacheEntry(id: entryId, entry: tghubEncodeVersions(versions))
         self.indexVersions(of: message.id, transaction: transaction)
+        if let applier = self.syncApplier(transaction: transaction), let stored = versions.first(where: { $0.date == version.date && $0.text == version.text }), tghubSyncOwnResource(stored.media) != nil, let key = applier.key(of: stored, id: message.id) {
+            applier.noteOwnFile(.version(key))
+        }
         tghubSyncSavedVersions(transaction: transaction, id: message.id)
     }
 

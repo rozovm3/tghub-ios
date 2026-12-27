@@ -216,6 +216,23 @@ func tghubSyncNamedForErasing(_ held: [TGHubSyncHeldMedia], kinds: Set<TGHubSync
     return named.filter({ !mixed.contains($0.value) }).map({ $0.key }).sorted()
 }
 
+/// Whether a finished file of this device takes the place of the server's one that is shown: the larger one is the whole.
+/// Of two that are alike the one counts that is here.
+func tghubSyncTakesPlace(own: Int64, shown: Int64?, isShownHere: Bool) -> Bool {
+    guard let shown else {
+        return true
+    }
+    return own > shown || (own == shown && !isShownHere)
+}
+
+/// Whether a file of this device goes to the server: if there is none, or a smaller one and this one has never been there.
+func tghubSyncPasses(own: UInt64, server: UInt64?, isNew: Bool) -> Bool {
+    guard let server else {
+        return true
+    }
+    return isNew && own > server
+}
+
 // MARK: - The rows beside the history
 
 /// One transaction's view of the history and of Sync's rows.
@@ -282,6 +299,7 @@ struct TGHubSyncApplier {
             }
         case let .uploaded(file):
             self.rows.set(TGHubSyncRow.key(TGHubSyncRow.file, file.target), file.tghubSyncEncoded())
+            self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.own, file.target))
         case let .fileFailed(target, failure):
             if case .gone = failure, self.ownResource(target) == nil {
                 self.forgetFile(target)
@@ -386,6 +404,71 @@ struct TGHubSyncApplier {
 
     private func isLocal(_ resource: LocalFileMediaResource) -> Bool {
         return self.history.postbox.mediaBox.completedResourceStoragePath(id: resource.id) != nil
+    }
+
+    // MARK: Files of this device's own
+
+    /// Whether the media of this target is hidden because another device has erased it, and not with a disconnected device.
+    func isMediaErased(_ target: TGHubSyncTarget) -> Bool {
+        return self.rows.get(TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)) != nil && !(self.gone(target)?.isFile ?? false)
+    }
+
+    /// This device has just saved a file of its own for the target.
+    func noteOwnFile(_ target: TGHubSyncTarget) {
+        if tghubSyncActiveAccount(self.transaction) != nil {
+            self.rows.set(TGHubSyncRow.key(TGHubSyncRow.own, target), Data([1]))
+        }
+    }
+
+    /// The same for a kept copy, if it has one.
+    func noteOwnFile(of copy: Message) {
+        if tghubSyncOwnResource(copy.media) != nil, let key = tghubSyncMessageKey(id: copy.tghubOriginalId, timestamp: copy.timestamp, accountPeerId: self.accountPeerId) {
+            self.noteOwnFile(.copy(key))
+        }
+    }
+
+    /// A file of this device's own has taken the place of `shown`, a placeholder or the server's medium.
+    func ownFileCame(_ target: TGHubSyncTarget, insteadOf shown: Media) {
+        if self.gone(target)?.isFile ?? false {
+            // The file of a disconnected device: nobody has to decide about it any more, and it is not on the server.
+            let stashed = TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)
+            if let data = self.rows.get(stashed) {
+                self.deleteFiles(tghubSyncUnstashMedia(data))
+                self.rows.remove(stashed)
+            }
+            self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.file, target))
+            self.forgetGone(target, file: true)
+        }
+        if shown.id?.namespace == Namespaces.Media.TGHubSync {
+            self.deleteFiles([shown])
+        }
+        self.noteOwnFile(target)
+    }
+
+    private func isOwnFileNew(_ target: TGHubSyncTarget) -> Bool {
+        return self.rows.get(TGHubSyncRow.key(TGHubSyncRow.own, target)) != nil
+    }
+
+    /// Whether this device's file, of this size, is to take the place of the one on the server. Asked right before it is
+    /// passed on.
+    func replacesFile(_ target: TGHubSyncTarget, size: UInt64) -> Bool {
+        guard let server = self.file(target), self.ownResource(target) != nil else {
+            return false
+        }
+        return tghubSyncPasses(own: size, server: server.size, isNew: self.isOwnFileNew(target))
+    }
+
+    /// Another file has become known on the server. It may be smaller than the one that still waits here, perhaps for Wi-Fi.
+    private func compareOwnFile(_ target: TGHubSyncTarget) {
+        guard self.isOwnFileNew(target), self.ownResource(target) != nil else {
+            return
+        }
+        let items = self.upload(target, media: self.media(target))
+        if items.isEmpty {
+            self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.own, target))
+        } else {
+            tghubSyncEnqueue(items, transaction: self.transaction)
+        }
     }
 
     private func remoteMedia(_ target: TGHubSyncTarget, info: TGHubSyncMedia, file: TGHubSyncFile) -> (media: Media, resource: LocalFileMediaResource)? {
@@ -559,6 +642,7 @@ struct TGHubSyncApplier {
                 self.showStashedMedia(file.target)
             }
             self.applyFile(file.target)
+            self.compareOwnFile(file.target)
         case let .evict(blobs):
             let evicted = Set(blobs)
             for row in self.rows.rows(prefix: TGHubSyncRow.file) {
@@ -839,7 +923,7 @@ struct TGHubSyncApplier {
     }
 
     private func forgetTarget(_ target: TGHubSyncTarget) {
-        for prefix in [TGHubSyncRow.file, TGHubSyncRow.hidden, TGHubSyncRow.waiting, TGHubSyncRow.waitingAside, TGHubSyncRow.gone, TGHubSyncRow.captured] {
+        for prefix in [TGHubSyncRow.file, TGHubSyncRow.hidden, TGHubSyncRow.waiting, TGHubSyncRow.waitingAside, TGHubSyncRow.gone, TGHubSyncRow.captured, TGHubSyncRow.own] {
             self.rows.remove(TGHubSyncRow.key(prefix, target))
         }
         let stashed = TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)
@@ -949,6 +1033,7 @@ struct TGHubSyncApplier {
                 self.rows.remove(stashed)
             }
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.file, target))
+            self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.own, target))
             self.forgetGone(target, file: true)
         }
         for item in self.mediaTargets(id, peer: peer) where targets.contains(item.target) {
@@ -1726,9 +1811,17 @@ struct TGHubSyncApplier {
         for peerId in self.history.keptPeerIds(self.transaction) where tghubSyncShares(peerId, accountPeerId: self.accountPeerId) {
             let copies = self.history.keptCopies(peerId: peerId, transaction: self.transaction)
             items.append(contentsOf: tghubSyncCopyItems(copies.filter { !($0.tghubDeleted?.isForeign ?? true) }.map(\.id)))
+            for copy in copies {
+                self.noteOwnFile(of: copy)
+            }
             for (id, versions) in self.history.keptVersions(peerId: peerId, transaction: self.transaction) where id.namespace == Namespaces.Message.Cloud {
                 if versions.contains(where: { !$0.isForeign }) {
                     items.append(tghubSyncVersionItem(id))
+                }
+                for version in versions where tghubSyncOwnResource(version.media) != nil {
+                    if let key = self.key(of: version, id: id) {
+                        self.noteOwnFile(.version(key))
+                    }
                 }
             }
         }
@@ -1774,8 +1867,14 @@ struct TGHubSyncApplier {
     }
 
     private func upload(_ target: TGHubSyncTarget, media: [Media]) -> [TGHubSyncOutboxItem] {
-        guard let info = tghubSyncMedia(media, spoiler: false), TGHubSyncFiles.uploadLimit(info.kind) > 0, let resource = tghubSyncOwnResource(media), self.isLocal(resource), self.file(target) == nil else {
+        guard let info = tghubSyncMedia(media, spoiler: false), TGHubSyncFiles.uploadLimit(info.kind) > 0, let resource = tghubSyncOwnResource(media), let path = self.history.postbox.mediaBox.completedResourceStoragePath(id: resource.id) else {
             return []
+        }
+        if let server = self.file(target) {
+            // Compared once more when it is its turn (`replacesFile`).
+            guard let size = MediaBoxContent.contentSize(path: path), tghubSyncPasses(own: UInt64(clamping: size), server: server.size, isNew: self.isOwnFileNew(target)) else {
+                return []
+            }
         }
         return [.upload(target, again: false)]
     }

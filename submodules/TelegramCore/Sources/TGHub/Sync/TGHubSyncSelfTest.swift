@@ -43,6 +43,7 @@ private final class TGHubSyncSelfTest {
         self.checkMoving()
         self.checkEnds()
         self.checkErasedKinds()
+        self.checkOwnFiles()
         self.checkEngine()
     }
 
@@ -638,6 +639,18 @@ private final class TGHubSyncSelfTest {
         self.check("kinds of placeholders", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .image)], info: nil) == [.photo] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .videoMessage)], info: nil) == [.round] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .voiceMessage)], info: nil) == [.voice])
         self.check("kind of a file that is not here", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .file)], info: nil) == [nil] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .file)], info: info) == [.video])
         self.check("kinds of a text", tghubSyncHeldKinds([], info: nil).isEmpty)
+    }
+
+    /// A file of this device's own against one another device has passed on.
+    private func checkOwnFiles() {
+        self.check("own file beside a smaller one", tghubSyncTakesPlace(own: 100, shown: 40, isShownHere: true) && tghubSyncTakesPlace(own: 100, shown: 40, isShownHere: false))
+        self.check("own file beside a larger one", !tghubSyncTakesPlace(own: 40, shown: 100, isShownHere: true) && !tghubSyncTakesPlace(own: 40, shown: 100, isShownHere: false))
+        self.check("own file beside the same one", !tghubSyncTakesPlace(own: 100, shown: 100, isShownHere: true) && tghubSyncTakesPlace(own: 100, shown: 100, isShownHere: false))
+        self.check("own file beside one of no size", tghubSyncTakesPlace(own: 100, shown: nil, isShownHere: true))
+        self.check("own file passed", tghubSyncPasses(own: 100, server: nil, isNew: true) && tghubSyncPasses(own: 100, server: nil, isNew: false))
+        self.check("own file passed instead of a smaller one", tghubSyncPasses(own: 100, server: 40, isNew: true) && !tghubSyncPasses(own: 100, server: 100, isNew: true) && !tghubSyncPasses(own: 40, server: 100, isNew: true))
+        // It was on the server and was taken off: a smaller one of another device does not bring it back.
+        self.check("own file not passed again", !tghubSyncPasses(own: 100, server: 40, isNew: false))
     }
 
     /// An engine of nobody, with nothing saved: it must do nothing by itself and refuse what it cannot do.

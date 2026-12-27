@@ -193,13 +193,41 @@ extension TGHubMessageHistoryContext {
         }
     }
 
-    /// Puts the medium in place of the kept copy's placeholder. False if there is no such copy or placeholder any more, or
-    /// another device has erased its media.
+    /// TGHub Sync's view of what is kept, also after the connection has ended: something may still be hidden.
+    func rowsApplier(transaction: Transaction) -> TGHubSyncApplier? {
+        guard let rows = transaction.tghubSyncRows else {
+            return nil
+        }
+        return TGHubSyncApplier(history: self, transaction: transaction, rows: rows, downloadsMedia: false, isRepeating: false)
+    }
+
+    /// The server's medium among these if the finished file in `media` takes its place: another device has passed on a
+    /// smaller one, which is not the whole.
+    func smallerServerMedium(_ shown: [Media], than media: Media) -> Int? {
+        let mediaBox = self.postbox.mediaBox
+        guard let index = shown.firstIndex(where: { $0.id?.namespace == Namespaces.Media.TGHubSync }), let resource = tghubLocalResources(shown[index]).first else {
+            return nil
+        }
+        guard let own = tghubSyncOwnResource([media]), let path = mediaBox.completedResourceStoragePath(id: own.id), let size = MediaBoxContent.contentSize(path: path) else {
+            return nil
+        }
+        return tghubSyncTakesPlace(own: size, shown: resource.size, isShownHere: mediaBox.completedResourceStoragePath(id: resource.id) != nil) ? index : nil
+    }
+
+    /// Which of these media the finished file takes the place of.
+    private func indexToFill(_ shown: [Media], with media: Media) -> Int? {
+        return shown.firstIndex(where: { $0 is TelegramMediaExpiredContent }) ?? self.smallerServerMedium(shown, than: media)
+    }
+
+    /// Puts the medium in place of the kept copy's placeholder, or of a smaller file from another device. False if there is
+    /// no such copy any more, if its media is erased, or if it shows a file at least as large.
     func fillCopy(_ id: MessageId, with media: Media, transaction: Transaction) -> Bool {
-        guard let message = transaction.getMessage(id), let facts = message.tghubDeleted, let index = message.media.firstIndex(where: { $0 is TelegramMediaExpiredContent }) else {
+        guard let message = transaction.getMessage(id), let facts = message.tghubDeleted, let index = self.indexToFill(message.media, with: media) else {
             return false
         }
-        if let key = tghubSyncMessageKey(id: message.tghubOriginalId, timestamp: message.timestamp, accountPeerId: self.accountPeerId), self.isMediaErased(.copy(key), transaction: transaction) {
+        let applier = self.rowsApplier(transaction: transaction)
+        let target = tghubSyncMessageKey(id: message.tghubOriginalId, timestamp: message.timestamp, accountPeerId: self.accountPeerId).map { TGHubSyncTarget.copy($0) }
+        if let applier, let target, applier.isMediaErased(target) {
             return false
         }
         var updated = message.media
@@ -209,26 +237,32 @@ extension TGHubMessageHistoryContext {
             attributes.append(facts.with(mediaInfo: nil))
             return .update(tghubStoreMessage(current, media: updated, attributes: attributes))
         })
+        if let applier, let target {
+            applier.ownFileCame(target, insteadOf: message.media[index])
+        }
         return true
     }
 
     private func fillVersion(of id: MessageId, date: Int32, text: String, with media: Media, transaction: Transaction) -> Bool {
         let entryId = tghubVersionsEntryId(id)
         var versions = tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: entryId))
-        guard let index = versions.firstIndex(where: { $0.date == date && $0.text == text && $0.hiding == 0 }), let mediaIndex = versions[index].media.firstIndex(where: { $0 is TelegramMediaExpiredContent }) else {
+        guard let index = versions.firstIndex(where: { $0.date == date && $0.text == text && $0.hiding == 0 }), let mediaIndex = self.indexToFill(versions[index].media, with: media) else {
             return false
         }
-        if let key = self.syncApplier(transaction: transaction)?.key(of: versions[index], id: id), self.isMediaErased(.version(key), transaction: transaction) {
+        let applier = self.rowsApplier(transaction: transaction)
+        let target = applier?.key(of: versions[index], id: id).map { TGHubSyncTarget.version($0) }
+        if let applier, let target, applier.isMediaErased(target) {
             return false
         }
         var updated = versions[index].media
+        let shown = updated[mediaIndex]
         updated[mediaIndex] = media
         versions[index] = versions[index].with(media: updated, mediaInfo: nil)
         transaction.putItemCacheEntry(id: entryId, entry: tghubEncodeVersions(versions))
+        self.refreshShownVersions(of: id, transaction: transaction)
+        if let applier, let target {
+            applier.ownFileCame(target, insteadOf: shown)
+        }
         return true
-    }
-
-    private func isMediaErased(_ target: TGHubSyncTarget, transaction: Transaction) -> Bool {
-        return transaction.tghubSyncRows?.get(TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)) != nil
     }
 }

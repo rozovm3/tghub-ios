@@ -50,6 +50,10 @@ enum TGHubSyncRow {
     /// + target: when what this device has saved itself was saved first, if another device was earlier. What is erased up
     /// to a moment goes by that; the time shown and counted here stays this device's own.
     static let captured = Data([0x11])
+    /// + target: this device has saved a file of its own that the server has not had yet. Set in the transaction that saves
+    /// the file. Such a file takes the place of a smaller one on the server, whichever of the two is known first; one that
+    /// was there and was taken off the server does not come back.
+    static let own = Data([0x12])
 
     static func key(_ prefix: Data, _ value: TGHubSyncCodable) -> Data {
         return prefix + value.tghubSyncEncoded()
@@ -88,7 +92,7 @@ enum TGHubSyncRow {
     /// The engine's own rows and what only makes sense with them. What was saved stays, also what is hidden or waits for its
     /// chat.
     static func removeConnection(_ rows: TGHubSyncRows, keepingEngine: Bool = false) {
-        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured] {
+        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own] {
             rows.removeAll(prefix: prefix)
         }
         if !keepingEngine {

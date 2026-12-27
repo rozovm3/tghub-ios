@@ -1543,18 +1543,30 @@ final class TGHubSyncHost {
         })
     }
 
-    /// Uploads the engine was told of since the start and has not ended.
-    private var uploads: [TGHubSyncTarget: Data] = [:]
+    /// Uploads the engine was told of since the start and has not ended, and whether they take the place of another file.
+    private var uploads: [TGHubSyncTarget: (content: Data, again: Bool)] = [:]
 
     private func prepareUpload(key: Data, target: TGHubSyncTarget, path: String, limit: Int64, again: Bool) {
         let generation = self.generation
+        let history = self.history
+        let postbox = self.postbox
         let _ = (Signal<(size: UInt64, content: Data)?, NoError> { subscriber in
             subscriber.putNext(TGHubSyncFiles.hash(path: path, limit: limit))
             subscriber.putCompletion()
             return EmptyDisposable
         }
         |> runOn(Queue.concurrentBackgroundQueue())
-        |> deliverOn(self.queue)).start(next: { [weak self] file in
+        |> mapToSignal { file -> Signal<(file: (size: UInt64, content: Data)?, replaces: Bool), NoError> in
+            guard let file else {
+                return .single((file: nil, replaces: false))
+            }
+            // Another device may have passed on a smaller one while this was being read. If it does so after this, the row
+            // of the server's file puts ours into the outbox once more (`compareOwnFile`).
+            return postbox.transaction { transaction -> (file: (size: UInt64, content: Data)?, replaces: Bool) in
+                return (file: file, replaces: history.syncApplier(transaction: transaction)?.replacesFile(target, size: file.size) ?? false)
+            }
+        }
+        |> deliverOn(self.queue)).start(next: { [weak self] file, replaces in
             guard let self else {
                 return
             }
@@ -1564,9 +1576,12 @@ final class TGHubSyncHost {
                 return
             }
             var commands: [Data] = []
-            if let file, again || self.uploads[target] != file.content {
-                self.uploads[target] = file.content
-                commands.append(TGHubSyncCommand.upload(target: target, size: file.size, content: file.content, again: again).encoded())
+            if let file {
+                let running = self.uploads[target]
+                if again || running?.content != file.content || (replaces && !(running?.again ?? false)) {
+                    self.uploads[target] = (content: file.content, again: again || replaces)
+                    commands.append(TGHubSyncCommand.upload(target: target, size: file.size, content: file.content, again: again || replaces).encoded())
+                }
             }
             self.calls.append(Call(commands: commands, outboxKeys: [key], completion: nil))
             self.pump()

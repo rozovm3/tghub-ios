@@ -42,6 +42,7 @@ private final class TGHubSyncSelfTest {
         self.checkLinks()
         self.checkMoving()
         self.checkEnds()
+        self.checkErasedKinds()
         self.checkEngine()
     }
 
@@ -613,6 +614,30 @@ private final class TGHubSyncSelfTest {
         let untils: [UInt32] = [100, 200, 100]
         self.check("media erased twice", untils.map({ tghubSyncErases(until: $0, captured: 150) }) == [false, true, false])
         self.check("media erased without a time", tghubSyncErases(until: nil, captured: UInt32.max) && tghubSyncErases(until: nil, captured: nil) && tghubSyncErases(until: 100, captured: nil))
+    }
+
+    /// Which messages are named when media of some kinds is erased everywhere.
+    private func checkErasedKinds() {
+        let first = MessageId(peerId: PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(1)), namespace: Namespaces.Message.Cloud, id: 7)
+        let second = MessageId(peerId: first.peerId, namespace: first.namespace, id: 300)
+        let names = self.ids
+        let held: (MessageId, [TGHubSyncMediaKind?]) -> TGHubSyncHeldMedia = { id, kinds in
+            return TGHubSyncHeldMedia(id: id, name: id == first ? names[0] : names[1], kinds: kinds)
+        }
+        self.check("erased photos", tghubSyncNamedForErasing([held(second, [.photo]), held(first, [.photo]), held(first, [])], kinds: [.photo]) == names)
+        // A film in another version or in the copy, whichever comes first.
+        self.check("erased photos beside a film", tghubSyncNamedForErasing([held(first, [.photo]), held(first, [.video]), held(second, [.photo])], kinds: [.photo]) == [names[1]])
+        self.check("erased films beside a photo", tghubSyncNamedForErasing([held(first, [.photo]), held(first, [.video])], kinds: [.video]).isEmpty)
+        self.check("erased photos and films", tghubSyncNamedForErasing([held(first, [.photo]), held(first, [.video])], kinds: [.photo, .video]) == [names[0]])
+        self.check("erased beside an unknown one", tghubSyncNamedForErasing([held(first, [.photo]), held(first, [nil])], kinds: [.photo]).isEmpty)
+        let hidden = TGHubSyncHeldMedia(id: first, name: nil, kinds: [.video])
+        self.check("erased beside a hidden one", tghubSyncNamedForErasing([held(first, [.photo]), hidden], kinds: [.photo]).isEmpty && tghubSyncNamedForErasing([hidden], kinds: [.video]).isEmpty)
+        self.check("erased nothing", tghubSyncNamedForErasing([], kinds: [.photo]).isEmpty)
+
+        let info = TGHubSyncMedia(kind: .video, size: 1).tghubSyncEncoded()
+        self.check("kinds of placeholders", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .image)], info: nil) == [.photo] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .videoMessage)], info: nil) == [.round] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .voiceMessage)], info: nil) == [.voice])
+        self.check("kind of a file that is not here", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .file)], info: nil) == [nil] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .file)], info: info) == [.video])
+        self.check("kinds of a text", tghubSyncHeldKinds([], info: nil).isEmpty)
     }
 
     /// An engine of nobody, with nothing saved: it must do nothing by itself and refuse what it cannot do.

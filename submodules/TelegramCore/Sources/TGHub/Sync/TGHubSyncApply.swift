@@ -157,6 +157,65 @@ func tghubSyncErases(until: UInt32?, captured: UInt32?) -> Bool {
     return captured <= until
 }
 
+/// What is held of a copy or version with media, also if it is hidden or not here any more.
+struct TGHubSyncHeldMedia {
+    let id: MessageId
+    /// Nil: its media is not shown, so the message is not named for it.
+    let name: TGHubSyncMessageId?
+    /// Nil among them: of what kind it was is not known.
+    let kinds: [TGHubSyncMediaKind?]
+}
+
+/// The kinds of these media. A placeholder tells its own only in part, `info` tells the rest.
+func tghubSyncHeldKinds(_ media: [Media], info: Data?) -> [TGHubSyncMediaKind?] {
+    var result: [TGHubSyncMediaKind?] = []
+    let known: TGHubSyncMediaKind? = tghubSyncDecodedMedia(info)?.kind
+    for item in media {
+        if let shown = tghubSyncMedia([item], spoiler: false) {
+            result.append(shown.kind)
+        } else if let placeholder = item as? TelegramMediaExpiredContent {
+            if let known {
+                result.append(known)
+                continue
+            }
+            switch placeholder.data {
+            case .image:
+                result.append(.photo)
+            case .voiceMessage:
+                result.append(.voice)
+            case .videoMessage:
+                result.append(.round)
+            case .file:
+                result.append(nil)
+            }
+        }
+    }
+    if result.isEmpty, let known {
+        result.append(known)
+    }
+    return result
+}
+
+/// The messages to name when media of these kinds is erased everywhere. A message that is named loses all its media, of the
+/// copy and of each version: so none that has media of another kind too, or of a kind that is not known. What it has of the
+/// chosen kinds goes by the kinds, which are erased for the whole chat.
+func tghubSyncNamedForErasing(_ held: [TGHubSyncHeldMedia], kinds: Set<TGHubSyncMediaKind>) -> [TGHubSyncMessageId] {
+    var named: [TGHubSyncMessageId: MessageId] = [:]
+    var mixed = Set<MessageId>()
+    for item in held {
+        for kind in item.kinds {
+            if let kind, kinds.contains(kind) {
+                if let name = item.name {
+                    named[name] = item.id
+                }
+            } else {
+                mixed.insert(item.id)
+            }
+        }
+    }
+    return named.filter({ !mixed.contains($0.value) }).map({ $0.key }).sorted()
+}
+
 // MARK: - The rows beside the history
 
 /// One transaction's view of the history and of Sync's rows.
@@ -1994,21 +2053,8 @@ struct TGHubSyncApplier {
             }
         } else if !mediaKinds.isEmpty {
             let wanted = Set(mediaKinds)
-            var ids = Set<TGHubSyncMessageId>()
-            for copy in copies {
-                if let info = tghubSyncMedia(copy.media, spoiler: false), wanted.contains(info.kind), let key = tghubSyncMessageKey(id: copy.tghubOriginalId, timestamp: copy.timestamp, accountPeerId: self.accountPeerId) {
-                    ids.insert(TGHubSyncMessageId(date: key.date, id: key.id))
-                }
-            }
-            for (id, versions) in versions {
-                for version in versions {
-                    if let info = tghubSyncMedia(version.media, spoiler: false), wanted.contains(info.kind), let key = self.key(of: version, id: id) {
-                        ids.insert(TGHubSyncMessageId(date: key.message.date, id: key.message.id))
-                    }
-                }
-            }
             let sortedKinds = wanted.sorted(by: { $0.rawValue < $1.rawValue })
-            let sortedIds = ids.sorted()
+            let sortedIds = tghubSyncNamedForErasing(self.heldMedia(peerId: peerId, peer: peer, copies: copies), kinds: wanted)
             // Each piece says until when: what is saved of these messages later keeps its media.
             for start in stride(from: 0, to: sortedIds.count, by: TGHubSyncEraseMessages.maxCount) {
                 let part = Array(sortedIds[start ..< min(start + TGHubSyncEraseMessages.maxCount, sortedIds.count)])
@@ -2017,6 +2063,57 @@ struct TGHubSyncApplier {
             items.append(.command(.record(TGHubSyncMerged(.eraseMedia(TGHubSyncEraseMedia(peer: peer, ids: [], kinds: sortedKinds, until: until))))))
         }
         tghubSyncEnqueue(items, transaction: self.transaction)
+    }
+
+    /// All that is held of the media of a chat: the copies, all versions, what other devices have erased, and the records
+    /// that wait for the chat.
+    private func heldMedia(peerId: PeerId, peer: TGHubSyncPeer, copies: [Message]) -> [TGHubSyncHeldMedia] {
+        var result: [TGHubSyncHeldMedia] = []
+        for copy in copies {
+            var name: TGHubSyncMessageId?
+            if tghubSyncMedia(copy.media, spoiler: false) != nil, let key = tghubSyncMessageKey(id: copy.tghubOriginalId, timestamp: copy.timestamp, accountPeerId: self.accountPeerId) {
+                name = TGHubSyncMessageId(date: key.date, id: key.id)
+            }
+            result.append(TGHubSyncHeldMedia(id: copy.tghubOriginalId, name: name, kinds: tghubSyncHeldKinds(copy.media, info: copy.tghubDeleted?.mediaInfo)))
+        }
+        for (id, versions) in self.history.keptVersions(peerId: peerId, transaction: self.transaction) {
+            for version in versions {
+                var name: TGHubSyncMessageId?
+                if tghubSyncMedia(version.media, spoiler: false) != nil, let key = self.key(of: version, id: id) {
+                    name = TGHubSyncMessageId(date: key.message.date, id: key.message.id)
+                }
+                result.append(TGHubSyncHeldMedia(id: id, name: name, kinds: tghubSyncHeldKinds(version.media, info: version.mediaInfo)))
+            }
+        }
+        for row in self.rows.rows(prefix: TGHubSyncRow.stash) {
+            guard let key = try? TGHubSyncMessageKey.tghubSyncDecoded(Data(row.key.dropFirst(TGHubSyncRow.stash.count))), key.peer == peer, let id = tghubSyncMessageId(key, accountPeerId: self.accountPeerId) else {
+                continue
+            }
+            let hidden = tghubSyncUnstash(row.value, copyId: tghubCopyId(id))
+            let facts = hidden.attributes.compactMap { $0 as? TGHubDeletedMessageAttribute }.first
+            result.append(TGHubSyncHeldMedia(id: id, name: nil, kinds: tghubSyncHeldKinds(hidden.media, info: facts?.mediaInfo)))
+        }
+        for row in self.rows.rows(prefix: TGHubSyncRow.waiting) + self.rows.rows(prefix: TGHubSyncRow.waitingAside) {
+            guard let merged = try? TGHubSyncMerged.tghubSyncDecoded(row.value) else {
+                continue
+            }
+            let key: TGHubSyncMessageKey
+            let media: TGHubSyncMedia?
+            switch merged.body {
+            case let .copy(copy):
+                key = copy.key
+                media = copy.content.media
+            case let .version(version):
+                key = version.message
+                media = version.media
+            default:
+                continue
+            }
+            if key.peer == peer, let media, let id = tghubSyncMessageId(key, accountPeerId: self.accountPeerId) {
+                result.append(TGHubSyncHeldMedia(id: id, name: nil, kinds: [media.kind]))
+            }
+        }
+        return result
     }
 }
 

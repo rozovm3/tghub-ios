@@ -233,6 +233,30 @@ func tghubSyncPasses(own: UInt64, server: UInt64?, isNew: Bool) -> Bool {
     return isNew && own > server
 }
 
+/// What becomes of the server's file that is shown when another one is there.
+enum TGHubSyncFileChange {
+    case nothing
+    /// Shown at once, as something that is not here yet.
+    case now
+    /// Shown when it is here; until then the loaded one is.
+    case whenLoaded
+}
+
+func tghubSyncFileChange(shown: UInt64?, isShownHere: Bool, isOther: Bool, size: UInt64) -> TGHubSyncFileChange {
+    if !isShownHere {
+        return isOther || shown != size ? .now : .nothing
+    }
+    return size > (shown ?? 0) ? .whenLoaded : .nothing
+}
+
+/// Whether the server says of the present file that it is gone: a failure names no file, only the one asked for counts.
+func tghubSyncIsPresentFileGone(asked: Data?, present: Data?) -> Bool {
+    guard let asked, let present else {
+        return false
+    }
+    return asked == present
+}
+
 // MARK: - The rows beside the history
 
 /// One transaction's view of the history and of Sync's rows.
@@ -257,6 +281,8 @@ struct TGHubSyncApplier {
     var isOwnSetting = false
     /// Settings changed here that the engine has not been told of yet: the change made here counts.
     var waitingSettings: Set<TGHubSyncSettingKey> = []
+    /// The files the engine has been asked for.
+    var askedBlobs: [TGHubSyncTarget: Data] = [:]
 
     /// Files to load without being asked.
     private(set) var downloads: [LocalFileMediaResource] = []
@@ -301,7 +327,7 @@ struct TGHubSyncApplier {
             self.rows.set(TGHubSyncRow.key(TGHubSyncRow.file, file.target), file.tghubSyncEncoded())
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.own, file.target))
         case let .fileFailed(target, failure):
-            if case .gone = failure, self.ownResource(target) == nil {
+            if case .gone = failure, tghubSyncIsPresentFileGone(asked: self.askedBlobs[target], present: self.file(target)?.blob), self.ownResource(target) == nil {
                 self.forgetFile(target)
             }
         default:
@@ -442,6 +468,7 @@ struct TGHubSyncApplier {
         if shown.id?.namespace == Namespaces.Media.TGHubSync {
             self.deleteFiles([shown])
         }
+        self.dropReplacement(target)
         self.noteOwnFile(target)
     }
 
@@ -517,6 +544,123 @@ struct TGHubSyncApplier {
             let media = self.shownMedia(target, info: info, captured: tghubSyncTimestamp(version.replacedAt), peerId: id.peerId)
             self.updateVersions(id, { self.key(of: $0, id: id) == key ? $0.with(media: media, mediaInfo: $0.mediaInfo) : $0 })
         }
+    }
+
+    // MARK: Files that take the place of others
+
+    private func replacement(_ target: TGHubSyncTarget) -> TGHubSyncReplacement? {
+        return self.rows.get(TGHubSyncRow.key(TGHubSyncRow.replacement, target)).flatMap { TGHubSyncReplacement($0) }
+    }
+
+    private func dropReplacement(_ target: TGHubSyncTarget) {
+        guard let waiting = self.replacement(target) else {
+            return
+        }
+        self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.replacement, target))
+        self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.resource, number: waiting.fileId))
+        self.history.removeResources([LocalFileMediaResource(fileId: waiting.fileId).id])
+    }
+
+    /// The resource the server's present file is to be loaded into; nil if it is here or not shown.
+    func awaitedResource(_ target: TGHubSyncTarget) -> LocalFileMediaResource? {
+        guard let file = self.file(target) else {
+            return nil
+        }
+        if let waiting = self.replacement(target) {
+            let resource = LocalFileMediaResource(fileId: waiting.fileId, size: Int64(clamping: file.size))
+            return waiting.blob == file.blob && !self.isLocal(resource) ? resource : nil
+        }
+        guard let resource = self.remoteResource(target), !self.isLocal(resource) else {
+            return nil
+        }
+        return resource
+    }
+
+    /// Whether a resource still belongs to something: not if its message was erased, or another file has taken its place.
+    func isAwaited(_ fileId: Int64) -> Bool {
+        return self.rows.get(TGHubSyncRow.key(TGHubSyncRow.resource, number: fileId)) != nil
+    }
+
+    /// The server has another file than before. What is not here is replaced at once: a resource made for the former one
+    /// has its size, and what was loaded of it is not a part of this one. What is here is shown until the larger one is
+    /// here too.
+    private mutating func replaceShown(by file: TGHubSyncFile, previous: TGHubSyncFile?) {
+        let target = file.target
+        if let waiting = self.replacement(target) {
+            if waiting.blob == file.blob {
+                return
+            }
+            self.dropReplacement(target)
+        }
+        let media = self.media(target)
+        guard let id = tghubSyncMessageId(target.message, accountPeerId: self.accountPeerId), let shown = self.remoteResource(media), let info = tghubSyncMedia(media, spoiler: false) else {
+            return
+        }
+        let path = self.history.postbox.mediaBox.completedResourceStoragePath(id: shown.id)
+        var size = shown.size
+        if let path, size != Int64(clamping: file.size) {
+            size = MediaBoxContent.contentSize(path: path) ?? size
+        }
+        let resource: LocalFileMediaResource
+        switch tghubSyncFileChange(shown: size.map { UInt64(clamping: $0) }, isShownHere: path != nil, isOther: previous.map { $0.blob != file.blob } ?? false, size: file.size) {
+        case .nothing:
+            return
+        case .now:
+            guard let remote = self.remoteMedia(target, info: info, file: file) else {
+                return
+            }
+            self.replaceMedia(target, media.map { item -> Media in
+                return item.id?.namespace == Namespaces.Media.TGHubSync ? remote.media : item
+            }, info: nil)
+            self.deleteFiles(media.filter { $0.id?.namespace == Namespaces.Media.TGHubSync })
+            resource = remote.resource
+        case .whenLoaded:
+            resource = LocalFileMediaResource(fileId: Int64.random(in: 1 ... Int64.max), size: Int64(clamping: file.size))
+            self.rows.set(TGHubSyncRow.key(TGHubSyncRow.resource, number: resource.fileId), target.tghubSyncEncoded())
+            self.rows.set(TGHubSyncRow.key(TGHubSyncRow.replacement, target), TGHubSyncReplacement(fileId: resource.fileId, blob: file.blob).data)
+        }
+        if self.downloadsMedia, let chat = self.chat(id.peerId), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind) {
+            self.downloads.append(resource)
+        }
+    }
+
+    /// Shows the larger files that are here by now in place of the ones loaded before.
+    func settleReplacements() {
+        for row in self.rows.rows(prefix: TGHubSyncRow.replacement) {
+            guard let target = try? TGHubSyncTarget.tghubSyncDecoded(Data(row.key.dropFirst(TGHubSyncRow.replacement.count))), let waiting = TGHubSyncReplacement(row.value) else {
+                self.rows.remove(row.key)
+                continue
+            }
+            if self.isStashed(target) {
+                // Hidden for now: it is looked at again when it is shown.
+                continue
+            }
+            let media = self.media(target)
+            guard self.remoteResource(media) != nil, let info = tghubSyncMedia(media, spoiler: false) else {
+                self.dropReplacement(target)
+                continue
+            }
+            guard let path = self.history.postbox.mediaBox.completedResourceStoragePath(id: LocalFileMediaResource(fileId: waiting.fileId).id), let size = MediaBoxContent.contentSize(path: path) else {
+                if self.file(target)?.blob != waiting.blob {
+                    self.dropReplacement(target)
+                }
+                continue
+            }
+            let loaded = tghubSyncRemoteMedia(info, size: UInt64(clamping: size), fileId: waiting.fileId)
+            self.rows.remove(row.key)
+            self.replaceMedia(target, media.map { item -> Media in
+                return item.id?.namespace == Namespaces.Media.TGHubSync ? loaded : item
+            }, info: nil)
+            self.deleteFiles(media.filter { $0.id?.namespace == Namespaces.Media.TGHubSync })
+        }
+    }
+
+    /// Whether the message or its media is put aside.
+    private func isStashed(_ target: TGHubSyncTarget) -> Bool {
+        if case let .copy(key) = target, self.rows.get(TGHubSyncRow.key(TGHubSyncRow.stash, key)) != nil {
+            return true
+        }
+        return self.rows.get(TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)) != nil
     }
 
     /// The server has the file no more: what was not loaded becomes a placeholder again.
@@ -635,6 +779,7 @@ struct TGHubSyncApplier {
         case let .seen(seen):
             self.applySeen(seen)
         case let .file(file):
+            let previous = self.file(file.target)
             self.rows.set(TGHubSyncRow.key(TGHubSyncRow.file, file.target), file.tghubSyncEncoded())
             if let gone = self.gone(file.target), gone.isFile, !gone.isMessage {
                 // Another device has brought it back.
@@ -642,6 +787,11 @@ struct TGHubSyncApplier {
                 self.showStashedMedia(file.target)
             }
             self.applyFile(file.target)
+            let wasHidden = self.takeOut(file.target)
+            self.replaceShown(by: file, previous: previous)
+            if wasHidden {
+                self.stash(file.target.message)
+            }
             self.compareOwnFile(file.target)
         case let .evict(blobs):
             let evicted = Set(blobs)
@@ -926,6 +1076,7 @@ struct TGHubSyncApplier {
         for prefix in [TGHubSyncRow.file, TGHubSyncRow.hidden, TGHubSyncRow.waiting, TGHubSyncRow.waitingAside, TGHubSyncRow.gone, TGHubSyncRow.captured, TGHubSyncRow.own] {
             self.rows.remove(TGHubSyncRow.key(prefix, target))
         }
+        self.dropReplacement(target)
         let stashed = TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)
         if let data = self.rows.get(stashed) {
             self.deleteFiles(tghubSyncUnstashMedia(data))
@@ -1034,6 +1185,7 @@ struct TGHubSyncApplier {
             }
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.file, target))
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.own, target))
+            self.dropReplacement(target)
             self.forgetGone(target, file: true)
         }
         for item in self.mediaTargets(id, peer: peer) where targets.contains(item.target) {
@@ -1895,8 +2047,7 @@ struct TGHubSyncApplier {
             guard let target = try? TGHubSyncTarget.tghubSyncDecoded(row.value), let id = tghubSyncMessageId(target.message, accountPeerId: self.accountPeerId), let chat = self.chat(id.peerId) else {
                 continue
             }
-            let media = self.media(target)
-            guard let info = tghubSyncMedia(media, spoiler: false), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind), let resource = self.remoteResource(media), !self.isLocal(resource) else {
+            guard let info = tghubSyncMedia(self.media(target), spoiler: false), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind), let resource = self.awaitedResource(target), resource.fileId == TGHubSyncRow.number(row.key) else {
                 continue
             }
             result.append((date: target.message.date, resource: resource))
@@ -1911,7 +2062,7 @@ struct TGHubSyncApplier {
         return tghubLocalResources(item).first
     }
 
-    /// Where a finished download belongs.
+    /// What is shown of the server's file, whether it is here or not.
     func remoteResource(_ target: TGHubSyncTarget) -> LocalFileMediaResource? {
         return self.remoteResource(self.media(target))
     }
@@ -2060,6 +2211,12 @@ struct TGHubSyncApplier {
             self.deleteErased()
         } else {
             self.showErased()
+        }
+        self.settleReplacements()
+        for row in self.rows.rows(prefix: TGHubSyncRow.replacement) {
+            if let target = try? TGHubSyncTarget.tghubSyncDecoded(Data(row.key.dropFirst(TGHubSyncRow.replacement.count))) {
+                self.dropReplacement(target)
+            }
         }
         for row in self.rows.rows(prefix: TGHubSyncRow.file) {
             if let file = try? TGHubSyncFile.tghubSyncDecoded(row.value) {

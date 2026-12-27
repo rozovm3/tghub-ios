@@ -44,6 +44,7 @@ private final class TGHubSyncSelfTest {
         self.checkEnds()
         self.checkErasedKinds()
         self.checkOwnFiles()
+        self.checkReplacedFiles()
         self.checkEngine()
     }
 
@@ -651,6 +652,20 @@ private final class TGHubSyncSelfTest {
         self.check("own file passed instead of a smaller one", tghubSyncPasses(own: 100, server: 40, isNew: true) && !tghubSyncPasses(own: 100, server: 100, isNew: true) && !tghubSyncPasses(own: 40, server: 100, isNew: true))
         // It was on the server and was taken off: a smaller one of another device does not bring it back.
         self.check("own file not passed again", !tghubSyncPasses(own: 100, server: 40, isNew: false))
+    }
+
+    /// The server has another file than the one that is shown.
+    private func checkReplacedFiles() {
+        self.check("another file for one not here", tghubSyncFileChange(shown: 40, isShownHere: false, isOther: true, size: 100) == .now && tghubSyncFileChange(shown: 100, isShownHere: false, isOther: true, size: 100) == .now)
+        self.check("the same file for one not here", tghubSyncFileChange(shown: 100, isShownHere: false, isOther: false, size: 100) == .nothing && tghubSyncFileChange(shown: 40, isShownHere: false, isOther: false, size: 100) == .now)
+        self.check("a larger file for one that is here", tghubSyncFileChange(shown: 40, isShownHere: true, isOther: true, size: 100) == .whenLoaded && tghubSyncFileChange(shown: 40, isShownHere: true, isOther: false, size: 100) == .whenLoaded)
+        self.check("no larger file for one that is here", tghubSyncFileChange(shown: 100, isShownHere: true, isOther: true, size: 100) == .nothing && tghubSyncFileChange(shown: 100, isShownHere: true, isOther: true, size: 40) == .nothing)
+        let first = Data(repeating: 1, count: 16)
+        let second = Data(repeating: 2, count: 16)
+        self.check("the file asked for is gone", tghubSyncIsPresentFileGone(asked: first, present: first))
+        self.check("another file is gone", !tghubSyncIsPresentFileGone(asked: first, present: second) && !tghubSyncIsPresentFileGone(asked: nil, present: first) && !tghubSyncIsPresentFileGone(asked: nil, present: nil) && !tghubSyncIsPresentFileGone(asked: first, present: nil))
+        let replacement = TGHubSyncReplacement(fileId: Int64.max - 5, blob: first)
+        self.check("a replacement is read again", TGHubSyncReplacement(replacement.data) == replacement && TGHubSyncReplacement(Data(replacement.data.prefix(8))) == nil)
     }
 
     /// An engine of nobody, with nothing saved: it must do nothing by itself and refuse what it cannot do.

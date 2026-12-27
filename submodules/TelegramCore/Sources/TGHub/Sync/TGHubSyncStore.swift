@@ -54,6 +54,9 @@ enum TGHubSyncRow {
     /// the file. Such a file takes the place of a smaller one on the server, whichever of the two is known first; one that
     /// was there and was taken off the server does not come back.
     static let own = Data([0x12])
+    /// + target: the larger file that is to take the place of the one loaded before, once it is here
+    /// (`TGHubSyncReplacement`).
+    static let replacement = Data([0x13])
 
     static func key(_ prefix: Data, _ value: TGHubSyncCodable) -> Data {
         return prefix + value.tghubSyncEncoded()
@@ -92,12 +95,35 @@ enum TGHubSyncRow {
     /// The engine's own rows and what only makes sense with them. What was saved stays, also what is hidden or waits for its
     /// chat.
     static func removeConnection(_ rows: TGHubSyncRows, keepingEngine: Bool = false) {
-        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own] {
+        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own, self.replacement] {
             rows.removeAll(prefix: prefix)
         }
         if !keepingEngine {
             rows.removeAll(prefix: self.engine)
         }
+    }
+}
+
+/// A file that is loaded beside the one that is shown until then: the number of its resource, and which file it is.
+struct TGHubSyncReplacement: Equatable {
+    let fileId: Int64
+    let blob: Data
+
+    init(fileId: Int64, blob: Data) {
+        self.fileId = fileId
+        self.blob = blob
+    }
+
+    init?(_ data: Data) {
+        guard data.count > 8, let fileId = TGHubSyncRow.number(Data(data.prefix(8))) else {
+            return nil
+        }
+        self.fileId = fileId
+        self.blob = Data(data.dropFirst(8))
+    }
+
+    var data: Data {
+        return TGHubSyncRow.key(Data(), number: self.fileId) + self.blob
     }
 }
 

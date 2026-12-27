@@ -1143,8 +1143,28 @@ public final class TGHubReadMarksContext {
         return (TGHubReadMarkKey(peerId: messageId.peerId, threadId: threadId), messageId.id)
     }
 
+    /// What a read of a chat up to `index` reaches on the server. The kept copy of a deleted message is only here: then it
+    /// is the newest message before it that is still there. Nil if none is stored. Topics leave copies out themselves
+    /// (`chatHistoryMaxVisibleReadIndex`), secret chats go by date.
+    private func liveIndex(_ index: MessageIndex, threadId: Int64?, transaction: Transaction) -> MessageIndex? {
+        let peerId = index.id.peerId
+        if index.id.namespace != Namespaces.Message.TGHubDeleted || peerId.namespace == Namespaces.Peer.SecretChat {
+            return index
+        }
+        guard threadId == nil, let id = tghubCloudId(ofCopy: index.id), let live = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... id, limit: 1, fromUpperBound: true).first else {
+            return nil
+        }
+        return transaction.getMessage(live)?.index
+    }
+
     /// Marks the message at `index` (and what is above it) as seen: an automatic read of it was held back.
     func record(index: MessageIndex, threadId: Int64?) {
+        if index.id.namespace == Namespaces.Message.TGHubDeleted {
+            let _ = self.postbox.transaction({ transaction -> Void in
+                self.record(transaction: transaction, index: index, threadId: threadId)
+            }).start()
+            return
+        }
         guard let mark = self.mark(index: index, threadId: threadId) else {
             return
         }
@@ -1158,7 +1178,7 @@ public final class TGHubReadMarksContext {
 
     /// `record(index:threadId:)` inside a running transaction.
     func record(transaction: Transaction, index: MessageIndex, threadId: Int64?) {
-        guard let mark = self.mark(index: index, threadId: threadId) else {
+        guard let live = self.liveIndex(index, threadId: threadId, transaction: transaction), let mark = self.mark(index: live, threadId: threadId) else {
             return
         }
         tghubRecordReadMark(transaction: transaction, key: mark.key, id: mark.id)

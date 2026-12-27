@@ -45,6 +45,7 @@ private final class TGHubSyncSelfTest {
         self.checkErasedKinds()
         self.checkOwnFiles()
         self.checkReplacedFiles()
+        self.checkCopyIds()
         self.checkEngine()
     }
 
@@ -666,6 +667,15 @@ private final class TGHubSyncSelfTest {
         self.check("another file is gone", !tghubSyncIsPresentFileGone(asked: first, present: second) && !tghubSyncIsPresentFileGone(asked: nil, present: first) && !tghubSyncIsPresentFileGone(asked: nil, present: nil) && !tghubSyncIsPresentFileGone(asked: first, present: nil))
         let replacement = TGHubSyncReplacement(fileId: Int64.max - 5, blob: first)
         self.check("a replacement is read again", TGHubSyncReplacement(replacement.data) == replacement && TGHubSyncReplacement(Data(replacement.data.prefix(8))) == nil)
+    }
+
+    /// Where a copy stands among the messages of the server, for the read marks.
+    private func checkCopyIds() {
+        let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1))
+        let sent = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: 77)
+        let secret = MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: 77)
+        self.check("the id of a copy", tghubCloudId(ofCopy: tghubCopyId(sent)) == 77)
+        self.check("the id of a secret copy", tghubCloudId(ofCopy: tghubCopyId(secret)) == nil && tghubCloudId(ofCopy: sent) == nil)
     }
 
     /// An engine of nobody, with nothing saved: it must do nothing by itself and refuse what it cannot do.

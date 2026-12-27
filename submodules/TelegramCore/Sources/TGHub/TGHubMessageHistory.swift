@@ -548,6 +548,14 @@ func tghubUnkeptMedia(_ media: Media) -> Media? {
 /// gets this bit in its id, so that it never takes the place of a copy of an incoming message with the same id.
 let tghubLocalCopyIdBit: Int32 = 0x4000_0000
 
+/// The id the server gave the message this is a copy of; nil for a secret chat's, which has none.
+func tghubCloudId(ofCopy id: MessageId) -> Int32? {
+    if id.namespace != Namespaces.Message.TGHubDeleted || id.id <= 0 || id.id & tghubLocalCopyIdBit != 0 {
+        return nil
+    }
+    return id.id
+}
+
 /// The id a kept copy of this message gets.
 func tghubCopyId(_ id: MessageId) -> MessageId {
     if id.namespace == Namespaces.Message.Local {

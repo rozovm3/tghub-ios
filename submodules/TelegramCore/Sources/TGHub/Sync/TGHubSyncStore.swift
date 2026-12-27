@@ -52,7 +52,7 @@ enum TGHubSyncRow {
     static let captured = Data([0x11])
     /// + target: this device has saved a file of its own that the server has not had yet. Set in the transaction that saves
     /// the file. Such a file takes the place of a smaller one on the server, whichever of the two is known first; one that
-    /// was there and was taken off the server does not come back.
+    /// was there before does not.
     static let own = Data([0x12])
     /// + target: the larger file that is to take the place of the one loaded before, once it is here
     /// (`TGHubSyncReplacement`).

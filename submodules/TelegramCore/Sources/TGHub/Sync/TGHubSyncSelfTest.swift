@@ -638,7 +638,9 @@ private final class TGHubSyncSelfTest {
         self.check("erased nothing", tghubSyncNamedForErasing([], kinds: [.photo]).isEmpty)
 
         let info = TGHubSyncMedia(kind: .video, size: 1).tghubSyncEncoded()
-        self.check("kinds of placeholders", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .image)], info: nil) == [.photo] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .videoMessage)], info: nil) == [.round] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .voiceMessage)], info: nil) == [.voice])
+        self.check("kind of a photo's placeholder", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .image)], info: nil) == [.photo])
+        self.check("kind of a round video's placeholder", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .videoMessage)], info: nil) == [.round])
+        self.check("kind of a voice message's placeholder", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .voiceMessage)], info: nil) == [.voice])
         self.check("kind of a file that is not here", tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .file)], info: nil) == [nil] && tghubSyncHeldKinds([TelegramMediaExpiredContent(data: .file)], info: info) == [.video])
         self.check("kinds of a text", tghubSyncHeldKinds([], info: nil).isEmpty)
     }

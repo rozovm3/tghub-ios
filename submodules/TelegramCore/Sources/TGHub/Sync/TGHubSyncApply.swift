@@ -498,6 +498,16 @@ struct TGHubSyncApplier {
         }
     }
 
+    /// Files may be passed on now: those that are to take the place of a smaller one have waited for it
+    /// (`TGHubSyncHost.prepareUpload`).
+    func passOwnFiles() {
+        for row in self.rows.rows(prefix: TGHubSyncRow.own) {
+            if let target = try? TGHubSyncTarget.tghubSyncDecoded(Data(row.key.dropFirst(TGHubSyncRow.own.count))), self.file(target) != nil {
+                self.compareOwnFile(target)
+            }
+        }
+    }
+
     private func remoteMedia(_ target: TGHubSyncTarget, info: TGHubSyncMedia, file: TGHubSyncFile) -> (media: Media, resource: LocalFileMediaResource)? {
         let fileId = Int64.random(in: 1 ... Int64.max)
         let media = tghubSyncRemoteMedia(info, size: file.size, fileId: fileId)

@@ -549,6 +549,8 @@ final class TGHubSyncHost {
         }
         self.queued = 0
         self.isSynced = false
+        // Told again, the engine ignores what it knows.
+        self.uploads = [:]
         self.generation += 1
     }
 
@@ -648,7 +650,6 @@ final class TGHubSyncHost {
             download.subscriber.putError(.generic)
         }
         self.downloads = [:]
-        self.uploads = [:]
         self.lostBlobs = []
         for download in self.earlyDownloads.values {
             download.subscriber.putError(.generic)
@@ -1231,8 +1232,13 @@ final class TGHubSyncHost {
             guard let target else {
                 continue
             }
-            self.cancel(target)
-            if let download = self.downloads[target], download.file?.blob == blob {
+            let download = self.downloads[target]
+            if let download, download.file?.blob != blob {
+                // Another file is being loaded for it by now, which would end too.
+                continue
+            }
+            self.cancelDownload(target)
+            if let download {
                 self.downloads.removeValue(forKey: target)
                 download.subscriber.putError(.generic)
             }
@@ -1240,17 +1246,16 @@ final class TGHubSyncHost {
         for (target, fileId, next) in applied.ended {
             self.automaticDownloads.removeAll(where: { $0.fileId == fileId })
             self.rescues.removeAll(where: { $0.fileId == fileId })
-            guard let download = self.downloads[target], download.fileId == fileId else {
-                continue
+            // The MediaBox may have ended it already, when the former file was removed.
+            if let download = self.downloads[target], download.fileId == fileId {
+                self.downloads.removeValue(forKey: target)
+                self.cancelDownload(target)
+                if let file = download.file {
+                    TGHubSyncFiles.remove(directory: self.directory, blob: file.blob)
+                }
+                download.subscriber.putError(.generic)
             }
-            self.downloads.removeValue(forKey: target)
-            if self.uploads[target] == nil {
-                self.cancel(target)
-            }
-            if let file = download.file {
-                TGHubSyncFiles.remove(directory: self.directory, blob: file.blob)
-            }
-            download.subscriber.putError(.generic)
+            self.freeAutomaticDownload(fileId)
             if let next {
                 // Somebody was waiting for it.
                 self.startAutomaticDownload(next)
@@ -1258,10 +1263,22 @@ final class TGHubSyncHost {
         }
     }
 
-    /// Ends all the engine does with the file of this target.
-    private func cancel(_ target: TGHubSyncTarget) {
-        self.uploads.removeValue(forKey: target)
-        self.call(.cancel(target))
+    /// The engine ends all it does with a target: not while this device's own file is being uploaded for it. What is loaded
+    /// then in vain is thrown away when it is here.
+    private func cancelDownload(_ target: TGHubSyncTarget) {
+        if self.uploads[target] == nil {
+            self.call(.cancel(target))
+        }
+    }
+
+    /// Once its file has been removed, the MediaBox tells nobody how a download has ended.
+    private func freeAutomaticDownload(_ fileId: Int64) {
+        if let active = self.activeAutomaticDownloads.removeValue(forKey: fileId) {
+            active.dispose()
+            self.queue.justDispatch { [weak self] in
+                self?.startAutomaticDownloads()
+            }
+        }
     }
 
     /// The engine has dropped the uploads of what was erased or hidden without a word. Of what it has not, it ignores being
@@ -1697,7 +1714,10 @@ final class TGHubSyncHost {
                 return
             }
             var commands: [Data] = []
-            if let file {
+            // The engine takes the smaller file off the server at once: not while nothing can be uploaded in its place. The
+            // file is still marked as new, and `applyUploads` comes back to it.
+            let waits = replaces && !again && !self.allowsUploads
+            if let file, !waits {
                 let running = self.uploads[target]
                 if again || running?.content != file.content || (replaces && !(running?.again ?? false)) {
                     self.uploads[target] = (content: file.content, again: again || replaces)
@@ -1717,6 +1737,12 @@ final class TGHubSyncHost {
         if self.allowsUploads != allowed {
             self.allowsUploads = allowed
             self.call(.uploads(allowed))
+            if allowed {
+                let history = self.history
+                let _ = (self.postbox.transaction { transaction -> Void in
+                    history.syncApplier(transaction: transaction)?.passOwnFiles()
+                }).start()
+            }
         }
     }
 
@@ -2252,15 +2278,18 @@ final class TGHubSyncHost {
                 guard let self else {
                     return
                 }
-                self.earlyDownloads.removeValue(forKey: id)
+                if let early = self.earlyDownloads.removeValue(forKey: id) {
+                    self.freeAutomaticDownload(early.resource.fileId)
+                }
                 guard let item = self.downloads.first(where: { $0.value.id == id }) else {
                     return
                 }
                 self.downloads.removeValue(forKey: item.key)
-                self.cancel(item.key)
+                self.cancelDownload(item.key)
                 if let file = item.value.file {
                     TGHubSyncFiles.remove(directory: self.directory, blob: file.blob)
                 }
+                self.freeAutomaticDownload(item.value.fileId)
             }
         }
     }
@@ -2288,10 +2317,7 @@ final class TGHubSyncHost {
             }
             guard let file else {
                 // It belongs to nothing any more: the next one takes its turn.
-                if let active = self.activeAutomaticDownloads.removeValue(forKey: resource.fileId) {
-                    active.dispose()
-                    self.startAutomaticDownloads()
-                }
+                self.freeAutomaticDownload(resource.fileId)
                 return
             }
             if let blob = self.ready.removeValue(forKey: resource.fileId) {

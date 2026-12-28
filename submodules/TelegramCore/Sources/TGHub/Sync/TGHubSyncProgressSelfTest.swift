@@ -32,8 +32,8 @@ private struct TGHubSyncProgressSelfTest {
         }
     }
 
-    private func answer(_ progress: inout TGHubSyncProgress, _ timeout: UInt32, synced: Bool = false, queued: UInt32 = 0, hasMore: Bool = false, _ now: Int32) {
-        progress.answered(timeout: timeout, now: now)
+    private func answer(_ progress: inout TGHubSyncProgress, _ timeout: UInt32, synced: Bool = false, isAll: Bool = true, queued: UInt32 = 0, hasMore: Bool = false, _ now: Int32) {
+        progress.answered(timeout: timeout, isAll: isAll, now: now)
         if synced {
             progress.synced()
         }
@@ -71,6 +71,12 @@ private struct TGHubSyncProgressSelfTest {
         self.answer(&progress, self.plain, 50)
         self.check("the clock was ahead", progress.syncedAt == 50)
 
+        self.answer(&progress, self.listens, isAll: false, 60)
+        self.answer(&progress, self.plain, 61)
+        self.check("the first part of much, or no real answer", progress.syncedAt == 50)
+        self.answer(&progress, self.listens, 70)
+        self.check("nothing new any more", progress.syncedAt == 70)
+
         // While a device is being connected, the host counts the calls that wait for it as plain.
         var pairing = TGHubSyncProgress()
         self.answer(&pairing, TGHubSyncProgress.plainTimeout, 100)
@@ -85,33 +91,45 @@ private struct TGHubSyncProgressSelfTest {
         let refused = TGHubSyncFault(.refused, TGHubSyncFault.Detail.closedPort)
         var progress = TGHubSyncProgress()
         self.answer(&progress, self.plain, synced: true, 100)
-        progress.failed(noNetwork, now: 200)
+        progress.failed(noNetwork, timeout: self.plain, now: 200)
         progress.saved(queued: 0, hasMore: false, now: 200)
         self.check("only an attempt", progress.syncedAt == 100 && progress.failure(now: 230) == nil)
-        progress.failed(noNetwork, now: 240)
+        progress.failed(noNetwork, timeout: self.plain, now: 240)
         self.answer(&progress, self.plain, 259)
         self.check("a short one", progress.failure(now: 9999) == nil && progress.syncedAt == 100)
         self.answer(&progress, self.listens, 260)
         self.check("after it", progress.syncedAt == 260)
 
-        progress.failed(noNetwork, now: 300)
+        progress.failed(noNetwork, timeout: self.plain, now: 300)
         self.check("it lasts", progress.failure(now: 360) == TGHubSyncFailure(fault: noNetwork, date: 300))
-        progress.failed(silent, now: 400)
+        progress.failed(silent, timeout: self.plain, now: 400)
         self.check("the latest attempt", progress.failure(now: 400) == TGHubSyncFailure(fault: silent, date: 400))
         self.answer(&progress, self.plain, synced: true, 500)
         self.check("a sync does not erase it", progress.failure(now: 600) == TGHubSyncFailure(fault: silent, date: 400) && progress.syncedAt == 500)
-        progress.failed(refused, now: 700)
+        progress.failed(refused, timeout: self.plain, now: 700)
         self.answer(&progress, self.plain, 800)
         self.check("over, but it had lasted", progress.failure(now: 800) == TGHubSyncFailure(fault: refused, date: 700))
-        progress.failed(silent, now: 900)
+        progress.failed(silent, timeout: self.plain, now: 900)
         progress.goesOn()
-        progress.failed(silent, now: 5000)
+        progress.failed(silent, timeout: self.plain, now: 5000)
         self.check("not while nobody tries", progress.failure(now: 5001) == TGHubSyncFailure(fault: refused, date: 700))
+
+        var files = TGHubSyncProgress()
+        files.failed(refused, timeout: self.large, now: 100)
+        self.answer(&files, self.listens, 130)
+        self.check("one part of a file", files.failure(now: 9999) == nil)
+        files.failed(silent, timeout: self.large, now: 160)
+        self.answer(&files, self.listens, 170)
+        self.check("only files fail", files.failure(now: 170) == TGHubSyncFailure(fault: silent, date: 160))
+        self.answer(&files, self.large, 180)
+        files.failed(refused, timeout: self.large, now: 200)
+        self.answer(&files, self.listens, 210)
+        self.check("they went on meanwhile", files.failure(now: 9999) == TGHubSyncFailure(fault: silent, date: 160))
 
         var full = TGHubSyncProgress()
         self.answer(&full, self.listens, synced: true, 100)
         let noRoom = TGHubSyncFault(.noRoom, TGHubSyncFault.Detail.engine + 1)
-        full.answered(timeout: self.listens, now: 200)
+        full.answered(timeout: self.listens, isAll: true, now: 200)
         full.refused(noRoom, now: 200)
         full.saved(queued: 0, hasMore: false, now: 200)
         self.check("no room", full.syncedAt == 100 && full.failure(now: 200) == TGHubSyncFailure(fault: noRoom, date: 200))
@@ -186,6 +204,10 @@ private struct TGHubSyncProgressSelfTest {
             "Download Photos and Voice Messages Automatically: on",
             "Last error: none"
         ])
+
+        facts.hasSettings = false
+        self.check("no settings that nobody has read", !copy(facts, "13.5").contains(where: { $0.hasPrefix("Wi-Fi Only") }))
+        facts.hasSettings = true
 
         facts.status = .stopped
         facts.stop = .fork

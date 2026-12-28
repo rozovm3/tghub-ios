@@ -110,6 +110,8 @@ struct TGHubSyncProgress: Equatable {
     /// The connection that is interrupted now: since when, and the latest attempt.
     private var since: Int32 = 0
     private var interrupted: TGHubSyncFailure?
+    /// Since when calls with records or a part of a file fail. The others may be answered all the while.
+    private var largeSince: Int32?
 
     /// Everything new has been read, and nothing has failed since.
     private var isCurrent = false
@@ -156,29 +158,44 @@ struct TGHubSyncProgress: Equatable {
         return self.lasts(now) ? self.interrupted : self.last
     }
 
+    /// Whether the engine has given this to the call that waits for news.
+    static func isNews(_ timeout: UInt32) -> Bool {
+        return timeout > TGHubSyncProgress.plainTimeout && timeout < TGHubSyncProgress.largeTimeout
+    }
+
     /// The server has answered as it should. Before the answer is applied; `timeout`: what the engine has given the call.
-    mutating func answered(timeout: UInt32, now: Int32) {
+    /// `isAll`: nothing new was in it, and the engine waits for news again. It does that only once it has read everything.
+    /// An answer may also say that the server cannot answer now, or bring the first part of much.
+    mutating func answered(timeout: UInt32, isAll: Bool, now: Int32) {
         if self.lasts(now) {
             self.last = self.interrupted
         }
         self.interrupted = nil
         self.isAnswered = true
         self.isLarge = timeout >= TGHubSyncProgress.largeTimeout
-        if timeout > TGHubSyncProgress.plainTimeout && !self.isLarge {
-            // After an interruption only the call that waits for news tells whether there are any.
-            self.isCurrent = true
+        if self.isLarge {
+            self.largeSince = nil
+        }
+        if TGHubSyncProgress.isNews(timeout) {
+            // After an interruption only this call tells whether there are any.
+            self.isCurrent = isAll
         }
     }
 
     /// There was no answer, or a wrong one.
-    mutating func failed(_ fault: TGHubSyncFault, now: Int32) {
+    mutating func failed(_ fault: TGHubSyncFault, timeout: UInt32, now: Int32) {
         self.isCurrent = false
         self.isAnswered = false
         if self.interrupted == nil {
             self.since = now
         }
         self.interrupted = TGHubSyncFailure(fault: fault, date: now)
-        if self.lasts(now) {
+        if timeout >= TGHubSyncProgress.largeTimeout && self.largeSince == nil {
+            self.largeSince = now
+        }
+        // Such a call takes long: it is an error when the next attempt has failed as well.
+        let largeLasts = timeout >= TGHubSyncProgress.largeTimeout && now - (self.largeSince ?? now) >= TGHubSyncProgress.short
+        if self.lasts(now) || largeLasts {
             self.last = self.interrupted
         }
     }
@@ -203,6 +220,7 @@ struct TGHubSyncProgress: Equatable {
     /// The application was in the background, where nobody has tried: that does not make an interruption last.
     mutating func goesOn() {
         self.interrupted = nil
+        self.largeSince = nil
     }
 
     /// The engine has read everything.

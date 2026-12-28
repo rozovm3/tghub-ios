@@ -32,7 +32,7 @@ final class TGHubSyncHost {
     private enum Heard {
         /// `timeout`: see `TGHubSyncProgress.answered`.
         case answered(timeout: UInt32)
-        case failed(TGHubSyncFault)
+        case failed(TGHubSyncFault, timeout: UInt32)
         /// Ended here.
         case nothing
     }
@@ -95,6 +95,8 @@ final class TGHubSyncHost {
     }
 
     private static let maxQueued: UInt32 = 2000
+    /// How the keys of the engine's rows begin that say how far the records of a device have been read ("l").
+    private static let logRow: UInt8 = 0x6c
     private static let maxAutomaticDownloads = 3
     private static let maxNotices = 20
     /// How long the system is asked to let the application go on in the background.
@@ -164,8 +166,6 @@ final class TGHubSyncHost {
     private var factsTimer: SwiftSignalKit.Timer?
     /// No sooner are they told again, by the time since the start of the system.
     private var factsPauseEnd = 0.0
-    /// `automaticDownloads` and `rescues` are what the database says.
-    private var hasFoundDownloads = false
     /// What is hidden that the user can bring back.
     private var gone = TGHubSyncGoneSummary()
     private var ghostOffWaits = false
@@ -379,7 +379,7 @@ final class TGHubSyncHost {
     private enum Saved {
         case nothing
         /// Something is there that cannot be read.
-        case unreadable
+        case unreadable(progress: Data?)
         /// `member`: the person's secret, wrapped, if the Keychain had not taken it.
         case found(TGHubSyncMeta, rows: [(key: Data, value: Data)], member: Data?, progress: Data?)
     }
@@ -394,7 +394,7 @@ final class TGHubSyncHost {
                 return .nothing
             }
             guard var meta = TGHubSyncMeta.read(rows) else {
-                return .unreadable
+                return .unreadable(progress: rows.get(TGHubSyncRow.progress))
             }
             if meta.stop?.isFinal ?? false {
                 return .found(meta, rows: [], member: nil, progress: nil)
@@ -431,18 +431,15 @@ final class TGHubSyncHost {
             self.phase = .off
             self.publish()
             return
-        case .unreadable:
+        case let .unreadable(savedProgress):
+            self.readProgress(savedProgress)
             self.openLater(after: 600.0)
             return
         case let .found(savedMeta, savedRows, savedMember, savedProgress):
             meta = savedMeta
             rows = savedRows
             member = savedMember
-            if !self.progressIsRead {
-                self.progressIsRead = true
-                self.keptProgress = savedProgress
-                self.progress = savedProgress.map { TGHubSyncProgress(kept: $0) } ?? TGHubSyncProgress()
-            }
+            self.readProgress(savedProgress)
         }
         self.meta = meta
         if meta.stop?.isFinal ?? false {
@@ -756,7 +753,6 @@ final class TGHubSyncHost {
         self.state.pairing = .idle
         self.usage = nil
         self.forgetProgress()
-        self.hasFoundDownloads = false
         self.phase = .off
         self.publish()
         self.checkRows()
@@ -1693,7 +1689,7 @@ final class TGHubSyncHost {
                 if let fault {
                     // Without an answer, and without a network.
                     let isNetworkOff = !self.isOnline && data == nil && fault.kind == .noAnswer
-                    heard = .failed(isNetworkOff ? TGHubSyncFault(.noNetwork, fault.detail) : fault)
+                    heard = .failed(isNetworkOff ? TGHubSyncFault(.noNetwork, fault.detail) : fault, timeout: countedTimeout)
                 } else {
                     heard = data == nil ? .nothing : .answered(timeout: countedTimeout)
                 }
@@ -1767,6 +1763,19 @@ final class TGHubSyncHost {
         return Int32(clamping: Int64(self.telegramNetwork.globalTime))
     }
 
+    /// The engine waits for news again, and has read nothing new just now. If it has, there may be more: it does not say.
+    private static func waitsForNews(_ outputs: [TGHubSyncOutput]) -> Bool {
+        let hasRead = outputs.contains(where: { $0.changes.contains(where: { $0.key.first == TGHubSyncHost.logRow }) })
+        return !hasRead && outputs.contains(where: { output in
+            return output.tasks.contains(where: { task in
+                if case let .send(_, timeout) = task.action {
+                    return TGHubSyncProgress.isNews(timeout)
+                }
+                return false
+            })
+        })
+    }
+
     /// After what the engine has told is saved, and before its next tasks start.
     private func follow(_ outputs: [TGHubSyncOutput], of call: Call, refusal: TGHubSyncEngineError?, hasLostPieces: Bool) {
         let now = self.now
@@ -1778,9 +1787,9 @@ final class TGHubSyncHost {
         }
         switch call.heard {
         case let .answered(timeout):
-            self.progress.answered(timeout: timeout, now: now)
-        case let .failed(fault):
-            self.progress.failed(fault, now: now)
+            self.progress.answered(timeout: timeout, isAll: TGHubSyncHost.waitsForNews(outputs), now: now)
+        case let .failed(fault, timeout):
+            self.progress.failed(fault, timeout: timeout, now: now)
         case .nothing:
             self.progress.asksAnew()
         case nil:
@@ -1791,7 +1800,7 @@ final class TGHubSyncHost {
                 switch event {
                 case .synced:
                     self.progress.synced()
-                case .paired, .pairingFailed:
+                case .paired, .pairingFailed, .stopped:
                     self.isPairing = false
                 case let .fileFailed(_, failure):
                     switch failure {
@@ -1817,7 +1826,7 @@ final class TGHubSyncHost {
             self.progress.error(TGHubSyncFault(.file, TGHubSyncFault.Detail.fileWrite), now: now)
         }
         if let last = outputs.last {
-            self.progress.saved(queued: last.queued, hasMore: !self.outboxIsEmpty, now: now)
+            self.progress.saved(queued: last.queued, hasMore: !self.outboxIsEmpty || self.isReadingOutbox, now: now)
         }
         self.keepProgress()
     }
@@ -1839,6 +1848,15 @@ final class TGHubSyncHost {
                 rows.set(TGHubSyncRow.progress, data)
             }
         }).start()
+    }
+
+    private func readProgress(_ saved: Data?) {
+        if self.progressIsRead {
+            return
+        }
+        self.progressIsRead = true
+        self.keptProgress = saved
+        self.progress = saved.map { TGHubSyncProgress(kept: $0) } ?? TGHubSyncProgress()
     }
 
     /// It belongs to a connection that is no more.
@@ -1879,19 +1897,13 @@ final class TGHubSyncHost {
 
     private func tellFacts() {
         self.factsPauseEnd = ProcessInfo.processInfo.systemUptime + 1.0
-        guard self.meta?.isConnected ?? false else {
+        // What is saved of the connection may be unreadable: the records and files wait all the same.
+        guard self.meta?.isConnected ?? self.cannotOpen else {
             self.tellFacts(records: 0, uploads: 0, downloads: 0)
             return
         }
         // Counted in the database, which has it also while the engine is closed.
         let countsQueue = self.engine == nil
-        let knownDownloads: Set<Int64>?
-        if self.hasFoundDownloads {
-            let waiting = (self.automaticDownloads + self.rescues).map(\.fileId)
-            knownDownloads = Set(waiting).union(self.activeAutomaticDownloads.keys).union(self.downloads.values.map(\.fileId))
-        } else {
-            knownDownloads = nil
-        }
         let downloadsMedia = self.meta?.downloadsMedia ?? true
         let history = self.history
         let _ = (self.postbox.transaction { transaction -> (waiting: (records: Int, uploads: Int), downloads: Int, duration: Double) in
@@ -1900,7 +1912,7 @@ final class TGHubSyncHost {
                 return (waiting: (records: 0, uploads: 0), downloads: 0, duration: 0.0)
             }
             let waiting = applier.waitingToUpload(countsQueue: countsQueue)
-            let downloads = knownDownloads ?? applier.waitingToDownload(byThemselves: downloadsMedia)
+            let downloads = applier.waitingToDownload(byThemselves: downloadsMedia)
             return (waiting: waiting, downloads: downloads.count, duration: ProcessInfo.processInfo.systemUptime - start)
         }
         |> deliverOn(self.queue)).start(next: { [weak self] counted in
@@ -1932,6 +1944,7 @@ final class TGHubSyncHost {
             facts.limit = usage.userLimit.map { Int64(clamping: $0) }
         }
         facts.devices = self.state.devices.filter { $0.isConnected }.count
+        facts.hasSettings = self.meta != nil
         facts.uploadsMedia = self.state.uploadsMedia
         facts.wifiOnly = self.state.wifiOnly
         facts.downloadsMedia = self.state.downloadsMedia
@@ -2516,7 +2529,6 @@ final class TGHubSyncHost {
             }
             self.automaticDownloads = found.downloads
             self.rescues = found.rescues
-            self.hasFoundDownloads = true
             self.factsChanged()
             if case .open = self.phase, let meta = self.meta, meta.stop == nil {
                 // On any network, as the user wanted. One that somebody waits for is left alone: a second one would go on after

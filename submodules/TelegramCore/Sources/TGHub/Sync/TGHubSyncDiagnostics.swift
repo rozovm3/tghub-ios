@@ -27,6 +27,8 @@ public struct TGHubSyncFacts: Equatable {
     public internal(set) var used: Int64?
     public internal(set) var limit: Int64?
     public internal(set) var devices: Int = 0
+    /// The next three are the user's, not only what they are at first.
+    public internal(set) var hasSettings: Bool = true
     public internal(set) var uploadsMedia: Bool = true
     public internal(set) var wifiOnly: Bool = true
     public internal(set) var downloadsMedia: Bool = true
@@ -131,9 +133,11 @@ public func tghubSyncDiagnosticsText(_ facts: TGHubSyncFacts, app: String, core:
     add(strings.syncServerTexts, facts.texts.map(size))
     add(strings.syncUsed, facts.used.map { strings.syncUsedOf(size($0), facts.limit.map(size)) })
     add(strings.syncDevices, "\(facts.devices)")
-    add(strings.syncUploadMedia, strings.syncOnOff(facts.uploadsMedia))
-    add(strings.syncWifiOnly, strings.syncOnOff(facts.wifiOnly))
-    add(strings.syncDownloadMedia, strings.syncOnOff(facts.downloadsMedia))
+    if facts.hasSettings {
+        add(strings.syncUploadMedia, strings.syncOnOff(facts.uploadsMedia))
+        add(strings.syncWifiOnly, strings.syncOnOff(facts.wifiOnly))
+        add(strings.syncDownloadMedia, strings.syncOnOff(facts.downloadsMedia))
+    }
     if let failure = facts.failure {
         let detail = tghubSyncDetail(failure.fault.detail).map { " (\($0))" } ?? ""
         add(strings.syncLastError, strings.syncFault(failure.fault.kind) + detail + ", " + tghubSyncUtc(failure.date))

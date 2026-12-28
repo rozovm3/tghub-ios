@@ -103,7 +103,8 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
             let associatedPeerIds = (view.views[associatedPeerIdsKey] as? EngineRawAssociatedPeerIdsView)?.associatedPeerIds ?? [:]
             return associatedPeerIds == secretChats.associatedPeerIds
         },
-        // TGHub Ghost Mode v1.1: the counters without the chats "Hide read on my side" shows as read.
+        // TGHub Ghost Mode v1.1: the counters without the chats "Hide read on my side" shows as read, and with
+        // those unread for deleted messages.
         context.account.tghubGhostMode.readMarks.hiddenRead)
         |> map { view, tghubHiddenRead -> (Int, [(ChatListFilter, Int, Bool)]) in
             guard let unreadCounts = view.views[unreadKey] as? EngineRawUnreadMessageCountsView else {
@@ -130,8 +131,8 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
                 case let .totalInGroup(groupId, state):
                     totalStates[groupId] = tghubHiddenRead.totalUnreadState(state, groupId: groupId)
                 case let .peer(peerId, state):
-                    // TGHub: a chat shown as read is not unread here either.
-                    if let state = state, state.isUnread, !tghubHiddenRead.isFullyHidden(peerId: peerId) {
+                    // TGHub: unread here when it is shown as unread.
+                    if let state = state, tghubHiddenRead.isUnread(peerId: peerId, isUnread: state.isUnread) {
                         if let peerView = view.views[.basicPeer(peerId)] as? EngineRawBasicPeerView, let peer = peerView.peer {
                             // A secret chat carries neither contact status nor notification settings
                             // of its own; both live on the associated cloud user. ChatListIndexTable

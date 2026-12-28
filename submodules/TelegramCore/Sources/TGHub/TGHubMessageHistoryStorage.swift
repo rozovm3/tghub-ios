@@ -170,6 +170,7 @@ extension TGHubMessageHistoryContext {
             }
         }
         transaction.deleteMessages(messages.map(\.id), forEachMedia: nil)
+        tghubForgetUnseenCopies(transaction: transaction, ids: messages.map(\.id))
         let originalIds = messages.map(\.tghubOriginalId)
         for peerId in Set(originalIds.map(\.peerId)) {
             let ids = Set(originalIds.filter { $0.peerId == peerId })

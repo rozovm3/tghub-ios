@@ -283,6 +283,8 @@ struct TGHubSyncApplier {
     var waitingSettings: Set<TGHubSyncSettingKey> = []
     /// The files the engine has been asked for.
     var askedBlobs: [TGHubSyncTarget: Data] = [:]
+    /// `TGHubSyncMeta.since`, once it is needed.
+    private var since: Int32??
 
     /// Files to load without being asked.
     private(set) var downloads: [LocalFileMediaResource] = []
@@ -917,6 +919,9 @@ struct TGHubSyncApplier {
                     mediaInfo: currentFacts.mediaInfo ?? (tghubSyncIsPlaceholder(current.media) ? facts.mediaInfo : nil)
                 )
                 self.history.updateFacts(copyId: copyId, transaction: self.transaction, { _ in updated })
+                if isDeletionNew {
+                    self.countUnseen(copyId, captured: copy.captured)
+                }
                 self.noteCaptured(target, copy.captured, own: updated.deletedAt)
                 if isOtherText {
                     self.keepOtherText(copy, id: id)
@@ -936,6 +941,9 @@ struct TGHubSyncApplier {
             self.transaction.updateMessage(copyId, update: { _ in
                 return .update(updated)
             })
+            if facts.isDeleted && !currentFacts.isDeleted {
+                self.countUnseen(copyId, captured: copy.captured)
+            }
             return
         }
         guard chat.settings.saveDeleted, chat.settings.deletedIn.contains(chat.kind.rawValue), self.isWithinTerm(copy.captured, chat.settings, chat.kind) else {
@@ -943,6 +951,24 @@ struct TGHubSyncApplier {
         }
         let media = self.shownMedia(target, info: copy.content.media, captured: copy.captured, peerId: id.peerId)
         self.insert(tghubSyncStoreMessage(copy, copyId: copyId, isForum: chat.isForum, media: media, facts: facts), peerId: id.peerId)
+        self.countUnseen(copyId, captured: copy.captured)
+    }
+
+    /// A copy another device has saved counts as unread like this device's own, but not one from before this device was
+    /// connected.
+    private mutating func countUnseen(_ copyId: MessageId, captured: UInt32) {
+        let connectedAt: Int32?
+        if let known = self.since {
+            connectedAt = known
+        } else {
+            connectedAt = TGHubSyncMeta.read(self.rows)?.since
+            self.since = .some(connectedAt)
+        }
+        guard let since = connectedAt, tghubSyncLocalTimestamp(captured) >= since else {
+            return
+        }
+        let applier = self
+        self.history.readMarks.addUnseenCopies([copyId], transaction: self.transaction, seenElsewhere: { applier.seenCopies($0) })
     }
 
     /// The text of a record that differs from the saved one is shown beside it, in the edit history of the message.
@@ -1117,6 +1143,7 @@ struct TGHubSyncApplier {
         if let message = self.transaction.getMessage(tghubCopyId(messageId)), message.timestamp == tghubSyncLocalTimestamp(id.date) {
             self.deleteFiles(message.media)
             self.transaction.deleteMessages([message.id], forEachMedia: nil)
+            tghubForgetUnseenCopies(transaction: self.transaction, ids: [message.id])
         }
         self.removeVersions(messageId, where: { self.isVersion($0, id: messageId, of: id) })
         self.history.pruneKeptPeers([messageId.peerId], transaction: self.transaction)
@@ -1278,6 +1305,7 @@ struct TGHubSyncApplier {
         }
         self.rows.set(TGHubSyncRow.key(TGHubSyncRow.stash, key), tghubSyncStash(message))
         self.transaction.deleteMessages([message.id], forEachMedia: nil)
+        tghubForgetUnseenCopies(transaction: self.transaction, ids: [message.id])
     }
 
     /// Puts a hidden copy back into the chat, to be hidden again in the same transaction. False if there is none.
@@ -1525,6 +1553,7 @@ struct TGHubSyncApplier {
                 return
             }
             self.rows.remove(TGHubSyncApplier.seenRow(peer: peer, root: root))
+            self.rows.remove(TGHubSyncApplier.seenRow(TGHubSyncRow.seenCopies, peer: peer, root: root))
             self.updateReadMarks { marks in
                 marks.remove(where: { current, _ in current == key })
             }
@@ -1799,8 +1828,17 @@ struct TGHubSyncApplier {
 
     // MARK: Seen marks
 
-    static func seenRow(peer: TGHubSyncPeer, root: UInt32?) -> Data {
-        return TGHubSyncRow.key(TGHubSyncRow.key(TGHubSyncRow.seen, peer), number: Int64(root ?? 0))
+    static func seenRow(_ prefix: Data = TGHubSyncRow.seen, peer: TGHubSyncPeer, root: UInt32?) -> Data {
+        return TGHubSyncRow.key(TGHubSyncRow.key(prefix, peer), number: Int64(root ?? 0))
+    }
+
+    /// Up to where another device has seen the kept copies of this chat or topic.
+    func seenCopies(_ key: TGHubReadMarkKey) -> Int32? {
+        guard let peer = tghubSyncPeer(key.peerId) else {
+            return nil
+        }
+        let row = TGHubSyncApplier.seenRow(TGHubSyncRow.seenCopies, peer: peer, root: key.threadId.flatMap { UInt32(exactly: $0) })
+        return self.rows.get(row).flatMap({ try? TGHubSyncSeen.tghubSyncDecoded($0) }).flatMap { Int32(exactly: $0.last.id) }
     }
 
     private func readMarkKey(peer: TGHubSyncPeer, root: UInt32?) -> TGHubReadMarkKey? {
@@ -1817,13 +1855,18 @@ struct TGHubSyncApplier {
         self.transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
     }
 
-    /// Only what this device shows, and only where Ghost Mode holds the reads back here as well.
+    /// Only what this device shows. The live messages only where Ghost Mode holds the reads back here as well; the kept
+    /// copies always, as Telegram knows nothing of them.
     private func applySeen(_ seen: TGHubSyncSeen) {
         guard let key = self.readMarkKey(peer: seen.peer, root: seen.root), let id = Int32(exactly: seen.last.id), id > 0 else {
             return
         }
         if let peer = self.transaction.getPeer(key.peerId), peer.isForum != (key.threadId != nil) {
             return
+        }
+        if (self.seenCopies(key) ?? 0) < id {
+            self.rows.set(TGHubSyncApplier.seenRow(TGHubSyncRow.seenCopies, peer: seen.peer, root: seen.root), seen.tghubSyncEncoded())
+            tghubForgetUnseenCopies(transaction: self.transaction, key: key, upTo: id)
         }
         let dontReadMessages = self.transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)?.get(TGHubGhostModeSettings.self)?.dontReadMessages ?? false
         if !self.exceptions.holdsReads(peerId: key.peerId, dontReadMessages: dontReadMessages) {
@@ -1839,11 +1882,11 @@ struct TGHubSyncApplier {
         }
     }
 
-    /// The marks set here since the last time, for the other devices.
+    /// The marks set here since the last time, for the other devices: all where Ghost Mode holds the reads back, elsewhere
+    /// those of kept copies, which Telegram does not pass on.
     func newSeenMarks() -> [TGHubSyncOutboxItem] {
-        guard let marks = tghubCurrentHeldReadMarks(transaction: self.transaction) else {
-            return []
-        }
+        let marks = tghubStoredReadMarks(transaction: self.transaction)
+        let held = tghubCurrentHeldReadMarks(transaction: self.transaction)
         var result: [TGHubSyncOutboxItem] = []
         for key in marks.keys {
             guard let id = marks.marks[key], id > 0, tghubSyncShares(key.peerId, accountPeerId: self.accountPeerId), let peer = tghubSyncPeer(key.peerId) else {
@@ -1864,8 +1907,13 @@ struct TGHubSyncApplier {
             if let last = self.rows.get(row).flatMap({ try? TGHubSyncSeen.tghubSyncDecoded($0) }), last.last.id == UInt32(id) {
                 continue
             }
-            // The date is part of the mark: without the message here it is not known.
-            guard let message = self.transaction.getMessage(MessageId(peerId: key.peerId, namespace: Namespaces.Message.Cloud, id: id)), message.timestamp > 0 else {
+            let messageId = MessageId(peerId: key.peerId, namespace: Namespaces.Message.Cloud, id: id)
+            let live = self.transaction.getMessage(messageId)
+            if live != nil && held?.marks[key] == nil {
+                continue
+            }
+            // The date is part of the mark: without the message or its copy here it is not known.
+            guard let message = live ?? self.transaction.getMessage(tghubCopyId(messageId)), message.timestamp > 0 else {
                 continue
             }
             let seen = TGHubSyncSeen(peer: peer, root: root, last: TGHubSyncMessageId(date: UInt32(message.timestamp), id: UInt32(id)))

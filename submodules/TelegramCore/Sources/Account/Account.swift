@@ -1376,7 +1376,7 @@ public class Account {
         self.networkStatsContext = NetworkStatsContext(postbox: postbox)
         let tghubChatExceptions = TGHubChatExceptionsContext(postbox: postbox)
         self.tghubGhostMode = TGHubGhostModeContext(postbox: postbox, network: network, accountPeerId: peerId, chatExceptions: tghubChatExceptions)
-        self.tghubMessageHistory = TGHubMessageHistoryContext(postbox: postbox, network: network, accountPeerId: peerId, chatExceptions: tghubChatExceptions)
+        self.tghubMessageHistory = TGHubMessageHistoryContext(postbox: postbox, network: network, accountPeerId: peerId, chatExceptions: tghubChatExceptions, readMarks: self.tghubGhostMode.readMarks)
         
         self.peerInputActivityManager = PeerInputActivityManager()
         

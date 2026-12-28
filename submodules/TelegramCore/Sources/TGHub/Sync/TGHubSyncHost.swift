@@ -354,11 +354,12 @@ final class TGHubSyncHost {
     private func open() {
         self.closeEngine()
         self.phase = .loading
+        let history = self.history
         let _ = (self.postbox.transaction { transaction -> Saved in
             guard let rows = transaction.tghubSyncRows, TGHubSyncMeta.exists(rows) else {
                 return .nothing
             }
-            guard let meta = TGHubSyncMeta.read(rows) else {
+            guard var meta = TGHubSyncMeta.read(rows) else {
                 return .unreadable
             }
             if meta.stop?.isFinal ?? false {
@@ -370,6 +371,10 @@ final class TGHubSyncHost {
                     return .nothing
                 }
                 return .found(before, rows: [], member: nil)
+            }
+            if meta.since == nil {
+                meta.since = history.serverTime
+                meta.write(rows)
             }
             return .found(meta, rows: rows.rows(prefix: TGHubSyncRow.engine), member: rows.get(TGHubSyncRow.member))
         }
@@ -780,11 +785,13 @@ final class TGHubSyncHost {
         } else {
             first = .create(invite: member == nil ? invitation.token : nil, member: member, session: session)
         }
+        let history = self.history
         let _ = (self.postbox.transaction { transaction -> TGHubSyncMeta? in
             guard let rows = transaction.tghubSyncRows else {
                 return nil
             }
             var meta = TGHubSyncMeta(host: invitation.host, serverKey: invitation.serverKey)
+            meta.since = history.serverTime
             meta.before = TGHubSyncMeta.read(rows)?.ended
             TGHubSyncRow.removeConnection(rows)
             meta.write(rows)

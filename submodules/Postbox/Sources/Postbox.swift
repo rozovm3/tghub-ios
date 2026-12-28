@@ -243,6 +243,32 @@ public final class Transaction {
         self.postbox?.tghubHideKeptMessagesFromChatList(peerId: peerId, threadId: threadId)
     }
 
+    /// TGHub: the newest stored message before `index` in the chat (`threadId`: in the topic), of these namespaces, in the
+    /// order the history shows them.
+    public func tghubMessageBefore(_ index: MessageIndex, threadId: Int64?, namespaces: [MessageId.Namespace]) -> MessageIndex? {
+        assert(!self.disposed)
+        guard let postbox = self.postbox else {
+            return nil
+        }
+        let peerId = index.id.peerId
+        var result: MessageIndex?
+        for namespace in namespaces {
+            let from: MessageIndex
+            if namespace == index.id.namespace {
+                from = index
+            } else if namespace < index.id.namespace {
+                from = MessageIndex.upperBound(peerId: peerId, timestamp: index.timestamp, namespace: namespace)
+            } else {
+                from = MessageIndex.upperBound(peerId: peerId, timestamp: max(0, index.timestamp - 1), namespace: namespace)
+            }
+            let messages = postbox.messageHistoryTable.fetch(peerId: peerId, namespace: namespace, tag: nil, customTag: nil, threadId: threadId, from: from, includeFrom: false, to: MessageIndex.lowerBound(peerId: peerId, namespace: namespace), ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), limit: 1)
+            if let found = messages.first?.index, found < index, result.map({ $0 < found }) ?? true {
+                result = found
+            }
+        }
+        return result
+    }
+
     /// TGHub: the rows TGHub Sync keeps in this database (TGHubSyncRows.swift).
     public var tghubSyncRows: TGHubSyncRows? {
         assert(!self.disposed)

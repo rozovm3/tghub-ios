@@ -317,6 +317,8 @@ func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId
         }
         if clearsChat && transaction.tghubIsIgnoringMessageChanges {
             transaction.tghubHideKeptMessagesFromChatList(peerId: peerId, threadId: threadId)
+            // Nothing in it is unread any more, the copies included.
+            tghubMarkCopiesSeen(transaction: transaction, peerId: peerId, threadId: threadId)
         }
     }
     if peerId.namespace == Namespaces.Peer.SecretChat {

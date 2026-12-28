@@ -38,6 +38,7 @@ private final class TGHubSyncSelfTest {
         self.checkSeenMarks()
         self.checkShownFirst()
         self.checkHiddenBadges()
+        self.checkUnseenCopies()
         self.checkAccountOrder()
         self.checkLinks()
         self.checkMoving()
@@ -490,6 +491,80 @@ private final class TGHubSyncSelfTest {
         self.check("new message after the mark", hidden.unreadBadges([read: (8, false)])[read]?.0 == 1)
     }
 
+    /// Deleted messages that count as unread until their copies have been seen.
+    private func checkUnseenCopies() {
+        let chat = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1))
+        let forum = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(2))
+        let secret = PeerId(namespace: Namespaces.Peer.SecretChat, id: PeerId.Id._internalFromInt64Value(3))
+        let other = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(4))
+
+        // The list.
+        let first = TGHubUnseenCopy(peerId: chat, threadId: nil, id: 10, timestamp: 100)
+        let second = TGHubUnseenCopy(peerId: forum, threadId: 7, id: 11, timestamp: 90)
+        var list = TGHubUnseenCopies()
+        list.add([first, second, first])
+        list.add([second])
+        self.check("copies added once", list.copies == [first, second])
+        let saved = (try? JSONEncoder().encode(list)).flatMap { try? JSONDecoder().decode(TGHubUnseenCopies.self, from: $0) }
+        self.check("copies saved", saved == list)
+        list.remove(Set([first.copyId]))
+        self.check("copies removed", list.copies == [second])
+        list.add((1 ... Int32(TGHubUnseenCopies.maxCount)).map { TGHubUnseenCopy(peerId: chat, threadId: nil, id: $0, timestamp: $0) })
+        self.check("not too many copies", list.copies.count == TGHubUnseenCopies.maxCount && !list.copies.contains(second))
+
+        // What somebody has seen who sees another message.
+        let index: (PeerId, MessageId.Namespace, Int32, Int32) -> MessageIndex = { peerId, namespace, id, timestamp in
+            return MessageIndex(id: MessageId(peerId: peerId, namespace: namespace, id: id), timestamp: timestamp)
+        }
+        self.check("copy above", first.isAtOrBefore(index(chat, Namespaces.Message.Cloud, 12, 101)))
+        self.check("copy itself", first.isAtOrBefore(first.index))
+        self.check("copy below", !first.isAtOrBefore(index(chat, Namespaces.Message.Cloud, 9, 99)))
+        self.check("copy in the same second", first.isAtOrBefore(index(chat, Namespaces.Message.Cloud, 11, 100)) && !first.isAtOrBefore(index(chat, Namespaces.Message.Cloud, 9, 100)))
+        let secretCopy = TGHubUnseenCopy(peerId: secret, threadId: nil, id: 500, timestamp: 100)
+        self.check("secret copy", secretCopy.position == 100 && first.position == 10 && secretCopy.isAtOrBefore(index(secret, Namespaces.Message.SecretIncoming, 3, 100)))
+
+        // The totals.
+        let delta: (Int32, Bool, Int32) -> [Int32] = { count, isMarkedUnread, shown in
+            let value = tghubTotalsDelta(count: count, isMarkedUnread: isMarkedUnread, shown: shown)
+            return [value.messages, value.chats]
+        }
+        self.check("totals of a read chat", delta(0, false, 2) == [2, 1])
+        self.check("totals of an unread chat", delta(3, false, 5) == [2, 0])
+        self.check("totals of a hidden chat", delta(3, false, 0) == [-3, -1])
+        self.check("totals of a chat marked by hand", delta(0, true, 2) == [1, 0] && delta(0, true, 0) == [0, 0])
+
+        // The counts as shown.
+        let tags = PeerSummaryCounterTags(rawValue: 1)
+        let topic = TGHubReadMarkKey(peerId: forum, threadId: 7)
+        let hidden = TGHubHiddenReadState(peers: [
+            chat: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 10, serverCount: 3, hiddenCount: 3, groupId: .root, summaryTags: tags, isRemovedFromTotalUnreadCount: false, copyCount: 2, isUnreadOnlyByCopies: true, messageDelta: -1, chatDelta: 0),
+            other: TGHubHiddenReadPeer(mark: 0, maxIncomingReadId: 0, serverCount: 0, hiddenCount: 0, groupId: .root, summaryTags: tags, isRemovedFromTotalUnreadCount: true, copyCount: 2, isUnreadOnlyByCopies: true, messageDelta: 2, chatDelta: 1),
+            forum: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 0, hiddenCount: 0, groupId: .root, summaryTags: tags, isRemovedFromTotalUnreadCount: false, hiddenTopicCount: 1, copyCount: 5, addedTopicCount: 2, messageDelta: 0, chatDelta: 0)
+        ], threads: [
+            topic: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 20, serverCount: 4, hiddenCount: 3, groupId: nil, summaryTags: PeerSummaryCounterTags(rawValue: 0), isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 1, copyCount: 2)
+        ])
+        self.check("count with copies", hidden.unreadCount(peerId: chat, count: Int32(3)) == 2)
+        self.check("count with copies and a new message", hidden.unreadCount(peerId: chat, count: Int32(4)) == 3)
+        self.check("count with copies alone", hidden.unreadCount(peerId: other, count: Int32(0)) == 2)
+        self.check("count of a forum with copies", hidden.unreadCount(peerId: forum, count: Int32(3)) == 4)
+        self.check("count of a topic with copies", hidden.unreadCount(peerId: forum, threadId: 7, count: 4) == 3 && hidden.unreadCount(peerId: forum, threadId: 8, count: 4) == 4)
+        self.check("unread by copies", hidden.isUnread(peerId: other, isUnread: false) && hidden.isUnread(peerId: chat, isUnread: true) && !hidden.isFullyHidden(peerId: chat))
+        let badges = hidden.unreadBadges([chat: (3, false)])
+        self.check("badges with copies", badges[chat]?.0 == 2 && badges[other]?.0 == 2 && badges[other]?.1 == true && badges[forum]?.0 == 2)
+        let totals = hidden.totalUnreadState(ChatListTotalUnreadState(absoluteCounters: [tags: ChatListTotalUnreadCounters(messageCount: 10, chatCount: 3)], filteredCounters: [:]), groupId: .root)
+        self.check("all chats with copies", totals.absoluteCounters[tags]?.messageCount == 11 && totals.absoluteCounters[tags]?.chatCount == 4)
+
+        // The read states as shown.
+        let state: (Int32, Int32) -> CombinedPeerReadState = { read, count in
+            return CombinedPeerReadState(states: [(Namespaces.Message.Cloud, .idBased(maxIncomingReadId: read, maxOutgoingReadId: 0, maxKnownId: 30, count: count, markedUnread: false))])
+        }
+        self.check("state with hidden messages and copies", hidden.peers[chat]?.apply(state(10, 3))?.count == 2)
+        self.check("state with copies alone", hidden.peers[other]?.apply(state(30, 0))?.count == 2)
+        self.check("state of a topic with a wrong count", hidden.threads[topic]?.apply(state(20, 4))?.count == 3)
+        let secretState = CombinedPeerReadState(states: [(Namespaces.Message.SecretIncoming, .indexBased(maxIncomingReadIndex: secretCopy.index, maxOutgoingReadIndex: secretCopy.index, count: 1, markedUnread: false))])
+        self.check("secret state with copies", tghubAddingUnread(secretState, count: 2)?.count == 3)
+    }
+
     /// Which overwrites of a message of mine leave a previous version.
     private func checkOwnEdits() {
         let edited: (Int32) -> [MessageAttribute] = { date in
@@ -596,6 +671,7 @@ private final class TGHubSyncSelfTest {
         let after = attempt.afterAttempt
         self.check("after an attempt", after?.stop == .removed && after?.host == "a.example.org" && after?.serverKey == serverKey)
         self.check("after an attempt, as it was", after?.stopWasShown == true && after?.isConnected == false)
+        attempt.since = 5
         let saved = (try? JSONEncoder().encode(attempt)).flatMap { try? JSONDecoder().decode(TGHubSyncMeta.self, from: $0) }
         self.check("an attempt saved", saved == attempt)
         var forked = TGHubSyncMeta(host: "a.example.org", serverKey: serverKey)

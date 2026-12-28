@@ -199,7 +199,9 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                         let isMuted = chatContextMenuPeerIsMuted(peer: peer, notificationSettings: notificationSettings, globalNotificationSettings: globalNotificationSettings)
                         
                         var isUnread = false
-                        if readCounters.isUnread {
+                        // TGHub: also with only kept copies of deleted messages unread. What Ghost Mode shows as read stays
+                        // unread here: this is the way to read it for Telegram, and "Mark as unread" would do just that.
+                        if readCounters.isUnread || context.account.tghubGhostMode.readMarks.currentHiddenRead.isUnread(peerId: peerId, isUnread: false) {
                             isUnread = true
                         }
                         
@@ -685,7 +687,8 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
         }
         
         var isUnread = false
-        if threadData.incomingUnreadCount != 0 {
+        // TGHub: also with only kept copies of deleted messages unread.
+        if threadData.incomingUnreadCount != 0 || context.account.tghubGhostMode.readMarks.currentHiddenRead.unreadCount(peerId: peerId, threadId: threadId, count: 0) != 0 {
             isUnread = true
         }
         

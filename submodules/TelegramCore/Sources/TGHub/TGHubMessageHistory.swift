@@ -649,17 +649,20 @@ public final class TGHubMessageHistoryContext {
     let allowsMediaAhead = Atomic<Bool>(value: false)
     /// Messages pushed and not stored yet.
     let pushedMessages: TGHubPushedMessages
+    /// Where the copies nobody has seen yet are counted.
+    let readMarks: TGHubReadMarksContext
 
     /// Now by Telegram's clock, as on Windows and Android: what is saved is dated by it, whatever the phone's shows.
     var serverTime: Int32 {
         return self.network.getApproximateRemoteTimestamp()
     }
 
-    init(postbox: Postbox, network: Network, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext) {
+    init(postbox: Postbox, network: Network, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext, readMarks: TGHubReadMarksContext) {
         self.postbox = postbox
         self.network = network
         self.accountPeerId = accountPeerId
         self.chatExceptions = chatExceptions
+        self.readMarks = readMarks
         self.pushedMessages = TGHubPushedMessages(peerId: accountPeerId, ignoresShortSentMessages: true)
         self.mediaCompletion = TGHubMediaCompletion(mediaBox: postbox.mediaBox, ended: { [weak self] item, isFinished in
             self?.mediaEnded(item, isFinished: isFinished)
@@ -883,6 +886,16 @@ public final class TGHubMessageHistoryContext {
     }
 
     private func process(transaction: Transaction, changes: [TGHubMessageChange]) {
+        // Whether they are saved or not.
+        let deletesInTopic = changes.contains(where: { change in
+            if case .removed = change.kind {
+                return change.message.threadId != nil
+            }
+            return false
+        })
+        if deletesInTopic {
+            self.readMarks.recount()
+        }
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
         let exceptions = tghubChatExceptions(transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account))
         if !settings.saveDeleted && !settings.saveEdits && !exceptions.hasAlwaysSaved {
@@ -891,6 +904,7 @@ public final class TGHubMessageHistoryContext {
         let now = self.serverTime
         let opened = self.openedSelfDestructingMedia(transaction: transaction)
         var deletedLater: [MessageId] = []
+        var deletedIds: [MessageId] = []
         var copies: [StoreMessage] = []
         var copiedPeerIds = Set<PeerId>()
         var secretResourceIds: [MediaResourceId] = []
@@ -916,6 +930,7 @@ public final class TGHubMessageHistoryContext {
             switch change.kind {
             case .removed:
                 copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
+                deletedIds.append(tghubCopyId(message.id))
                 copiedPeerIds.insert(message.id.peerId)
                 if !self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)), originalIds: originalIds) {
                     secretResourceIds.append(contentsOf: originalIds)
@@ -936,6 +951,10 @@ public final class TGHubMessageHistoryContext {
         for copyId in deletedLater {
             self.updateFacts(copyId: copyId, transaction: transaction, { $0.adding(burnt: false, viewed: false, isDeleted: true, at: now) })
             tghubSyncSavedCopies(transaction: transaction, ids: [copyId])
+        }
+        if !deletedIds.isEmpty || !deletedLater.isEmpty {
+            let applier = self.syncApplier(transaction: transaction)
+            self.readMarks.addUnseenCopies(deletedIds + deletedLater, transaction: transaction, seenElsewhere: { applier?.seenCopies($0) })
         }
     }
 

@@ -60,6 +60,9 @@ enum TGHubSyncRow {
     /// + target: its file is loaded because the user wants it, and has not come yet. The engine remembers only one of the
     /// messages with the same file, and what is loaded by itself is found without this.
     static let wanted = Data([0x14])
+    /// + chat and topic: up to where another device has seen the kept copies (`TGHubSyncSeen`), whether or not Ghost Mode
+    /// holds the reads back here.
+    static let seenCopies = Data([0x15])
 
     static func key(_ prefix: Data, _ value: TGHubSyncCodable) -> Data {
         return prefix + value.tghubSyncEncoded()
@@ -98,7 +101,7 @@ enum TGHubSyncRow {
     /// The engine's own rows and what only makes sense with them. What was saved stays, also what is hidden or waits for its
     /// chat.
     static func removeConnection(_ rows: TGHubSyncRows, keepingEngine: Bool = false) {
-        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own, self.replacement, self.wanted] {
+        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own, self.replacement, self.wanted, self.seenCopies] {
             rows.removeAll(prefix: prefix)
         }
         if !keepingEngine {
@@ -305,6 +308,9 @@ struct TGHubSyncMeta: Codable, Equatable {
     /// Which kinds of media are not saved has been told, or need not be: nil after an update from a version that could
     /// not tell it.
     var toldSkippedMedia: Bool?
+    /// When this device was connected: what others had saved before is not unread here. For one that was connected with a
+    /// version that did not know it, when the first one that does was started.
+    var since: Int32?
 
     init(host: String, serverKey: Data) {
         self.host = host

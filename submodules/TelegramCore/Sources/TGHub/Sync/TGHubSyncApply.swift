@@ -327,6 +327,10 @@ struct TGHubSyncApplier {
             self.rows.set(TGHubSyncRow.key(TGHubSyncRow.file, file.target), file.tghubSyncEncoded())
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.own, file.target))
         case let .fileFailed(target, failure):
+            if failure.mayBeOfDownload && self.askedBlobs[target] != nil {
+                // The user sees that it has failed.
+                self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.wanted, target))
+            }
             if case .gone = failure, tghubSyncIsPresentFileGone(asked: self.askedBlobs[target], present: self.file(target)?.blob), self.ownResource(target) == nil {
                 self.forgetFile(target)
             }
@@ -2063,6 +2067,18 @@ struct TGHubSyncApplier {
             result.append((date: target.message.date, resource: resource))
         }
         return result.sorted(by: { $0.date > $1.date }).map(\.resource)
+    }
+
+    /// What the user has asked for and has not got yet.
+    func wantedFiles() -> [LocalFileMediaResource] {
+        return self.rows.rows(prefix: TGHubSyncRow.wanted).compactMap { row -> LocalFileMediaResource? in
+            guard let target = try? TGHubSyncTarget.tghubSyncDecoded(Data(row.key.dropFirst(TGHubSyncRow.wanted.count))), let resource = self.awaitedResource(target) else {
+                // It is here, or was erased meanwhile.
+                self.rows.remove(row.key)
+                return nil
+            }
+            return resource
+        }
     }
 
     private func remoteResource(_ media: [Media]) -> LocalFileMediaResource? {

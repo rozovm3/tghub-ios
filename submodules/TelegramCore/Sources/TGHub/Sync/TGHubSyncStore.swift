@@ -57,6 +57,9 @@ enum TGHubSyncRow {
     /// + target: the larger file that is to take the place of the one loaded before, once it is here
     /// (`TGHubSyncReplacement`).
     static let replacement = Data([0x13])
+    /// + target: its file is loaded because the user wants it, and has not come yet. The engine remembers only one of the
+    /// messages with the same file, and what is loaded by itself is found without this.
+    static let wanted = Data([0x14])
 
     static func key(_ prefix: Data, _ value: TGHubSyncCodable) -> Data {
         return prefix + value.tghubSyncEncoded()
@@ -95,7 +98,7 @@ enum TGHubSyncRow {
     /// The engine's own rows and what only makes sense with them. What was saved stays, also what is hidden or waits for its
     /// chat.
     static func removeConnection(_ rows: TGHubSyncRows, keepingEngine: Bool = false) {
-        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own, self.replacement] {
+        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own, self.replacement, self.wanted] {
             rows.removeAll(prefix: prefix)
         }
         if !keepingEngine {

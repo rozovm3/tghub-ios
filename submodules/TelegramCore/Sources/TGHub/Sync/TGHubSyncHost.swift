@@ -1873,8 +1873,6 @@ final class TGHubSyncHost {
                 return nil
             }
             tghubSyncEnqueue(applier.newSeenMarks(), transaction: transaction)
-            // Forgets what has come since.
-            let _ = applier.wantedFiles()
             guard wantsHeld, var meta = TGHubSyncMeta.read(applier.rows) else {
                 return nil
             }
@@ -2371,7 +2369,13 @@ final class TGHubSyncHost {
                 let wasLookedUp = self.lookups.remove(id) != nil
                 let item = self.downloads.first(where: { $0.value.id == id })
                 guard wasEarly || wasLookedUp || item != nil else {
-                    // It has ended by itself.
+                    // It has ended by itself. The MediaBox takes a file that has come over on a queue of its own; until it has,
+                    // or could not, the file is still wanted.
+                    self.postbox.mediaBox.dataQueue.async {
+                        queue.async {
+                            self.forgetWanted(resource, isAsked: true)
+                        }
+                    }
                     return
                 }
                 if let item {
@@ -2387,22 +2391,27 @@ final class TGHubSyncHost {
         }
     }
 
-    /// After a download was stopped: by the user, or by the MediaBox because another file has taken the place of this one. Then
-    /// the resource belongs to nothing any more, and the file is still wanted.
+    /// After a download has ended or was stopped: by the user, or by the MediaBox because another file has taken the place of
+    /// this one. Then the resource belongs to nothing any more, and the file is still wanted. `isAsked`: the engine was told of
+    /// it, and of its end.
     private func forgetWanted(_ resource: LocalFileMediaResource, isAsked: Bool) {
-        let _ = (self.postbox.transaction { transaction -> TGHubSyncTarget? in
+        let _ = (self.postbox.transaction { transaction -> (target: TGHubSyncTarget, blob: Data?)? in
             guard let rows = transaction.tghubSyncRows, let target = TGHubSyncApplier.target(of: resource, rows: rows) else {
                 return nil
             }
             rows.remove(TGHubSyncRow.key(TGHubSyncRow.wanted, target))
-            return target
+            let file = rows.get(TGHubSyncRow.key(TGHubSyncRow.file, target)).flatMap { try? TGHubSyncFile.tghubSyncDecoded($0) }
+            return (target: target, blob: file?.blob)
         }
-        |> deliverOn(self.queue)).start(next: { [weak self] target in
-            guard let self, let target, !isAsked, self.downloads[target] == nil else {
+        |> deliverOn(self.queue)).start(next: { [weak self] found in
+            guard let self, let found, !isAsked, self.downloads[found.target] == nil else {
                 return
             }
             // The engine may be loading it since before its start.
-            self.cancelDownload(target)
+            self.cancelDownload(found.target)
+            if let blob = found.blob {
+                self.removeParts(blob)
+            }
         })
     }
 

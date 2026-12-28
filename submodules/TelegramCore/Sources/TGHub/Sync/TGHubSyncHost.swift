@@ -1796,7 +1796,7 @@ final class TGHubSyncHost {
                 return
             }
             var commands: [Data] = []
-            // The engine takes the smaller file off the server at once: not while nothing can be uploaded in its place. The
+            // The engine leaves the smaller file on the server until this one has been uploaded, so waiting costs nothing. The
             // file is still marked as new, and `applyUploads` comes back to it.
             let waits = replaces && !again && !self.allowsUploads
             if let file, !waits {

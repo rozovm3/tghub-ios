@@ -17,6 +17,7 @@ use crate::cbor::Malformed;
 use crate::chain::Hash;
 use crate::crypto::{Hasher, sha256};
 use crate::media::Place;
+use crate::merge::rank;
 use crate::record::{Body, Broken, Evict, File, Target};
 
 /// The most files [`Call::Keep`] may name.
@@ -64,11 +65,22 @@ pub(super) struct Receiving {
     resumed: bool,
     /// The last one asked for goes first: somebody is looking at it.
     order: u64,
+    /// Asked for meanwhile for other messages with the same file. They come after it, each from the beginning: what has
+    /// come belongs to the first one.
+    waiting: Vec<(Scope, File)>,
 }
 
 impl Receiving {
     pub fn new(row: DownloadRow) -> Self {
-        Self { row, key: None, index: 0, content: Hasher::default(), resumed: false, order: 0 }
+        Self {
+            row,
+            key: None,
+            index: 0,
+            content: Hasher::default(),
+            resumed: false,
+            order: 0,
+            waiting: Vec::new(),
+        }
     }
 }
 
@@ -95,6 +107,16 @@ fn piece(size: u64, index: u32) -> (u64, u32) {
     (offset, size.saturating_sub(offset).min(PART_SIZE as u64) as u32)
 }
 
+/// A number smaller than the other one, made of a random one: of two files of the same size that one counts. As it is
+/// if there are hardly any smaller ones left.
+fn below(mut blob: Id, other: &Id) -> Id {
+    if let Some(place) = other[..8].iter().position(|byte| *byte > 0) {
+        blob[..place].fill(0);
+        blob[place] %= other[place];
+    }
+    blob
+}
+
 fn is_last(size: u64, index: u32) -> bool {
     u64::from(index) + 1 >= parts(size)
 }
@@ -112,29 +134,45 @@ impl Engine {
             return Err(Error::Invalid);
         }
         let state = &self.states[scope as usize];
-        if state.is_moot(&Body::File(file.clone())) {
+        if state.is_moot(&Body::File(file.clone())) || state.has_erased_file(&target) {
             return Ok(());
         }
-        match state.file_of(&target).map(|(file, stored)| (file.blob, stored)) {
-            Some(_) if !again => return Ok(()),
-            Some((blob, true)) => {
-                self.write(at.now, scope, Body::Evict(Evict { blobs: [blob].into() }));
-                self.delete_blob(blob);
-            }
-            _ => {}
+        let there = state.file_of(&target);
+        if there.is_some() && !again {
+            return Ok(());
+        }
+        // It stays until the new one is there: that one may never come. Then all devices take the new one, and the old
+        // one leaves the server a week later, like all whose place another upload has taken.
+        let old = there.filter(|(_, stored)| *stored).map(|(old, _)| old.clone());
+        let wins = |file: &File| old.as_ref().is_none_or(|old| rank(file) > rank(old));
+        // Also those the old one has replaced: they count again without it.
+        let uploads: Vec<File> = state.uploads_of(&target).cloned().collect();
+        if let Some(least) = uploads.iter().filter(|file| file.size == size).map(|file| file.blob).min() {
+            file.blob = below(file.blob, &least);
         }
         let same = |row: &UploadRow| row.target == target && row.scope == scope;
         let running = self.uploads.iter().find(|(_, upload)| upload.row.as_ref().is_some_and(same));
         if let Some((blob, running)) = running.map(|(blob, upload)| (*blob, upload.row.clone())) {
-            if running.is_some_and(|row| row.content == content && row.size == size) {
+            let same = running.is_some_and(|row| row.content == content && row.size == size);
+            if same && wins(&File { blob, ..file.clone() }) {
                 return Ok(());
             }
             self.drop_upload(blob);
         }
         // The same picture in another chat.
-        let known = self.states[scope as usize].stored_content(&content).filter(|known| known.size == size);
-        if let Some(blob) = known.map(|known| known.blob) {
-            file.blob = blob;
+        let known = self.states[scope as usize].stored_content(&content);
+        let known = known.filter(|known| known.size == size && wins(known)).map(|known| known.blob);
+        file.blob = known.unwrap_or(file.blob);
+        // The other way round a smaller one would never count. What another message uses stays there, but for the old one.
+        let surplus = self.states[scope as usize].surplus_blobs();
+        let goes = |other: &&File| old.as_ref() == Some(*other) || surplus.contains(&other.blob);
+        let larger = uploads.iter().filter(|other| rank(other) > rank(&file)).filter(goes);
+        let larger: Vec<Id> = larger.map(|other| other.blob).collect();
+        if !larger.is_empty() {
+            larger.iter().for_each(|blob| self.delete_blob(*blob));
+            self.write(at.now, scope, Body::Evict(Evict { blobs: larger }));
+        }
+        if known.is_some() {
             self.write(at.now, scope, Body::File(file.clone()));
             self.event(Event::Uploaded(file));
             return Ok(());
@@ -150,9 +188,11 @@ impl Engine {
     pub(super) fn upload_anew(&mut self, at: &mut Moment) {
         while at.random.left.len() >= SPARE_RANDOM && self.started().is_ok() {
             let Some(UploadRow { scope, target, size, content }) = self.keyless.pop() else { return };
-            let there = self.states[scope as usize].file_of(&target).is_some_and(|(_, stored)| stored);
+            // What is there may be what it was to replace. A larger one has come since.
+            let larger = |(file, stored): (&File, bool)| stored && file.size > size;
+            let again = !self.states[scope as usize].file_of(&target).is_some_and(larger);
             // It is an error if this device has left the scope: then nobody waits for it.
-            let _ = self.upload(at, Upload { scope, target, size, content, again: !there });
+            let _ = self.upload(at, Upload { scope, target, size, content, again });
         }
     }
 
@@ -165,20 +205,29 @@ impl Engine {
         self.next_task += 1;
         if let Some(known) = self.downloads.get_mut(&file.blob) {
             known.order = order;
+            if known.row.file.target != file.target && !known.waiting.contains(&(scope, file.clone())) {
+                known.waiting.push((scope, file));
+            }
             return Ok(());
         }
+        self.begin_download(order, scope, file, Vec::new());
+        Ok(())
+    }
+
+    fn begin_download(&mut self, order: u64, scope: Scope, file: File, waiting: Vec<(Scope, File)>) {
         let blob = file.blob;
-        let mut download = Receiving::new(DownloadRow { scope, file, done: 0 });
-        download.order = order;
+        let download = Receiving { order, waiting, ..Receiving::new(DownloadRow { scope, file, done: 0 }) };
         self.put(row(DOWNLOAD, &[&blob]), encoded(&download.row));
         self.downloads.insert(blob, download);
-        Ok(())
     }
 
     pub(super) fn cancel(&mut self, target: &Target) {
         let of = |upload: &Sending| upload.row.as_ref().is_some_and(|row| row.target == *target);
         let uploads: Vec<Id> = self.uploads.iter().filter(|(_, u)| of(u)).map(|(blob, _)| *blob).collect();
         uploads.into_iter().for_each(|blob| self.drop_upload(blob));
+        self.downloads
+            .values_mut()
+            .for_each(|download| download.waiting.retain(|(_, file)| file.target != *target));
         let of = |download: &Receiving| download.row.file.target == *target;
         let downloads: Vec<Id> = self.downloads.iter().filter(|(_, d)| of(d)).map(|(blob, _)| *blob).collect();
         downloads.into_iter().for_each(|blob| self.drop_download(blob));
@@ -193,9 +242,17 @@ impl Engine {
         }
     }
 
+    /// Whoever waits for the same file comes next.
     fn drop_download(&mut self, blob: Id) {
-        if self.downloads.remove(&blob).is_some() {
-            self.delete(row(DOWNLOAD, &[&blob]), Class::Plain);
+        let Some(Receiving { order, mut waiting, .. }) = self.downloads.remove(&blob) else { return };
+        self.delete(row(DOWNLOAD, &[&blob]), Class::Plain);
+        // An answer that is still to come is not for the next one: it is not looked at.
+        let lane = &mut self.lanes[FILES];
+        let of = |job: &Job| matches!(job, Job::GetKey(id) | Job::GetPart(id) | Job::ReadBack(id) if *id == blob);
+        lane.idle |= lane.busy.as_ref().is_some_and(|(_, job, _)| of(job));
+        if !waiting.is_empty() {
+            let (scope, file) = waiting.remove(0);
+            self.begin_download(order, scope, file, waiting);
         }
     }
 

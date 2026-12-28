@@ -4352,6 +4352,17 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     }
                     
                     if let enabledContextActions = item.enabledContextActions {
+                        // TGHub Ghost Mode: a chat only shown as read is unread for Telegram, and the swipe reads it there.
+                        // So it says "Read", never "Unread".
+                        var tghubSwipeReads = unreadCount.unread
+                        if !tghubSwipeReads, case let .chat(itemPeer) = contentPeer {
+                            let tghubHiddenRead = item.context.account.tghubGhostMode.readMarks.currentHiddenRead
+                            if case let .savedMessagesChats(parentPeerId) = item.chatListLocation {
+                                tghubSwipeReads = tghubHiddenRead.isFullyHidden(peerId: parentPeerId, threadId: itemPeer.peerId.toInt64())
+                            } else {
+                                tghubSwipeReads = tghubHiddenRead.isFullyHidden(peerId: itemPeer.peerId)
+                            }
+                        }
                         switch enabledContextActions {
                         case .auto:
                             if case .forum = item.chatListLocation {
@@ -4394,7 +4405,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                                 } else {
                                     peerRevealOptions = []
                                 }
-                            } else if promoInfo == nil, let subChatActions = chatListSubChatActions(deletion: chatListRowDeletion(location: item.chatListLocation, accountPeerId: item.context.account.peerId), isAllThreadsRow: peerData.isSideListAllThreadsItem, isPinned: isPinned, isUnread: unreadCount.unread) {
+                            } else if promoInfo == nil, let subChatActions = chatListSubChatActions(deletion: chatListRowDeletion(location: item.chatListLocation, accountPeerId: item.context.account.peerId), isAllThreadsRow: peerData.isSideListAllThreadsItem, isPinned: isPinned, isUnread: tghubSwipeReads) {
                                 // A row here is the parent's sub-chat with the peer, not the peer's own chat.
                                 peerRevealOptions = subChatRevealOptions(subChatActions.trailingSwipe, strings: item.presentationData.strings, theme: item.presentationData.theme)
                                 peerLeftRevealOptions = subChatRevealOptions(subChatActions.leadingSwipe, strings: item.presentationData.strings, theme: item.presentationData.theme)
@@ -4408,7 +4419,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                                     peerRevealOptions = revealOptions(strings: item.presentationData.strings, theme: item.presentationData.theme, isPinned: isPinned, isMuted: !isAccountPeer ? isMuted : nil, location: item.chatListLocation, peerId: renderedPeer.peerId, accountPeerId: item.context.account.peerId, canDelete: true, isEditing: item.editing, filterData: item.filterData)
                                 }
                                 if case let .chat(itemPeer) = contentPeer {
-                                    peerLeftRevealOptions = leftRevealOptions(strings: item.presentationData.strings, theme: item.presentationData.theme, isUnread: unreadCount.unread, isEditing: item.editing, isPinned: isPinned, isSavedMessages: itemPeer.peerId == item.context.account.peerId, location: item.chatListLocation, peer: itemPeer.peers[itemPeer.peerId]!, filterData: item.filterData)
+                                    peerLeftRevealOptions = leftRevealOptions(strings: item.presentationData.strings, theme: item.presentationData.theme, isUnread: tghubSwipeReads, isEditing: item.editing, isPinned: isPinned, isSavedMessages: itemPeer.peerId == item.context.account.peerId, location: item.chatListLocation, peer: itemPeer.peers[itemPeer.peerId]!, filterData: item.filterData)
                                 } else {
                                     peerLeftRevealOptions = []
                                 }
@@ -4428,7 +4439,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             }
 
                             if actions.contains(.toggleUnread) && !isCommunityPeer {
-                                if unreadCount.unread {
+                                if tghubSwipeReads {
                                     peerLeftRevealOptions.append(ItemListRevealOption(key: RevealOptionKey.toggleMarkedUnread.rawValue, title: item.presentationData.strings.DialogList_Read, icon: readIcon, color: item.presentationData.theme.list.itemDisclosureActions.inactive.fillColor, iconColor: item.presentationData.theme.list.itemDisclosureActions.neutral1.foregroundColor, textColor: item.presentationData.theme.chatList.dateTextColor))
                                 } else {
                                     peerLeftRevealOptions.append(ItemListRevealOption(key: RevealOptionKey.toggleMarkedUnread.rawValue, title: item.presentationData.strings.DialogList_Unread, icon: unreadIcon, color: item.presentationData.theme.list.itemDisclosureActions.accent.fillColor, iconColor: item.presentationData.theme.list.itemDisclosureActions.accent.foregroundColor, textColor: item.presentationData.theme.chatList.dateTextColor))

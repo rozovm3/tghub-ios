@@ -344,6 +344,11 @@ public struct TGHubHiddenReadState: Equatable {
         return self.peers[peerId]?.isFullyHidden ?? false
     }
 
+    /// Whether a chat or topic shows as read although Telegram has it as unread.
+    public func isFullyHidden(peerId: PeerId, threadId: Int64?) -> Bool {
+        return self.entry(peerId: peerId, threadId: threadId)?.isFullyHidden ?? false
+    }
+
     /// Whether a chat Telegram has as `isUnread` shows as unread.
     public func isUnread(peerId: PeerId, isUnread: Bool) -> Bool {
         guard let peer = self.peers[peerId] else {

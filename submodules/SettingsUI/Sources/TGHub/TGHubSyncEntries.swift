@@ -39,6 +39,8 @@ enum TGHubSyncAction: Equatable {
     case changeTerms
     case hidden(Data)
     case selfTest
+    case diagnostics
+    case copyDiagnostics
 }
 
 final class TGHubSyncArguments {
@@ -66,6 +68,8 @@ struct TGHubSyncEntry: ItemListNodeEntry {
         case value(title: String, label: String)
         case screen(title: String, label: String)
         case device(title: String, details: String, isEnabled: Bool)
+        /// Like `value`, with more words than fit beside the title.
+        case fact(title: String, details: String)
         case button(title: String, isDestructive: Bool, isEnabled: Bool)
         case toggle(title: String, value: Bool)
         case input(placeholder: String, value: String)
@@ -117,6 +121,8 @@ struct TGHubSyncEntry: ItemListNodeEntry {
                 }
             }
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: details, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: press)
+        case let .fact(title, details):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: details, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
         case let .button(title, isDestructive, isEnabled):
             let kind: ItemListActionKind
             if !isEnabled {

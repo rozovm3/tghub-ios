@@ -11,7 +11,7 @@ import Postbox
 public func tghubSyncSelfTest() -> [String] {
     let test = TGHubSyncSelfTest()
     test.run()
-    return test.failures + tghubTimesSelfTest()
+    return test.failures + tghubSyncProgressSelfTest() + tghubTimesSelfTest()
 }
 
 private final class TGHubSyncSelfTest {

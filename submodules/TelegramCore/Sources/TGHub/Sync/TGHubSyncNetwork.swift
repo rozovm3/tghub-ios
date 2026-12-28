@@ -47,11 +47,11 @@ final class TGHubSyncNetwork: NSObject, URLSessionDataDelegate {
     private final class Request {
         let id: UInt64
         let task: URLSessionDataTask
-        let completion: (Data?) -> Void
+        let completion: (Data?, TGHubSyncFault?) -> Void
         var data = Data()
         var timer: SwiftSignalKit.Timer?
 
-        init(id: UInt64, task: URLSessionDataTask, completion: @escaping (Data?) -> Void) {
+        init(id: UInt64, task: URLSessionDataTask, completion: @escaping (Data?, TGHubSyncFault?) -> Void) {
             self.id = id
             self.task = task
             self.completion = completion
@@ -90,7 +90,8 @@ final class TGHubSyncNetwork: NSObject, URLSessionDataDelegate {
         self.session = nil
         for request in requests.values {
             request.timer?.invalidate()
-            request.completion(nil)
+            // Neither the server nor the network is to blame.
+            request.completion(nil, nil)
         }
     }
 
@@ -127,11 +128,13 @@ final class TGHubSyncNetwork: NSObject, URLSessionDataDelegate {
         return session
     }
 
-    /// `completion` gets the body of the answer whatever its status, or nil; never at once, and not after `cancel`.
-    func send(id: UInt64, url: URL, body: Data, timeout: UInt32, completion: @escaping (Data?) -> Void) {
+    /// `completion` gets the body of the answer whatever its status, or nil; never at once, and not after `cancel`. With it
+    /// goes what is wrong; nil: nothing, or nobody was asked.
+    func send(id: UInt64, url: URL, body: Data, timeout: UInt32, completion: @escaping (Data?, TGHubSyncFault?) -> Void) {
         guard let session = self.currentSession() else {
+            let fault: TGHubSyncFault? = self.route == .unknown ? nil : TGHubSyncFault(.other, TGHubSyncFault.Detail.proxy)
             self.queue.justDispatch {
-                completion(nil)
+                completion(nil, fault)
             }
             return
         }
@@ -148,7 +151,7 @@ final class TGHubSyncNetwork: NSObject, URLSessionDataDelegate {
         let number = task.taskIdentifier
         self.requests[number] = request
         let timer = SwiftSignalKit.Timer(timeout: interval, repeat: false, completion: { [weak self] in
-            self?.finish(number, data: nil)
+            self?.finish(number, data: nil, fault: TGHubSyncFault(.noAnswer, TGHubSyncFault.Detail.timeout))
         }, queue: self.queue)
         request.timer = timer
         timer.start()
@@ -164,7 +167,7 @@ final class TGHubSyncNetwork: NSObject, URLSessionDataDelegate {
         }
     }
 
-    private func finish(_ number: Int, data: Data?) {
+    private func finish(_ number: Int, data: Data?, fault: TGHubSyncFault?) {
         guard let request = self.requests.removeValue(forKey: number) else {
             return
         }
@@ -172,7 +175,7 @@ final class TGHubSyncNetwork: NSObject, URLSessionDataDelegate {
         if data == nil {
             request.task.cancel()
         }
-        request.completion(data)
+        request.completion(data, fault)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -184,7 +187,7 @@ final class TGHubSyncNetwork: NSObject, URLSessionDataDelegate {
             return
         }
         if request.data.count + data.count > TGHubSyncNetwork.maxResponse {
-            self.finish(dataTask.taskIdentifier, data: nil)
+            self.finish(dataTask.taskIdentifier, data: nil, fault: TGHubSyncFault(.noAnswer, TGHubSyncFault.Detail.notUnderstood))
             return
         }
         request.data.append(data)
@@ -194,6 +197,26 @@ final class TGHubSyncNetwork: NSObject, URLSessionDataDelegate {
         guard session === self.session, let request = self.requests[task.taskIdentifier] else {
             return
         }
-        self.finish(task.taskIdentifier, data: error == nil && task.response != nil ? request.data : nil)
+        if let error {
+            self.finish(task.taskIdentifier, data: nil, fault: self.fault(error as NSError))
+        } else if let response = task.response {
+            self.finish(task.taskIdentifier, data: request.data, fault: (response as? HTTPURLResponse).flatMap { TGHubSyncFault(status: $0.statusCode) })
+        } else {
+            self.finish(task.taskIdentifier, data: nil, fault: TGHubSyncFault(.noAnswer, TGHubSyncFault.Detail.notUnderstood))
+        }
+    }
+
+    /// Only what kind of error it is: its texts would name the server.
+    private func fault(_ error: NSError) -> TGHubSyncFault {
+        guard error.domain == NSURLErrorDomain else {
+            return TGHubSyncFault(.other)
+        }
+        // What the socket has said, 1 being the domain of errno.
+        let isRefused = (error.userInfo["_kCFStreamErrorDomainKey"] as? Int) == 1 && (error.userInfo["_kCFStreamErrorCodeKey"] as? Int) == Int(ECONNREFUSED)
+        var throughProxy = false
+        if case .socks = self.route {
+            throughProxy = true
+        }
+        return TGHubSyncFault(code: URLError.Code(rawValue: error.code), isRefused: isRefused, throughProxy: throughProxy)
     }
 }

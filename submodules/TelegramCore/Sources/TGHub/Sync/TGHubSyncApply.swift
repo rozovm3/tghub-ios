@@ -2129,6 +2129,50 @@ struct TGHubSyncApplier {
         }
     }
 
+    /// What this device has not passed on yet: records the engine has not been told of, and files. `countsQueue`: also the
+    /// records it has, which it tells the number of while it is open.
+    func waitingToUpload(countsQueue: Bool) -> (records: Int, uploads: Int) {
+        var records = countsQueue ? self.rows.rows(prefix: TGHubSyncRow.engineQueue).count : 0
+        var files = Set<TGHubSyncTarget>()
+        // What the engine has and cannot be read here still waits.
+        var others = 0
+        let decoder = JSONDecoder()
+        for row in self.rows.rows(prefix: TGHubSyncRow.outbox) {
+            guard let item = try? decoder.decode(TGHubSyncOutboxItem.self, from: row.value) else {
+                continue
+            }
+            switch item.kind {
+            case .command:
+                records += 1
+            case .copies, .versions:
+                records += item.ids.count
+            case .upload:
+                if let target = item.data.flatMap({ try? TGHubSyncTarget.tghubSyncDecoded($0) }) {
+                    files.insert(target)
+                }
+            }
+        }
+        for row in self.rows.rows(prefix: TGHubSyncRow.engineUploads) {
+            if let target = tghubSyncUploadTarget(row.value) {
+                files.insert(target)
+            } else {
+                others += 1
+            }
+        }
+        // Files that are to take the place of smaller ones wait here for Wi-Fi.
+        for row in self.rows.rows(prefix: TGHubSyncRow.own) {
+            if let target = try? TGHubSyncTarget.tghubSyncDecoded(Data(row.key.dropFirst(TGHubSyncRow.own.count))), self.file(target) != nil {
+                files.insert(target)
+            }
+        }
+        return (records: records, uploads: files.count + others)
+    }
+
+    /// The files that are to come: those the user wants, those of hidden messages, and what comes by itself if it does.
+    func waitingToDownload(byThemselves: Bool) -> Set<Int64> {
+        return Set(((byThemselves ? self.missingDownloads() : []) + self.missingRescues() + self.wantedFiles()).map(\.fileId))
+    }
+
     private func remoteResource(_ media: [Media]) -> LocalFileMediaResource? {
         guard let item = media.first(where: { $0.id?.namespace == Namespaces.Media.TGHubSync }) else {
             return nil

@@ -11,11 +11,16 @@ import SwiftSignalKit
 enum TGHubSyncRow {
     /// + the engine's key: a byte for the kind (`TGHubSyncChange.Kind`), then the value.
     static let engine = Data([0x01])
+    /// Of these: the records that wait to be sent (QUEUE of engine/store.rs in the core), and the files (UPLOAD).
+    static let engineQueue = engine + Data([0x71])
+    static let engineUploads = engine + Data([0x75])
     static let meta = Data([0x02, 0x01])
     /// There only while this device is connected: the id of the account, for hooks that do not know it.
     static let active = Data([0x02, 0x02])
     /// The person's secret, wrapped, while the Keychain does not take it.
     static let member = Data([0x02, 0x03])
+    /// When everything was the same here and on the server, and the last error (`TGHubSyncProgress`).
+    static let progress = Data([0x02, 0x04])
     /// + a number of 8 bytes: what waits to be passed to the engine (`TGHubSyncOutboxItem`).
     static let outbox = Data([0x03])
     /// + message: a copy another device has erased, until it is deleted for good.
@@ -405,6 +410,15 @@ struct TGHubSyncOutboxItem: Codable {
         result.again = again
         return result
     }
+}
+
+/// Which file a row of `engineUploads` is about: the kind, then `UploadRow` of engine/store.rs in the core.
+func tghubSyncUploadTarget(_ row: Data) -> TGHubSyncTarget? {
+    let reader = TGHubSyncReader(Data(row.dropFirst()))
+    guard (try? reader.structure(4)) != nil, (try? reader.uint()) != nil else {
+        return nil
+    }
+    return try? reader.value(TGHubSyncTarget.self)
 }
 
 /// Fires after a transaction has put something into an outbox; every host looks at its own.

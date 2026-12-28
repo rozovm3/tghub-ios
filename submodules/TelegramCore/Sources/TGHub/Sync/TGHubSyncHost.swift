@@ -20,7 +20,21 @@ final class TGHubSyncHost {
         var commands: [Data]
         /// Rows of the outbox these commands were made of.
         var outboxKeys: [Data] = []
+        /// If it is an answer: what became of the call to the server.
+        var heard: Heard?
+        /// The engine is to look for everything new.
+        var asksAnew = false
+        /// A device begins to be connected, or that ends.
+        var pairs: Bool?
         var completion: ((TGHubSyncEngineError?) -> Void)?
+    }
+
+    private enum Heard {
+        /// `timeout`: see `TGHubSyncProgress.answered`.
+        case answered(timeout: UInt32)
+        case failed(TGHubSyncFault)
+        /// Ended here.
+        case nothing
     }
 
     private struct Joining {
@@ -135,6 +149,23 @@ final class TGHubSyncHost {
     private var isSynced = false
     private var isUnreachable = false
     private var isLeaving = false
+    private var progress = TGHubSyncProgress()
+    /// What was saved of it has been read, or is not wanted.
+    private var progressIsRead = false
+    private var keptProgress: Data?
+    /// By the time since the start of the system.
+    private var progressKeptAt: Double?
+    /// A device is being connected, this one or with its help: there are calls that wait for the other one and look like
+    /// the one that waits for news.
+    private var isPairing = false
+    private var usage: TGHubSyncUsage?
+    /// The open screens that show how it goes (`watchFacts`).
+    private let watchers = Bag<(TGHubSyncFacts) -> Void>()
+    private var factsTimer: SwiftSignalKit.Timer?
+    /// No sooner are they told again, by the time since the start of the system.
+    private var factsPauseEnd = 0.0
+    /// `automaticDownloads` and `rescues` are what the database says.
+    private var hasFoundDownloads = false
     /// What is hidden that the user can bring back.
     private var gone = TGHubSyncGoneSummary()
     private var ghostOffWaits = false
@@ -187,6 +218,7 @@ final class TGHubSyncHost {
             }
             self.outboxIsEmpty = false
             self.pump()
+            self.factsChanged()
         })
         self.open()
         self.checkRows()
@@ -198,6 +230,7 @@ final class TGHubSyncHost {
         self.wakeTimer?.invalidate()
         self.reopenTimer?.invalidate()
         self.marksTimer?.invalidate()
+        self.factsTimer?.invalidate()
         self.marksDisposable?.dispose()
         self.backgroundEnd?.signal()
         for task in self.tasks.values {
@@ -268,6 +301,7 @@ final class TGHubSyncHost {
             self.published = state
             self.updated(state)
         }
+        self.factsChanged()
     }
 
     /// `f` runs in a transaction on what is saved. Without a connection it does nothing.
@@ -347,7 +381,7 @@ final class TGHubSyncHost {
         /// Something is there that cannot be read.
         case unreadable
         /// `member`: the person's secret, wrapped, if the Keychain had not taken it.
-        case found(TGHubSyncMeta, rows: [(key: Data, value: Data)], member: Data?)
+        case found(TGHubSyncMeta, rows: [(key: Data, value: Data)], member: Data?, progress: Data?)
     }
 
     /// Goes on from what is saved.
@@ -363,20 +397,20 @@ final class TGHubSyncHost {
                 return .unreadable
             }
             if meta.stop?.isFinal ?? false {
-                return .found(meta, rows: [], member: nil)
+                return .found(meta, rows: [], member: nil, progress: nil)
             }
             if !meta.isConnected {
                 // The application ended while the device was being connected: nobody has anything of it.
                 guard let before = TGHubSyncHost.endAttempt(rows) else {
                     return .nothing
                 }
-                return .found(before, rows: [], member: nil)
+                return .found(before, rows: [], member: nil, progress: nil)
             }
             if meta.since == nil {
                 meta.since = history.serverTime
                 meta.write(rows)
             }
-            return .found(meta, rows: rows.rows(prefix: TGHubSyncRow.engine), member: rows.get(TGHubSyncRow.member))
+            return .found(meta, rows: rows.rows(prefix: TGHubSyncRow.engine), member: rows.get(TGHubSyncRow.member), progress: rows.get(TGHubSyncRow.progress))
         }
         |> deliverOn(self.queue)).start(next: { [weak self] saved in
             self?.open(saved)
@@ -400,10 +434,15 @@ final class TGHubSyncHost {
         case .unreadable:
             self.openLater(after: 600.0)
             return
-        case let .found(savedMeta, savedRows, savedMember):
+        case let .found(savedMeta, savedRows, savedMember, savedProgress):
             meta = savedMeta
             rows = savedRows
             member = savedMember
+            if !self.progressIsRead {
+                self.progressIsRead = true
+                self.keptProgress = savedProgress
+                self.progress = savedProgress.map { TGHubSyncProgress(kept: $0) } ?? TGHubSyncProgress()
+            }
         }
         self.meta = meta
         if meta.stop?.isFinal ?? false {
@@ -580,6 +619,8 @@ final class TGHubSyncHost {
         }
         self.queued = 0
         self.isSynced = false
+        self.isPairing = false
+        self.progress.asksAnew()
         // Told again, the engine ignores what it knows.
         self.uploads = [:]
         for download in self.downloads.values {
@@ -713,7 +754,9 @@ final class TGHubSyncHost {
         self.isLeaving = false
         self.joining = nil
         self.state.pairing = .idle
-        self.state.usedBytes = nil
+        self.usage = nil
+        self.forgetProgress()
+        self.hasFoundDownloads = false
         self.phase = .off
         self.publish()
         self.checkRows()
@@ -742,6 +785,7 @@ final class TGHubSyncHost {
             break
         }
         self.meta = nil
+        self.forgetProgress()
         self.phase = .joining
         self.publish()
         self.joinDisposable.set((self.currentSession()
@@ -862,12 +906,23 @@ final class TGHubSyncHost {
 
     // MARK: - The engine
 
-    private func call(_ command: TGHubSyncCommand, completion: ((TGHubSyncEngineError?) -> Void)? = nil) {
+    private func call(_ command: TGHubSyncCommand, heard: Heard? = nil, completion: ((TGHubSyncEngineError?) -> Void)? = nil) {
         guard self.engine != nil else {
             completion?(TGHubSyncEngineError.state)
             return
         }
-        self.calls.append(Call(commands: [command.encoded()], completion: completion))
+        var call = Call(commands: [command.encoded()], heard: heard, completion: completion)
+        switch command {
+        case .listen:
+            call.asksAnew = true
+        case .invite, .join:
+            call.pairs = true
+        case .stopPairing:
+            call.pairs = false
+        default:
+            break
+        }
+        self.calls.append(call)
         self.pump()
     }
 
@@ -1227,6 +1282,7 @@ final class TGHubSyncHost {
             return
         }
         self.meta = applied.meta
+        self.follow(outputs, of: call, refusal: refusal, hasLostPieces: !applied.lost.isEmpty)
         if applied.hasConnected {
             self.joining = nil
             self.state.joinProblem = nil
@@ -1534,7 +1590,7 @@ final class TGHubSyncHost {
                 self.state.pairing = .failed(failure)
             }
         case let .usage(usage):
-            self.state.usedBytes = Int64(clamping: usage.blobs &+ usage.text)
+            self.usage = usage
         case let .uploaded(file):
             self.uploads.removeValue(forKey: file.target)
         case let .part(blob, offset, data):
@@ -1628,16 +1684,25 @@ final class TGHubSyncHost {
             self.tasks[id] = ActionDisposable {
                 network.cancel(id: id)
             }
-            network.send(id: id, url: url, body: body, timeout: timeout, completion: { [weak self] data in
+            let countedTimeout = self.isPairing && timeout < TGHubSyncProgress.largeTimeout ? TGHubSyncProgress.plainTimeout : timeout
+            network.send(id: id, url: url, body: body, timeout: timeout, completion: { [weak self] data, fault in
                 guard let self, self.tasks[id] != nil else {
                     return
+                }
+                let heard: Heard
+                if let fault {
+                    // Without an answer, and without a network.
+                    let isNetworkOff = !self.isOnline && data == nil && fault.kind == .noAnswer
+                    heard = .failed(isNetworkOff ? TGHubSyncFault(.noNetwork, fault.detail) : fault)
+                } else {
+                    heard = data == nil ? .nothing : .answered(timeout: countedTimeout)
                 }
                 let isUnreachable = data == nil
                 if self.isUnreachable != isUnreachable {
                     self.isUnreachable = isUnreachable
                     self.publish()
                 }
-                self.answer(id, data)
+                self.answer(id, data, heard: heard)
             })
         case let .load(keys):
             guard let wrapping = self.wrapping else {
@@ -1689,11 +1754,191 @@ final class TGHubSyncHost {
         }
     }
 
-    private func answer(_ id: UInt64, _ data: Data?) {
+    private func answer(_ id: UInt64, _ data: Data?, heard: Heard? = nil) {
         guard self.tasks.removeValue(forKey: id) != nil else {
             return
         }
-        self.call(.answer(task: id, result: data))
+        self.call(.answer(task: id, result: data), heard: heard)
+    }
+
+    // MARK: - How it goes
+
+    private var now: Int32 {
+        return Int32(clamping: Int64(self.telegramNetwork.globalTime))
+    }
+
+    /// After what the engine has told is saved, and before its next tasks start.
+    private func follow(_ outputs: [TGHubSyncOutput], of call: Call, refusal: TGHubSyncEngineError?, hasLostPieces: Bool) {
+        let now = self.now
+        if call.asksAnew {
+            self.progress.asksAnew()
+        }
+        if refusal == nil, let pairs = call.pairs {
+            self.isPairing = pairs
+        }
+        switch call.heard {
+        case let .answered(timeout):
+            self.progress.answered(timeout: timeout, now: now)
+        case let .failed(fault):
+            self.progress.failed(fault, now: now)
+        case .nothing:
+            self.progress.asksAnew()
+        case nil:
+            break
+        }
+        for output in outputs {
+            for event in output.events {
+                switch event {
+                case .synced:
+                    self.progress.synced()
+                case .paired, .pairingFailed:
+                    self.isPairing = false
+                case let .fileFailed(_, failure):
+                    switch failure {
+                    case .gone:
+                        // The server's own.
+                        break
+                    case .wrong:
+                        self.progress.error(TGHubSyncFault(.other, TGHubSyncFault.Detail.fileWrong), now: now)
+                    case .unreadable:
+                        self.progress.error(TGHubSyncFault(.file, TGHubSyncFault.Detail.fileRead), now: now)
+                    }
+                case let .warning(warning):
+                    // While this device is being connected, it is told at once why it cannot be.
+                    if self.meta?.isConnected ?? false, let fault = TGHubSyncFault(warning) {
+                        self.progress.refused(fault, now: now)
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        if hasLostPieces {
+            self.progress.error(TGHubSyncFault(.file, TGHubSyncFault.Detail.fileWrite), now: now)
+        }
+        if let last = outputs.last {
+            self.progress.saved(queued: last.queued, hasMore: !self.outboxIsEmpty, now: now)
+        }
+        self.keepProgress()
+    }
+
+    /// Not more often than once a minute.
+    private func keepProgress() {
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if let keptAt = self.progressKeptAt, uptime - keptAt < 60.0 {
+            return
+        }
+        guard self.meta?.isConnected ?? false, let data = self.progress.kept(now: self.now), data != self.keptProgress else {
+            return
+        }
+        self.keptProgress = data
+        self.progressKeptAt = uptime
+        let _ = self.postbox.transaction({ transaction -> Void in
+            // The connection may have ended meanwhile.
+            if let rows = transaction.tghubSyncRows, tghubSyncActiveAccount(transaction) != nil {
+                rows.set(TGHubSyncRow.progress, data)
+            }
+        }).start()
+    }
+
+    /// It belongs to a connection that is no more.
+    private func forgetProgress() {
+        self.progress = TGHubSyncProgress()
+        self.progressIsRead = true
+        self.keptProgress = nil
+        self.progressKeptAt = nil
+    }
+
+    /// Tells them at once, and then when something has changed, at most once a second. Nobody is asked for anything.
+    func watchFacts(_ f: @escaping (TGHubSyncFacts) -> Void) -> Disposable {
+        let queue = self.queue
+        let index = self.watchers.add(f)
+        self.tellFacts()
+        return ActionDisposable { [weak self] in
+            queue.async {
+                self?.watchers.remove(index)
+            }
+        }
+    }
+
+    private func factsChanged() {
+        guard !self.watchers.isEmpty, self.factsTimer == nil else {
+            return
+        }
+        let pause = self.factsPauseEnd - ProcessInfo.processInfo.systemUptime
+        let timer = SwiftSignalKit.Timer(timeout: max(0.05, pause), repeat: false, completion: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.factsTimer = nil
+            self.tellFacts()
+        }, queue: self.queue)
+        self.factsTimer = timer
+        timer.start()
+    }
+
+    private func tellFacts() {
+        self.factsPauseEnd = ProcessInfo.processInfo.systemUptime + 1.0
+        guard self.meta?.isConnected ?? false else {
+            self.tellFacts(records: 0, uploads: 0, downloads: 0)
+            return
+        }
+        // Counted in the database, which has it also while the engine is closed.
+        let countsQueue = self.engine == nil
+        let knownDownloads: Set<Int64>?
+        if self.hasFoundDownloads {
+            let waiting = (self.automaticDownloads + self.rescues).map(\.fileId)
+            knownDownloads = Set(waiting).union(self.activeAutomaticDownloads.keys).union(self.downloads.values.map(\.fileId))
+        } else {
+            knownDownloads = nil
+        }
+        let downloadsMedia = self.meta?.downloadsMedia ?? true
+        let history = self.history
+        let _ = (self.postbox.transaction { transaction -> (waiting: (records: Int, uploads: Int), downloads: Int, duration: Double) in
+            let start = ProcessInfo.processInfo.systemUptime
+            guard let applier = history.syncApplier(transaction: transaction) else {
+                return (waiting: (records: 0, uploads: 0), downloads: 0, duration: 0.0)
+            }
+            let waiting = applier.waitingToUpload(countsQueue: countsQueue)
+            let downloads = knownDownloads ?? applier.waitingToDownload(byThemselves: downloadsMedia)
+            return (waiting: waiting, downloads: downloads.count, duration: ProcessInfo.processInfo.systemUptime - start)
+        }
+        |> deliverOn(self.queue)).start(next: { [weak self] counted in
+            guard let self else {
+                return
+            }
+            // With a great deal waiting, the database has other things to do than count.
+            self.factsPauseEnd = max(self.factsPauseEnd, ProcessInfo.processInfo.systemUptime + counted.duration * 20.0)
+            self.tellFacts(records: counted.waiting.records + Int(self.queued), uploads: counted.waiting.uploads, downloads: counted.downloads)
+        })
+    }
+
+    private func tellFacts(records: Int, uploads: Int, downloads: Int) {
+        var facts = TGHubSyncFacts()
+        facts.now = self.now
+        facts.status = self.state.status
+        facts.stop = self.state.stop
+        facts.cannotOpen = self.state.cannotOpen
+        facts.syncedAt = self.progress.syncedAt
+        facts.failure = self.progress.failure(now: facts.now)
+        // Both change while the other is being counted.
+        facts.records = facts.status == .upToDate ? 0 : records
+        facts.uploads = self.state.uploadsMedia ? uploads : 0
+        facts.downloads = downloads
+        if let usage = self.usage {
+            facts.media = Int64(clamping: usage.blobs)
+            facts.texts = Int64(clamping: usage.text)
+            facts.used = Int64(clamping: usage.userLimit == nil ? usage.blobs &+ usage.text : usage.user)
+            facts.limit = usage.userLimit.map { Int64(clamping: $0) }
+        }
+        facts.devices = self.state.devices.filter { $0.isConnected }.count
+        facts.uploadsMedia = self.state.uploadsMedia
+        facts.wifiOnly = self.state.wifiOnly
+        facts.downloadsMedia = self.state.downloadsMedia
+        facts.notices = self.state.notices.map(\.kind)
+        for watcher in self.watchers.copyItems() {
+            watcher(facts)
+        }
     }
 
     // MARK: - The outbox
@@ -2015,6 +2260,7 @@ final class TGHubSyncHost {
         }
         self.isInForeground = value
         if value {
+            self.progress.goesOn()
             self.backgroundEnd?.signal()
             self.backgroundEnd = nil
             if case .loading = self.phase, self.meta != nil, self.engine == nil, self.reopenTimer != nil {
@@ -2270,6 +2516,8 @@ final class TGHubSyncHost {
             }
             self.automaticDownloads = found.downloads
             self.rescues = found.rescues
+            self.hasFoundDownloads = true
+            self.factsChanged()
             if case .open = self.phase, let meta = self.meta, meta.stop == nil {
                 // On any network, as the user wanted. One that somebody waits for is left alone: a second one would go on after
                 // the user has stopped it.
@@ -2345,6 +2593,7 @@ final class TGHubSyncHost {
 
     private func automaticDownloadEnded(_ id: Int64) {
         self.activeAutomaticDownloads.removeValue(forKey: id)
+        self.factsChanged()
         // Still there if the file was here already.
         self.dropReady(id)
         // Not at once: an error would otherwise go through all of them in this very call.
@@ -2535,6 +2784,24 @@ struct TGHubSyncParts {
 
     func isWhole(_ blob: Data) -> Bool {
         return !self.broken.contains(blob)
+    }
+}
+
+extension TGHubSyncFault {
+    /// What the server refuses; nil: the warning is about something else.
+    init?(_ warning: TGHubSyncWarning) {
+        switch warning {
+        case .server:
+            self.init(.notSecure, Detail.otherServer)
+        case let .noRoom(limit):
+            self.init(.noRoom, Detail.engine + Int32(limit.rawValue))
+        case let .denied(denial):
+            self.init(.refused, Detail.engine + Int32(denial.rawValue))
+        case .inviteGone:
+            self.init(.refused, Detail.invitation)
+        default:
+            return nil
+        }
     }
 }
 

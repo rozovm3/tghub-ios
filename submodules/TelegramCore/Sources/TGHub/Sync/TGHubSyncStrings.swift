@@ -14,6 +14,55 @@ public extension TGHubStrings {
     var syncWrongLink: String { return self.pick("Эта ссылка Sync повреждена. Попросите новую у владельца сервера.", "This Sync link is damaged. Ask the owner of the server for a new one.") }
     var syncAlreadyConnected: String { return self.pick("Sync уже подключён. Чтобы перейти на другой сервер, сначала отключите это устройство.", "Sync is already connected. To use another server, disconnect this device first.") }
 
+    // How it goes, and "Diagnostics"
+    var syncLast: String { return self.pick("Последняя синхронизация", "Last synced") }
+    var syncNever: String { return self.pick("ещё не было", "never") }
+    func syncToday(_ time: String) -> String { return self.pick("сегодня в \(time)", "today at \(time)") }
+    func syncFiles(_ count: Int) -> String { return self.pick("файлов \(count)", count == 1 ? "1 file" : "\(count) files") }
+    func syncRecordsAndFiles(_ records: Int, _ files: Int) -> String { return self.pick("записей \(records)", records == 1 ? "1 record" : "\(records) records") + ", " + self.syncFiles(files) }
+    /// `limit`: nil if there is none.
+    func syncUsedOf(_ used: String, _ limit: String?) -> String {
+        guard let limit else {
+            return used
+        }
+        return self.pick("\(used) из \(limit)", "\(used) of \(limit)")
+    }
+    var syncDiagnostics: String { return self.pick("Диагностика", "Diagnostics") }
+    var syncServerMedia: String { return self.pick("Медиа на сервере", "Media on the server") }
+    var syncServerTexts: String { return self.pick("Тексты на сервере", "Texts on the server") }
+    var syncWaitUpload: String { return self.pick("Ждут отправки", "Waiting to upload") }
+    var syncWaitDownload: String { return self.pick("Ждут загрузки", "Waiting to download") }
+    var syncLastError: String { return self.pick("Последняя ошибка", "Last error") }
+    var syncNoError: String { return self.pick("не было", "none") }
+    var syncCoreVersion: String { return self.pick("Версия ядра Sync", "Sync core version") }
+    var syncAppVersion: String { return self.pick("Версия TGHub", "TGHub version") }
+    var syncCopyDiagnostics: String { return self.pick("Скопировать диагностику", "Copy Diagnostics") }
+    var syncCopyDiagnosticsFooter: String { return self.pick("В копии нет адреса сервера, ключей, имён, ID и текстов сообщений.", "The copy has no server address, keys, names, IDs or message texts.") }
+    // Only in the copy
+    var syncSystem: String { return self.pick("Система", "System") }
+    var syncNow: String { return self.pick("Время", "Time") }
+    var syncWarnings: String { return self.pick("Предупреждения", "Warnings") }
+    func syncOnOff(_ value: Bool) -> String { return self.pick(value ? "вкл." : "выкл.", value ? "on" : "off") }
+
+    func syncFault(_ kind: TGHubSyncFault.Kind) -> String {
+        switch kind {
+        case .noNetwork:
+            return self.pick("нет сети", "no network")
+        case .noAnswer:
+            return self.pick("сервер не отвечает", "the server does not respond")
+        case .refused:
+            return self.pick("сервер отказал в подключении", "the server refused the connection")
+        case .notSecure:
+            return self.pick("защищённое соединение не установлено", "no secure connection was made")
+        case .noRoom:
+            return self.pick("место на сервере закончилось", "the server is out of space")
+        case .file:
+            return self.pick("не удалось прочитать или записать файл на устройстве", "a file on this device could not be read or written")
+        case .other:
+            return self.pick("другое", "other")
+        }
+    }
+
     // The question about a link
     var syncConnectQuestion: String { return self.pick("Подключиться к серверу Sync?", "Connect to this Sync server?") }
     var syncFirstDevice: String { return self.pick("Это моё первое устройство", "This is my first device") }
@@ -27,6 +76,18 @@ public extension TGHubStrings {
     var syncSyncing: String { return self.pick("Синхронизация…", "Syncing…") }
     var syncUnreachable: String { return self.pick("Нет связи с сервером", "Server unreachable") }
     var syncStopped: String { return self.pick("Остановлено", "Stopped") }
+    func syncStatusTitle(_ status: TGHubSyncState.Status) -> String {
+        switch status {
+        case .upToDate:
+            return self.syncUpToDate
+        case .syncing:
+            return self.syncSyncing
+        case .unreachable:
+            return self.syncUnreachable
+        case .stopped:
+            return self.syncStopped
+        }
+    }
     var syncConnectDevice: String { return self.pick("Подключить устройство", "Connect a Device") }
     var syncDevices: String { return self.pick("Устройства", "Devices") }
     var syncUploadMedia: String { return self.pick("Отправлять медиа", "Upload Media") }

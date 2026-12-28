@@ -80,8 +80,6 @@ public struct TGHubSyncState: Equatable {
     public internal(set) var uploadsMedia: Bool = true
     public internal(set) var wifiOnly: Bool = true
     public internal(set) var downloadsMedia: Bool = true
-    /// Nil until the server has answered `requestUsage`.
-    public internal(set) var usedBytes: Int64?
     public internal(set) var notices: [TGHubSyncNotice] = []
     public internal(set) var ghostChanged: Bool = false
     /// Another device has turned Ghost Mode off, or a part of it (`TGHubGhostModeContext.applyTurnedOffElsewhere`).
@@ -285,6 +283,15 @@ public final class TGHubSyncContext {
     public func requestUsage() {
         self.host.with { host in
             host.requestUsage()
+        }
+    }
+
+    /// How it goes, while somebody looks: at once, and then when it changes, at most once a second. The server is not asked.
+    public func facts() -> Signal<TGHubSyncFacts, NoError> {
+        return self.host.signalWith { host, subscriber in
+            return host.watchFacts({ facts in
+                subscriber.putNext(facts)
+            })
         }
     }
 

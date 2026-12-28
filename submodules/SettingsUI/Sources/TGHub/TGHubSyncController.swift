@@ -14,19 +14,6 @@ import AccountContext
 
 public let tghubSyncSettingsIcon: UIImage? = renderSettingsIcon(name: "Item List/Icons/Devices", backgroundColors: [UIColor(rgb: 0x34aadc)])
 
-private func tghubSyncStatusTitle(_ status: TGHubSyncState.Status, _ strings: TGHubStrings) -> String {
-    switch status {
-    case .upToDate:
-        return strings.syncUpToDate
-    case .syncing:
-        return strings.syncSyncing
-    case .unreachable:
-        return strings.syncUnreachable
-    case .stopped:
-        return strings.syncStopped
-    }
-}
-
 /// The moment of a notice in words. Only `restored` tells one.
 func tghubSyncNoticeText(_ notice: TGHubSyncNotice, strings: TGHubStrings, presentationData: PresentationData) -> String {
     let date = notice.date > 0 ? stringForMediumDate(timestamp: notice.date, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat) : nil
@@ -102,7 +89,11 @@ private func tghubSyncOffEntries(_ state: TGHubSyncState, strings: TGHubStrings)
     return entries
 }
 
-private func tghubSyncConnectedEntries(_ state: TGHubSyncState, strings: TGHubStrings, presentationData: PresentationData) -> [TGHubSyncEntry] {
+func tghubSyncSize(_ bytes: Int64, _ presentationData: PresentationData) -> String {
+    return dataSizeString(bytes, formatting: DataSizeStringFormatting(presentationData: presentationData))
+}
+
+private func tghubSyncConnectedEntries(_ state: TGHubSyncState, facts: TGHubSyncFacts?, strings: TGHubStrings, presentationData: PresentationData) -> [TGHubSyncEntry] {
     var entries: [TGHubSyncEntry] = []
     if state.stop == .fork {
         entries.append(TGHubSyncEntry(10, 0, .text(strings.syncStop(.fork, device: state.stopDevice))))
@@ -122,9 +113,18 @@ private func tghubSyncConnectedEntries(_ state: TGHubSyncState, strings: TGHubSt
     entries.append(contentsOf: tghubSyncHiddenEntries(state, section: 11, index: 901, strings: strings))
     entries.append(contentsOf: tghubSyncTermsEntries(state, section: 11, index: 905, strings: strings))
 
-    entries.append(TGHubSyncEntry(12, 0, .value(title: strings.syncStatus, label: tghubSyncStatusTitle(state.status, strings))))
+    entries.append(TGHubSyncEntry(12, 0, .value(title: strings.syncStatus, label: strings.syncStatusTitle(state.status))))
+    if let facts {
+        let format = TGHubTimesFormat(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
+        entries.append(TGHubSyncEntry(12, 1, .fact(title: strings.syncLast, details: facts.syncedAt == 0 ? strings.syncNever : format.syncMoment(facts.syncedAt))))
+        // The numbers may be a second old.
+        let records = state.status == .upToDate ? 0 : facts.records
+        if records > 0 || facts.uploads > 0 {
+            entries.append(TGHubSyncEntry(12, 2, .fact(title: strings.syncWaitUpload, details: strings.syncRecordsAndFiles(records, facts.uploads))))
+        }
+    }
     if let problem = state.proxyProblem {
-        entries.append(TGHubSyncEntry(12, 1, .text(strings.syncProxy(problem))))
+        entries.append(TGHubSyncEntry(12, 4, .text(strings.syncProxy(problem))))
     }
 
     let isStopped = state.stop != nil
@@ -136,10 +136,11 @@ private func tghubSyncConnectedEntries(_ state: TGHubSyncState, strings: TGHubSt
     entries.append(TGHubSyncEntry(14, 1, .toggle(title: strings.syncWifiOnly, value: state.wifiOnly), .wifiOnly))
     entries.append(TGHubSyncEntry(14, 2, .toggle(title: strings.syncDownloadMedia, value: state.downloadsMedia), .downloadsMedia))
 
-    if let usedBytes = state.usedBytes {
-        entries.append(TGHubSyncEntry(15, 0, .value(title: strings.syncUsed, label: dataSizeString(usedBytes, formatting: DataSizeStringFormatting(presentationData: presentationData)))))
+    if let facts, let used = facts.used {
+        entries.append(TGHubSyncEntry(15, 0, .value(title: strings.syncUsed, label: strings.syncUsedOf(tghubSyncSize(used, presentationData), facts.limit.map { tghubSyncSize($0, presentationData) }))))
     }
     entries.append(TGHubSyncEntry(15, 1, .value(title: strings.syncServer, label: state.host ?? "")))
+    entries.append(TGHubSyncEntry(15, 2, .screen(title: strings.syncDiagnostics, label: ""), .diagnostics))
 
     if state.isLeaving {
         entries.append(TGHubSyncEntry(16, 1, .button(title: strings.syncLeaveNow, isDestructive: true, isEnabled: true), .leaveNow))
@@ -213,6 +214,8 @@ public func tghubSyncController(context: AccountContext) -> ViewController {
             pushControllerImpl?(tghubSyncPairingController(context: context, sync: sync))
         case .devices:
             pushControllerImpl?(tghubSyncDevicesController(context: context, sync: sync))
+        case .diagnostics:
+            pushControllerImpl?(tghubSyncDiagnosticsController(context: context, sync: sync))
         case .disconnect:
             // Without its own data Sync cannot tell the server.
             tghubSyncAskLeaving(context: context, sync: sync, text: sync.currentState.cannotOpen ? strings.syncLeaveNowText : strings.syncDisconnectThisText, present: present)
@@ -248,8 +251,11 @@ public func tghubSyncController(context: AccountContext) -> ViewController {
         }
     })
 
-    let entries = sync.state
-    |> map { state -> (PresentationData) -> [TGHubSyncEntry] in
+    let facts: Signal<TGHubSyncFacts?, NoError> = Signal<TGHubSyncFacts?, NoError>.single(nil)
+    |> then(sync.facts()
+    |> map(Optional.init))
+    let entries = combineLatest(sync.state, facts)
+    |> map { state, facts -> (PresentationData) -> [TGHubSyncEntry] in
         return { presentationData in
             let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
             var entries: [TGHubSyncEntry]
@@ -258,6 +264,7 @@ public func tghubSyncController(context: AccountContext) -> ViewController {
                 if state.cannotOpen {
                     entries = [
                         TGHubSyncEntry(1, 1, .text(strings.syncCannotOpen)),
+                        TGHubSyncEntry(15, 2, .screen(title: strings.syncDiagnostics, label: ""), .diagnostics),
                         TGHubSyncEntry(16, 0, .button(title: strings.syncDisconnectThis, isDestructive: true, isEnabled: true), .disconnect)
                     ]
                 } else {
@@ -272,7 +279,7 @@ public func tghubSyncController(context: AccountContext) -> ViewController {
                     TGHubSyncEntry(20, 2, .text(strings.syncApproveOnOther))
                 ]
             case .connected:
-                entries = tghubSyncConnectedEntries(state, strings: strings, presentationData: presentationData)
+                entries = tghubSyncConnectedEntries(state, facts: facts, strings: strings, presentationData: presentationData)
             }
             entries.append(contentsOf: tghubSyncDebugEntries())
             return entries

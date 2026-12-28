@@ -63,6 +63,14 @@ public struct TGHubTimesFormat {
         return result
     }
 
+    /// When something of TGHub Sync was: "today at 14:05", "Dec 26, 23:18".
+    public func syncMoment(_ date: Int32) -> String {
+        if self.day(date) == .today {
+            return self.texts.syncToday(self.time(date))
+        }
+        return "\(self.dateText(date)), \(self.time(date))"
+    }
+
     /// When a message sent at `timestamp` was read.
     public func read(_ record: TGHubReadTime, sentAt timestamp: Int32) -> String {
         switch record.moment(sentAt: timestamp) {

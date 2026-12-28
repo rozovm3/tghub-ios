@@ -107,3 +107,30 @@ ios_unit_test(
         ":TelegramCoreTestsLib",
     ],
 )
+
+# TGHub's own checks (`tghubSyncSelfTest`, Sources/TGHub/Sync): the debug build's Settings row, without an app, an account
+# or the network. Which simulator: the build settings ios_simulator_device and ios_simulator_version (tghub/build.py).
+swift_library(
+    name = "TGHubSyncTestsLib",
+    testonly = True,
+    srcs = glob([
+        "TGHubTests/**/*.swift",
+    ]),
+    deps = [
+        ":TelegramCore",
+    ],
+)
+
+ios_test_runner(
+    name = "TGHubSyncTestRunner",
+)
+
+ios_unit_test(
+    name = "TGHubSyncTests",
+    timeout = "long",
+    minimum_os_version = "15.0",
+    runner = ":TGHubSyncTestRunner",
+    deps = [
+        ":TGHubSyncTestsLib",
+    ],
+)

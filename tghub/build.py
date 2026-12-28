@@ -11,6 +11,12 @@ Steps, each a separate workflow step so the log shows where a run failed:
   build    bazel build of //Telegram:Telegram for arm64 devices
   package  ad-hoc signature with the App Group entitlement, IPA checks
 
+With TGHUB_CONFIG=selftest instead: prepare, then
+
+  selftest  TGHub's own checks (//submodules/TelegramCore:TGHubSyncTests) in an iOS simulator, debug. No app is built,
+            and no secret is read: the configuration gets a placeholder in place of api_id/api_hash, with which
+            "build" and "package" refuse to run.
+
 Inputs come from the environment (see ENV below). Secrets (TG_API_ID, TG_API_HASH)
 are written only to a 0600 file under the work directory and never printed.
 
@@ -34,18 +40,22 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PINS = json.loads((HERE / "pins.json").read_text())
 TARGET = "//Telegram:Telegram"
+SELFTEST_TARGET = "//submodules/TelegramCore:TGHubSyncTests"
 IPA_NAME = "TGHub.ipa"
+# Not Telegram's: what the self-test's configuration holds, never an app's.
+PLACEHOLDER_API_ID = "1"
+PLACEHOLDER_API_HASH = "0" * 32
 
 # ENV: variables this script reads.
 #   TGHUB_WORK        work directory (created by the workflow, beside the checkout)
 #   TGHUB_VARIANT     "clean" or "tghub"
 #   GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA  this fork and commit (set by Actions)
-#   TGHUB_CONFIG      "debug" or "release"
+#   TGHUB_CONFIG      "debug" or "release"; "selftest" for the self-test alone
 #   TGHUB_BUNDLE_ID   base bundle id; AltStore appends the team id when it re-signs
 #   TGHUB_BUILD_NUMBER  CFBundleVersion (integer)
 #   TGHUB_DISK_CACHE  bazel --disk_cache directory (may be empty)
 #   TGHUB_REPO_CACHE  bazel --repository_cache directory
-#   TG_API_ID, TG_API_HASH  secrets, needed by "prepare" only
+#   TG_API_ID, TG_API_HASH  secrets, needed by "prepare" only, and not for the self-test
 
 
 def require(condition, message):
@@ -104,6 +114,10 @@ def configuration():
     value = env("TGHUB_CONFIG")
     require(value in ("debug", "release"), "TGHUB_CONFIG must be debug or release")
     return value
+
+
+def is_selftest():
+    return env("TGHUB_CONFIG") == "selftest"
 
 
 # ---------------------------------------------------------------- prepare
@@ -245,8 +259,13 @@ def verify_dependency_inputs(repo):
 
 
 def write_configuration(root):
-    api_id = env("TG_API_ID").strip()
-    api_hash = env("TG_API_HASH").strip()
+    if is_selftest():
+        api_id, api_hash = PLACEHOLDER_API_ID, PLACEHOLDER_API_HASH
+    else:
+        configuration()
+        api_id = env("TG_API_ID").strip()
+        api_hash = env("TG_API_HASH").strip()
+        require(api_hash != PLACEHOLDER_API_HASH, "an app needs a real TG_API_HASH")
     require(re.fullmatch(r"[1-9][0-9]{0,11}", api_id), "TG_API_ID must be a positive integer")
     require(re.fullmatch(r"[0-9a-f]{32}", api_hash), "TG_API_HASH must be 32 lowercase hex digits")
     bundle_id = env("TGHUB_BUNDLE_ID")
@@ -353,6 +372,8 @@ def build_td_without_ccache(repo):
 def prepare():
     root = work()
     toolchain(root)
+    if is_selftest():
+        simulator()
     repo = source(root, variant())
     allow_device_build_without_profile(repo)
     build_td_without_ccache(repo)
@@ -361,14 +382,14 @@ def prepare():
 
 # ---------------------------------------------------------------- build
 
-def bazel_arguments(root, repo):
+def bazel_arguments(root, repo, selftest=False):
     cpus = os.cpu_count() or 4
     disk_cache = os.environ.get("TGHUB_DISK_CACHE", "")
     args = [
         root / "bazel",
         "--nosystem_rc", "--nohome_rc",
         f"--output_user_root={root / 'bazel-root'}",
-        "build", TARGET,
+        *(["test", SELFTEST_TARGET] if selftest else ["build", TARGET]),
         "--lockfile_mode=error",
         "--announce_rc", "--keep_going", "--verbose_failures", "--color=no", "--curses=no", "--show_timestamps",
         "--show_progress_rate_limit=30",
@@ -383,16 +404,16 @@ def bazel_arguments(root, repo):
         "--//Telegram:embedWatchApp=false",
         # Device build without a profile (rules_apple patched in prepare, see above);
         # the app is signed ad hoc in "package" and re-signed by AltStore on Windows.
-        "--features=disable_legacy_signing",
+        *([] if selftest else ["--features=disable_legacy_signing"]),
         f'--xcode_version={PINS["xcode_version"]}',
-        "--ios_multi_cpus=arm64",
+        f"--ios_multi_cpus={'sim_arm64' if selftest else 'arm64'}",
         "--watchos_cpus=arm64_32",
         "--apple_generate_dsym=false",
         # JSCImportCheck.SWITCH_DEFINE: Make.py sets it for debug_arm64 and release_arm64.
         "--define=wr_engine_jsc=1",
         f"--build_event_json_file={root / 'build-events.json'}",
     ]
-    if configuration() == "debug":
+    if selftest or configuration() == "debug":
         args += ["-c", "dbg",
                  "--@build_bazel_rules_swift//swift:copt=-j",
                  f"--@build_bazel_rules_swift//swift:copt={max(cpus - 2, 2)}"]
@@ -406,12 +427,60 @@ def bazel_arguments(root, repo):
     return args
 
 
+def prepared_variables(repo):
+    path = repo / "build-input" / "configuration-repository" / "variables.bzl"
+    require(path.is_file(), "run prepare first")
+    return path.read_text()
+
+
 def build():
+    configuration()
     root = work()
     repo = root / "Telegram-iOS"
-    require((repo / "build-input" / "configuration-repository" / "variables.bzl").is_file(),
-            "run prepare first")
+    require(PLACEHOLDER_API_HASH not in prepared_variables(repo), "prepared for the self-test, not for an app")
     run(bazel_arguments(root, repo), cwd=repo)
+
+
+# ---------------------------------------------------------------- selftest
+
+def simulator():
+    """The newest iOS this Mac has a simulator for, and an iPhone it runs: (device type, version). The runner images
+    differ in both, so nothing is pinned; the test's runner makes a simulator of its own from them."""
+    listed = json.loads(capture(["/usr/bin/xcrun", "simctl", "list", "--json", "runtimes"]))["runtimes"]
+    found = []
+    for runtime in listed:
+        name = re.fullmatch(r"iOS (\d+(?:\.\d+)*)", runtime.get("name", ""))
+        phones = [device["name"] for device in runtime.get("supportedDeviceTypes", [])
+                  if device.get("productFamily", "iPhone") == "iPhone" and device["name"].startswith("iPhone")]
+        if name and runtime.get("isAvailable") and phones:
+            found.append(([int(part) for part in name[1].split(".")], name[1], phones))
+    require(found, "this Mac has no iOS simulator runtime")
+    _, version, phones = max(found, key=lambda item: item[0])
+    device = "iPhone 17" if "iPhone 17" in phones else phones[-1]
+    summary(f"- Simulator: {device}, iOS {version}")
+    return device, version
+
+
+def selftest():
+    require(is_selftest(), "TGHUB_CONFIG must be selftest")
+    root = work()
+    repo = root / "Telegram-iOS"
+    require(PLACEHOLDER_API_HASH in prepared_variables(repo), "prepared for an app, not for the self-test")
+    device, version = simulator()
+    args = bazel_arguments(root, repo, selftest=True) + [
+        # As Make.py's "test".
+        "--build_tests_only", "--cache_test_results=no", "--test_output=all",
+        f"--@build_bazel_rules_apple//apple/build_settings:ios_simulator_device={device}",
+        f"--@build_bazel_rules_apple//apple/build_settings:ios_simulator_version={version}",
+    ]
+    print("+ " + " ".join(str(a) for a in args), flush=True)
+    code = subprocess.run([str(a) for a in args], cwd=repo).returncode
+    # 3: everything was built, a test failed. The build is worth keeping in the cache then too.
+    if code in (0, 3) and os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+            stream.write("built=true\n")
+    summary("- Self-test: " + {0: "OK", 3: "FAILED, see the log for what does not agree"}.get(code, f"not run (bazel exit code {code})"))
+    require(code == 0, "the self-test did not pass")
 
 
 # ---------------------------------------------------------------- package
@@ -424,8 +493,10 @@ def built_ipa(root, repo):
 
 
 def package():
+    configuration()
     root = work()
     repo = root / "Telegram-iOS"
+    require(PLACEHOLDER_API_HASH not in prepared_variables(repo), "prepared for the self-test, not for an app")
     sys.path.insert(0, str(HERE))
     import ipa
     unsigned = built_ipa(root, repo)
@@ -447,7 +518,7 @@ if ICUImportCheck.run([sys.argv[2]]) != 0 or JSCImportCheck.run(sys.argv[1], [sy
 
 
 def main():
-    steps = {"prepare": prepare, "build": build, "package": package}
+    steps = {"prepare": prepare, "build": build, "package": package, "selftest": selftest}
     require(len(sys.argv) == 2 and sys.argv[1] in steps, f"usage: build.py {'|'.join(steps)}")
     os.umask(0o022)
     steps[sys.argv[1]]()

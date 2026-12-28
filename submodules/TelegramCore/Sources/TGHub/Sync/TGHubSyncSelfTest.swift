@@ -640,7 +640,9 @@ private final class TGHubSyncSelfTest {
             self.check("wrong link", TGHubSyncInvitation(wrong) == nil)
         }
         let found = tghubSyncLinkEntities("(\(join)).", entities: nil)
-        self.check("link in a text", found?.count == 1 && found?.first?.range == 1 ..< 1 + join.utf16.count)
+        let expectedRange: Range<Int> = 1 ..< (1 + join.utf16.count)
+        self.check("link in a text", found?.count == 1)
+        self.check("range of a link in a text", found?.first?.range == expectedRange)
     }
 
     /// Where a server may say that it has moved to.

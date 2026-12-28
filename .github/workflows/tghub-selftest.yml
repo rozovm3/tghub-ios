@@ -1,0 +1,91 @@
+name: TGHub self-test
+
+# TGHub's own checks (tghubSyncSelfTest, submodules/TelegramCore/Sources/TGHub/Sync) in an iOS simulator, debug build.
+# Only started by hand. It builds no app and uploads nothing, reads no secret, and its placeholder api_id/api_hash cannot
+# get into an IPA: tghub/build.py refuses to build or package one with them.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A group of its own: it never cancels a build of TGHub IPA.
+concurrency:
+  group: tghub-selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    name: self-test
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      TGHUB_VARIANT: tghub
+      TGHUB_CONFIG: selftest
+      TGHUB_BUNDLE_ID: io.github.rozovm3.tghub
+      TGHUB_BUILD_NUMBER: ${{ github.run_number }}
+      TGHUB_WORK: ${{ github.workspace }}-tghub/work
+      TGHUB_DISK_CACHE: ${{ github.workspace }}-tghub/cache/disk
+      TGHUB_REPO_CACHE: ${{ github.workspace }}-tghub/cache/repo
+      # Bump to start the cache from scratch.
+      CACHE_GENERATION: v1
+    steps:
+      # Only the build scripts: tghub/build.py fetches the sources itself and checks them.
+      - name: Check out the build scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: tghub
+
+      - name: Cache key
+        id: key
+        run: |
+          pins=tghub/pins.json
+          commit=$(python3 -c "import json;print(json.load(open('$pins'))['telegram_commit'])")
+          xcode=$(python3 -c "import json;print(json.load(open('$pins'))['xcode_build'])")
+          echo "key=bazel-selftest-$CACHE_GENERATION-$commit-$xcode" >> "$GITHUB_OUTPUT"
+          mkdir -p "$TGHUB_WORK" "$TGHUB_DISK_CACHE" "$TGHUB_REPO_CACHE"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Restore Bazel cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            ${{ env.TGHUB_DISK_CACHE }}
+            ${{ env.TGHUB_REPO_CACHE }}
+
+      - name: Prepare sources and configuration
+        run: python3 -B tghub/build.py prepare
+
+      - name: Self-test
+        id: selftest
+        run: |
+          start=$(date +%s)
+          status=0
+          python3 -B tghub/build.py selftest || status=$?
+          echo "- Build and test: $(( ($(date +%s) - start) / 60 )) min (cache hit: ${{ steps.cache.outputs.cache-hit || 'false' }})" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Measure the Bazel cache
+        id: size
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && steps.selftest.outputs.built == 'true' }}
+        run: |
+          du -sh "$TGHUB_DISK_CACHE" "$TGHUB_REPO_CACHE" | tee -a "$GITHUB_STEP_SUMMARY"
+          bytes=$(( $(du -sk "$TGHUB_DISK_CACHE" | cut -f1) * 1024 + $(du -sk "$TGHUB_REPO_CACHE" | cut -f1) * 1024 ))
+          # The Actions cache holds 10 GB per repository: the larger part stays for the app's build.
+          if [ "$bytes" -lt 4000000000 ]; then echo "save=true" >> "$GITHUB_OUTPUT"; else
+            echo "- Cache too large to save ($bytes bytes)" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Save Bazel cache
+        if: ${{ !cancelled() && steps.size.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            ${{ env.TGHUB_DISK_CACHE }}
+            ${{ env.TGHUB_REPO_CACHE }}

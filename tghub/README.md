@@ -7,3 +7,5 @@ Unofficial Telegram client based on the official [Telegram-iOS](https://github.c
 - Builds: workflow `TGHub IPA` (`.github/workflows/tghub-ipa.yml`), driven by [`build.py`](build.py).
   A push builds this branch ("tghub"); the official commit alone ("clean") is built when started by hand.
   The IPA is encrypted because it contains the build's api_id/api_hash.
+- Self-test: workflow `TGHub self-test` (`.github/workflows/tghub-selftest.yml`), started by hand: TGHub's own checks in
+  an iOS simulator, without an app, an account or secrets.

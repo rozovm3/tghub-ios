@@ -121,7 +121,7 @@ public func profileRowInteraction(_ row: ProfileInfoRow, context: ProfileRowCont
         // the topic's QR.
         return ProfileRowInteraction(tap: .perform(.shareTopicLink), menu: [menuItem(.copyGroupLink, .copyTopicLink)], iconAction: .showQrCode)
     case let .tghubPeerId(peerId):
-        return ProfileRowInteraction(tap: .perform(.copyTGHubPeerId(peerId.text)), menu: [])
+        return ProfileRowInteraction(tap: .perform(.copyTGHubPeerId(peerId.text)), menu: [], iconAction: peerId.registration.map { .showTGHubRegistration($0) })
     case .groupLink:
         // Today's: a long press copies the link itself (`openPeerInfoContextMenu(.link(customLink: nil))`).
         return ProfileRowInteraction(tap: .perform(.shareUsername), menu: [menuItem(.copyGroupLink, .copyGroupLink)], iconAction: .showQrCode)

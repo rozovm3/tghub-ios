@@ -493,6 +493,7 @@ extension TGHubMessageHistoryContext {
         return self.postbox.transaction { transaction -> Void in
             if includingVersions && kinds.contains(.text) {
                 self.times.clear(transaction: transaction, peerIds: peerIds)
+                self.registration.clear(transaction: transaction, peerIds: peerIds)
             }
             let peers = peerIds ?? self.keptPeerIds(transaction)
             self.mediaCompletion?.cancel(where: { item in

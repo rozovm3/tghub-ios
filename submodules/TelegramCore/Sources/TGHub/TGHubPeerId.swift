@@ -43,11 +43,12 @@ private func tghubPhotoDatacenterId(_ peer: EnginePeer) -> Int? {
     return tghubDatacenterId(EngineMediaResource(representation.resource))
 }
 
-/// The profile's row: "ID • DC 2" over the ID. Without a photo, "ID" alone.
-public func tghubProfileIdRow(_ peer: EnginePeer, botApi: Bool) -> (label: String, text: String) {
+/// The profile's row: "ID • DC 2, Amsterdam" over the ID. Without a photo, "ID" alone.
+public func tghubProfileIdRow(_ peer: EnginePeer, botApi: Bool, strings: TGHubStrings) -> (label: String, text: String) {
     let text = tghubPeerIdText(tghubShownPeerId(peer), botApi: botApi)
     if let datacenterId = tghubPhotoDatacenterId(peer) {
-        return ("ID • DC \(datacenterId)", text)
+        let city = strings.datacenterCity(datacenterId).map { ", \($0)" } ?? ""
+        return ("ID • DC \(datacenterId)\(city)", text)
     }
     return ("ID", text)
 }

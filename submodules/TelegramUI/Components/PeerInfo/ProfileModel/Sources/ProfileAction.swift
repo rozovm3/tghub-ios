@@ -128,6 +128,8 @@ public enum ProfileAction: Equatable {
     case copyTopicLink
     /// TGHub: the row of "Show ID and DC", the ID as it is shown.
     case copyTGHubPeerId(String)
+    /// TGHub: its calendar.
+    case showTGHubRegistration(TGHubProfileRegistration)
     /// The bar's Edit on a topic: today's topic editor, modal (`PeerInfoScreen.swift:1735-1756`).
     case editTopic
     /// The topic's subtitle pill: the group's chat (today's `navigateToForum`).

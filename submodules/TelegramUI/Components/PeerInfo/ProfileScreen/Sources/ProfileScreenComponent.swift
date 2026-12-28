@@ -380,6 +380,12 @@ final class ProfileScreenComponent: Component {
                 icon = .gift
                 iconAccessibilityLabel = strings.Profile_SendGift
             }
+            var iconTint: ProfileInfoCardView.Tint?
+            if case .showTGHubRegistration? = interaction.iconAction, let image = tghubCalendarImage { // TGHub
+                icon = .image(image)
+                iconTint = .icon
+                iconAccessibilityLabel = TGHubStrings(languageCode: strings.baseLanguageCode).accountCreatedTitle
+            }
             var cardRow = ProfileInfoCardView.Row(
                 id: rowId,
                 label: label,
@@ -387,6 +393,7 @@ final class ProfileScreenComponent: Component {
                 value: valueText ?? NSAttributedString(string: value, attributes: ProfileInfoCardView.valueAttributes(color: colors.value)),
                 extra: extraText ?? extra.flatMap { NSAttributedString(string: $0, attributes: ProfileInfoCardView.labelAttributes(color: colors.extra)) },
                 icon: icon,
+                iconTint: iconTint,
                 collapse: collapse,
                 handleSpoilers: handleSpoilers,
                 hasTap: interaction.tap != .none,
@@ -1190,9 +1197,8 @@ final class ProfileScreenComponent: Component {
                 self.snapshot = nil
             }
             // TGHub: "Show ID and DC".
-            if let peer = component.data?.peer, TGHubInterface.current.peerIdFormat != .hidden {
-                let row = tghubProfileIdRow(peer, botApi: TGHubInterface.current.peerIdFormat == .botApi)
-                self.snapshot?.tghubPeerId = TGHubProfilePeerId(label: row.label, text: row.text)
+            if let peer = component.data?.peer {
+                self.snapshot?.tghubPeerId = tghubProfilePeerId(peer: peer, settings: (component.data?.cachedData as? CachedUserData)?.peerStatusSettings, context: component.context, presentationData: component.presentationData)
             }
             if self.avatarUpload?.mode == .custom {
                 self.snapshot?.editPhoto.isUploadingCustom = true

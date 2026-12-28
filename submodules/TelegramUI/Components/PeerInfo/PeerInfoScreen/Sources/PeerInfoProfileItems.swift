@@ -232,7 +232,7 @@ func infoItems(
             )
         }
         
-        if let peerIdItem = tghubPeerIdItem(peer: .user(user), presentationData: presentationData, interaction: interaction) {
+        if let peerIdItem = tghubPeerIdItem(peer: .user(user), settings: (data.cachedData as? CachedUserData)?.peerStatusSettings, context: context, presentationData: presentationData, interaction: interaction) {
             items[currentPeerInfoSection]!.append(peerIdItem)
         }
         
@@ -699,7 +699,7 @@ func infoItems(
                     }
                 )
             )
-            if let peerIdItem = tghubPeerIdItem(peer: .channel(channel), presentationData: presentationData, interaction: interaction) {
+            if let peerIdItem = tghubPeerIdItem(peer: .channel(channel), context: context, presentationData: presentationData, interaction: interaction) {
                 items[currentPeerInfoSection]!.append(peerIdItem)
             }
             if let _ = channel.addressName {
@@ -745,7 +745,7 @@ func infoItems(
                     )
                 )
             }
-            if let peerIdItem = tghubPeerIdItem(peer: .channel(channel), presentationData: presentationData, interaction: interaction) {
+            if let peerIdItem = tghubPeerIdItem(peer: .channel(channel), context: context, presentationData: presentationData, interaction: interaction) {
                 items[currentPeerInfoSection]!.append(peerIdItem)
             }
             if let cachedData = data.cachedData as? CachedChannelData {
@@ -910,7 +910,7 @@ func infoItems(
             }
         }
     } else if case let .legacyGroup(group) = data.peer {
-        if let peerIdItem = tghubPeerIdItem(peer: .legacyGroup(group), presentationData: presentationData, interaction: interaction) {
+        if let peerIdItem = tghubPeerIdItem(peer: .legacyGroup(group), context: context, presentationData: presentationData, interaction: interaction) {
             items[currentPeerInfoSection]!.append(peerIdItem)
         }
         if let cachedData = data.cachedData as? CachedGroupData {

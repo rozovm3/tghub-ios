@@ -653,19 +653,21 @@ public final class TGHubMessageHistoryContext {
     let readMarks: TGHubReadMarksContext
     /// When people read my messages and were there: it goes with what is saved of them.
     let times: TGHubTimesContext
+    let registration: TGHubRegistrationContext
 
     /// Now by Telegram's clock, as on Windows and Android: what is saved is dated by it, whatever the phone's shows.
     var serverTime: Int32 {
         return self.network.getApproximateRemoteTimestamp()
     }
 
-    init(postbox: Postbox, network: Network, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext, readMarks: TGHubReadMarksContext, times: TGHubTimesContext) {
+    init(postbox: Postbox, network: Network, accountPeerId: PeerId, chatExceptions: TGHubChatExceptionsContext, readMarks: TGHubReadMarksContext, times: TGHubTimesContext, registration: TGHubRegistrationContext) {
         self.postbox = postbox
         self.network = network
         self.accountPeerId = accountPeerId
         self.chatExceptions = chatExceptions
         self.readMarks = readMarks
         self.times = times
+        self.registration = registration
         self.pushedMessages = TGHubPushedMessages(peerId: accountPeerId, ignoresShortSentMessages: true)
         self.mediaCompletion = TGHubMediaCompletion(mediaBox: postbox.mediaBox, ended: { [weak self] item, isFinished in
             self?.mediaEnded(item, isFinished: isFinished)

@@ -75,6 +75,8 @@ enum TGHubSyncRow {
     static let seenTime = Data([0x17])
     /// The last moment up to which everything had come.
     static let timesContact = Data([0x18])
+    /// + person: when their account was created and the country of their number (TGHubRegistration.swift).
+    static let registration = Data([0x19])
 
     static func key(_ prefix: Data, _ value: TGHubSyncCodable) -> Data {
         return prefix + value.tghubSyncEncoded()

@@ -63,6 +63,8 @@ final class ProfileSharingHandler: ProfileActionHandler {
         case let .copyTGHubPeerId(text):
             UIPasteboard.general.string = text
             self.copyToast(self.environment.presentationData.strings.Conversation_TextCopied)
+        case let .showTGHubRegistration(registration):
+            self.environment.toast(tghubRegistrationToast(created: registration.created, country: registration.country))
         case .shareUsername:
             if let username = self.environment.userPeer?.addressName {
                 self.openUsername(username, isMainUsername: true)

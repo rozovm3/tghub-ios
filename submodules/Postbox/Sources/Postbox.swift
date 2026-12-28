@@ -275,6 +275,12 @@ public final class Transaction {
         return self.postbox?.tghubTimesObserver
     }
 
+    /// TGHub: who is told what is stored about people (TGHubCachedData.swift).
+    public var tghubCachedDataObserver: TGHubCachedDataObserver? {
+        assert(!self.disposed)
+        return self.postbox?.tghubCachedDataObserver
+    }
+
     /// TGHub: the rows TGHub Sync keeps in this database (TGHubSyncRows.swift).
     public var tghubSyncRows: TGHubSyncRows? {
         assert(!self.disposed)
@@ -748,7 +754,14 @@ public final class Transaction {
     
     public func updatePeerCachedData(peerIds: Set<PeerId>, update: (PeerId, CachedPeerData?) -> CachedPeerData?) {
         assert(!self.disposed)
-        self.postbox?.updatePeerCachedData(peerIds: peerIds, update: update)
+        self.postbox?.updatePeerCachedData(peerIds: peerIds, update: { peerId, current in
+            let updated = update(peerId, current)
+            // TGHub: see TGHubCachedData.swift.
+            if let updated, let observer = self.postbox?.tghubCachedDataObserver {
+                observer.tghubCachedDataUpdated(self, peerId: peerId, from: current, to: updated)
+            }
+            return updated
+        })
     }
     
     public func getPeerCachedData(peerId: PeerId) -> CachedPeerData? {
@@ -2166,6 +2179,8 @@ final class PostboxImpl {
     var tghubDeletionObserver: ((Transaction, [MessageId], [Int32]) -> Void)?
     // TGHub: see TGHubTimes.swift.
     weak var tghubTimesObserver: TGHubTimesObserver?
+    // TGHub: see TGHubCachedData.swift.
+    weak var tghubCachedDataObserver: TGHubCachedDataObserver?
     private var currentUpdatedChatListInclusions: [PeerId: PeerChatListInclusion] = [:]
     private var currentUnsentOperations: [IntermediateMessageHistoryUnsentOperation] = []
     private var currentUpdatedSynchronizeReadStateOperations: [PeerId: PeerReadStateSynchronizationOperation?] = [:]
@@ -6286,6 +6301,13 @@ public class Postbox {
     public func tghubSetTimesObserver(_ observer: TGHubTimesObserver?) {
         self.impl.with { impl in
             impl.tghubSetTimesObserver(observer)
+        }
+    }
+
+    /// TGHub: tells `observer`, which is not held, what is stored about people (TGHubCachedData.swift).
+    public func tghubSetCachedDataObserver(_ observer: TGHubCachedDataObserver) {
+        self.impl.with { impl in
+            impl.tghubCachedDataObserver = observer
         }
     }
 

@@ -1296,6 +1296,8 @@ public class Account {
     public private(set) var tghubMessageHistory: TGHubMessageHistoryContext!
     /// TGHub: when people read my messages and were there, where Telegram does not say it.
     public private(set) var tghubTimes: TGHubTimesContext!
+    /// TGHub: when people's accounts were created and the countries of their numbers, as far as Telegram has said it.
+    public private(set) var tghubRegistration: TGHubRegistrationContext!
     /// TGHub Sync (TGHub/Sync/TGHubSyncContext.swift); nil in the extensions.
     public private(set) var tghubSync: TGHubSyncContext?
     private var notificationAutolockReportManager: NotificationAutolockReportManager!
@@ -1379,7 +1381,8 @@ public class Account {
         let tghubChatExceptions = TGHubChatExceptionsContext(postbox: postbox)
         self.tghubGhostMode = TGHubGhostModeContext(postbox: postbox, network: network, accountPeerId: peerId, chatExceptions: tghubChatExceptions)
         self.tghubTimes = TGHubTimesContext(postbox: postbox, network: network, accountPeerId: peerId, chatExceptions: tghubChatExceptions)
-        self.tghubMessageHistory = TGHubMessageHistoryContext(postbox: postbox, network: network, accountPeerId: peerId, chatExceptions: tghubChatExceptions, readMarks: self.tghubGhostMode.readMarks, times: self.tghubTimes)
+        self.tghubRegistration = TGHubRegistrationContext(postbox: postbox, network: network, accountPeerId: peerId)
+        self.tghubMessageHistory = TGHubMessageHistoryContext(postbox: postbox, network: network, accountPeerId: peerId, chatExceptions: tghubChatExceptions, readMarks: self.tghubGhostMode.readMarks, times: self.tghubTimes, registration: self.tghubRegistration)
         
         self.peerInputActivityManager = PeerInputActivityManager()
         
@@ -1401,6 +1404,7 @@ public class Account {
         
         if !supplementary {
             self.tghubTimes.start(isUpdating: self.stateManager.isUpdating, activities: self.allPeerInputActivities())
+            self.tghubRegistration.start()
         }
 
         self.viewTracker = AccountViewTracker(account: self)

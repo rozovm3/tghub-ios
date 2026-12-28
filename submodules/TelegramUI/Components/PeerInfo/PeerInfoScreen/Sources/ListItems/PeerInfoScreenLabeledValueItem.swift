@@ -33,6 +33,8 @@ enum PeerInfoScreenLabeledValueLeftIcon {
 enum PeerInfoScreenLabeledValueIcon {
     case qrCode
     case premiumGift
+    /// TGHub: when the account was created; what VoiceOver says of it.
+    case tghubCalendar(String)
 }
 
 private struct TextLinkItemSource: Equatable {
@@ -597,6 +599,8 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
                 iconImage = UIImage(bundleImageName: "Settings/QrIcon")
             case .premiumGift:
                 iconImage = UIImage(bundleImageName: "Premium/Gift")
+            case .tghubCalendar:
+                iconImage = UIImage(bundleImageName: "Chat/Context Menu/Calendar")
             }
             self.iconNode.image = generateTintedImage(image: iconImage, color: presentationData.theme.list.itemAccentColor)
             self.iconNode.isHidden = false
@@ -606,6 +610,8 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
                 self.iconButtonNode.accessibilityLabel = presentationData.strings.InviteLink_QRCode_Share
             case .premiumGift:
                 self.iconButtonNode.accessibilityLabel = presentationData.strings.Profile_SendGift
+            case let .tghubCalendar(title):
+                self.iconButtonNode.accessibilityLabel = title
             }
             self.iconButtonNode.accessibilityTraits = .button
         } else {

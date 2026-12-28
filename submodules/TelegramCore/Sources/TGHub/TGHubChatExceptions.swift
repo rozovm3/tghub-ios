@@ -212,4 +212,26 @@ public final class TGHubChatExceptionsContext {
         }
         |> ignoreValues
     }
+
+    /// The same for several chats at once; `f` gets what is given here of a chat, and what it has now.
+    func update<T>(_ values: [PeerId: T], _ f: @escaping (T, TGHubChatException) -> TGHubChatException) -> Signal<Never, NoError> {
+        return self.postbox.transaction { transaction -> Void in
+            var changes: [(peerId: PeerId, from: TGHubChatException, to: TGHubChatException)] = []
+            transaction.updatePreferencesEntry(key: TGHubChatExceptionsKeys.account, { entry in
+                var exceptions = tghubChatExceptions(entry)
+                changes = []
+                for (peerId, value) in values.sorted(by: { $0.key < $1.key }) {
+                    let current = exceptions.exception(peerId)
+                    let updated = f(value, current)
+                    changes.append((peerId: peerId, from: current, to: updated))
+                    exceptions.set(peerId, updated)
+                }
+                return PreferencesEntry(exceptions)
+            })
+            for change in changes {
+                tghubSyncExceptionChanged(transaction: transaction, peerId: change.peerId, from: change.from, to: change.to)
+            }
+        }
+        |> ignoreValues
+    }
 }

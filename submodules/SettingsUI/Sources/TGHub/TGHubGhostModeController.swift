@@ -75,17 +75,20 @@ private final class TGHubGhostModeControllerArguments {
     let setGhostMode: (TGHubGhostModeOption?, Bool) -> Void
     let toggleOption: (TGHubGhostModeOption) -> Void
     let toggleExpanded: () -> Void
+    let openExceptions: () -> Void
 
-    init(update: @escaping (@escaping (TGHubGhostModeSettings) -> TGHubGhostModeSettings) -> Void, setGhostMode: @escaping (TGHubGhostModeOption?, Bool) -> Void, toggleOption: @escaping (TGHubGhostModeOption) -> Void, toggleExpanded: @escaping () -> Void) {
+    init(update: @escaping (@escaping (TGHubGhostModeSettings) -> TGHubGhostModeSettings) -> Void, setGhostMode: @escaping (TGHubGhostModeOption?, Bool) -> Void, toggleOption: @escaping (TGHubGhostModeOption) -> Void, toggleExpanded: @escaping () -> Void, openExceptions: @escaping () -> Void) {
         self.update = update
         self.setGhostMode = setGhostMode
         self.toggleOption = toggleOption
         self.toggleExpanded = toggleExpanded
+        self.openExceptions = openExceptions
     }
 }
 
 private enum TGHubGhostModeSection: Int32 {
     case ghostMode
+    case exceptions
     case readAfterAction
     case scheduled
     case sendWithoutSound
@@ -97,6 +100,7 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
     case header(String)
     case ghostMode(title: String, isOn: Bool, options: [(TGHubGhostModeOption, String, Bool)], isExpanded: Bool)
     case footer(String)
+    case exceptions(title: String, label: String)
     case readAfterAction(String, Bool)
     case readAfterActionFooter(String)
     case scheduled(String, Bool)
@@ -112,6 +116,8 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
         switch self {
         case .header, .ghostMode, .footer:
             return TGHubGhostModeSection.ghostMode.rawValue
+        case .exceptions:
+            return TGHubGhostModeSection.exceptions.rawValue
         case .readAfterAction, .readAfterActionFooter:
             return TGHubGhostModeSection.readAfterAction.rawValue
         case .scheduled, .scheduledFooter:
@@ -133,18 +139,20 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             return 1
         case .footer:
             return 2
-        case .readAfterAction:
+        case .exceptions:
             return 3
-        case .readAfterActionFooter:
+        case .readAfterAction:
             return 4
-        case .scheduled:
+        case .readAfterActionFooter:
             return 5
-        case .scheduledFooter:
+        case .scheduled:
             return 6
-        case .sendWithoutSoundHeader:
+        case .scheduledFooter:
             return 7
+        case .sendWithoutSoundHeader:
+            return 8
         case let .sendWithoutSound(value, _, _):
-            return 8 + value.rawValue
+            return 9 + value.rawValue
         case .suggestStories:
             return 20
         case .suggestStoriesFooter:
@@ -170,6 +178,11 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             return false
         case let .footer(text):
             if case .footer(text) = rhs {
+                return true
+            }
+            return false
+        case let .exceptions(title, label):
+            if case .exceptions(title, label) = rhs {
                 return true
             }
             return false
@@ -258,6 +271,10 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
             })
         case let .footer(text), let .readAfterActionFooter(text), let .scheduledFooter(text), let .suggestStoriesFooter(text), let .ghostInTitleFooter(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+        case let .exceptions(title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+                arguments.openExceptions()
+            })
         case let .readAfterAction(text, value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.update({ settings in
@@ -309,7 +326,7 @@ private enum TGHubGhostModeEntry: ItemListNodeEntry {
     }
 }
 
-private func tghubGhostModeEntries(strings: TGHubStrings, settings: TGHubGhostModeSettings, isTurningOff: Bool, isExpanded: Bool) -> [TGHubGhostModeEntry] {
+private func tghubGhostModeEntries(strings: TGHubStrings, settings: TGHubGhostModeSettings, exceptions: String, isTurningOff: Bool, isExpanded: Bool) -> [TGHubGhostModeEntry] {
     var entries: [TGHubGhostModeEntry] = []
     let options = TGHubGhostModeOption.allCases
     let enabledCount = options.filter({ settings.value($0) }).count
@@ -319,6 +336,7 @@ private func tghubGhostModeEntries(strings: TGHubStrings, settings: TGHubGhostMo
         return (option, title, settings.value(option))
     }, isExpanded: isExpanded))
     entries.append(.footer(strings.lockHint + "\n\n" + strings.ghostModeFooter))
+    entries.append(.exceptions(title: strings.chatExceptions, label: exceptions))
     entries.append(.readAfterAction(strings.readAfterAction, settings.readAfterAction))
     entries.append(.readAfterActionFooter(strings.readAfterActionFooter))
     entries.append(.scheduled(strings.useScheduledMessages, settings.useScheduledMessages))
@@ -340,6 +358,7 @@ public func tghubGhostModeController(context: AccountContext) -> ViewController 
     let isExpandedValue = Atomic<Bool>(value: false)
     // The switch has moved already while the user is asked where; if they cancel, it goes back.
     let isTurningOff = ValuePromise<Bool>(false, ignoreRepeated: true)
+    var pushControllerImpl: ((ViewController) -> Void)?
 
     let arguments = TGHubGhostModeControllerArguments(update: { f in
         let _ = ghostMode.updateSettings(f).start()
@@ -352,23 +371,30 @@ public func tghubGhostModeController(context: AccountContext) -> ViewController 
         tghubSetGhostMode(context: context, option: option, value: !ghostMode.current.value(option))
     }, toggleExpanded: {
         isExpanded.set(isExpandedValue.modify { !$0 })
+    }, openExceptions: {
+        pushControllerImpl?(tghubChatExceptionsController(context: context))
     })
 
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         ghostMode.settings(),
+        tghubChatExceptionsLabel(context: context),
         isTurningOff.get(),
         isExpanded.get()
     )
-    |> map { presentationData, settings, isTurningOff, isExpanded -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings, exceptions, isTurningOff, isExpanded -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
         presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(strings.ghostMode), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubGhostModeEntries(strings: strings, settings: settings, isTurningOff: isTurningOff, isExpanded: isExpanded), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubGhostModeEntries(strings: strings, settings: settings, exceptions: exceptions, isTurningOff: isTurningOff, isExpanded: isExpanded), style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
 
-    return ItemListController(context: context, state: signal)
+    let controller = ItemListController(context: context, state: signal)
+    pushControllerImpl = { [weak controller] c in
+        controller?.push(c)
+    }
+    return controller
 }

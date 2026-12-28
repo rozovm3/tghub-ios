@@ -54,13 +54,15 @@ private final class TGHubMessageHistoryControllerArguments {
     let chooseRetention: (TGHubChatKind) -> Void
     let openMedia: () -> Void
     let openStorageUsage: () -> Void
+    let openExceptions: () -> Void
 
-    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void, chooseRetention: @escaping (TGHubChatKind) -> Void, openMedia: @escaping () -> Void, openStorageUsage: @escaping () -> Void) {
+    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void, chooseRetention: @escaping (TGHubChatKind) -> Void, openMedia: @escaping () -> Void, openStorageUsage: @escaping () -> Void, openExceptions: @escaping () -> Void) {
         self.update = update
         self.toggleExpanded = toggleExpanded
         self.chooseRetention = chooseRetention
         self.openMedia = openMedia
         self.openStorageUsage = openStorageUsage
+        self.openExceptions = openExceptions
     }
 }
 
@@ -78,6 +80,7 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
     case bots(String, Bool)
     case formatting(String, Bool)
     case reactions(String, Bool)
+    case exceptions(title: String, label: String)
     case footer(String)
     case appearanceHeader(String)
     case useIcons(String, Bool)
@@ -93,7 +96,7 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
         switch self {
         case .deleted, .edits:
             return TGHubMessageHistorySection.saving.rawValue
-        case .media, .bots, .formatting, .reactions, .footer:
+        case .media, .bots, .formatting, .reactions, .exceptions, .footer:
             return TGHubMessageHistorySection.options.rawValue
         case .appearanceHeader, .useIcons, .deletedMark, .editedMark, .semiTransparent:
             return TGHubMessageHistorySection.appearance.rawValue
@@ -116,33 +119,35 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
             return 4
         case .reactions:
             return 5
-        case .footer:
+        case .exceptions:
             return 6
-        case .appearanceHeader:
+        case .footer:
             return 7
-        case .useIcons:
+        case .appearanceHeader:
             return 8
-        case .deletedMark:
+        case .useIcons:
             return 9
-        case .editedMark:
+        case .deletedMark:
             return 10
-        case .semiTransparent:
+        case .editedMark:
             return 11
-        case .storageHeader:
+        case .semiTransparent:
             return 12
+        case .storageHeader:
+            return 13
         case let .retention(kind, _, _):
             switch kind {
             case .privateChats:
-                return 13
-            case .groups:
                 return 14
-            case .channels:
+            case .groups:
                 return 15
+            case .channels:
+                return 16
             }
         case .retentionFooter:
-            return 16
-        case .storageUsage:
             return 17
+        case .storageUsage:
+            return 18
         }
     }
 
@@ -179,6 +184,11 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
             return false
         case let .reactions(text, value):
             if case .reactions(text, value) = rhs {
+                return true
+            }
+            return false
+        case let .exceptions(title, label):
+            if case .exceptions(title, label) = rhs {
                 return true
             }
             return false
@@ -317,6 +327,10 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
                     return settings
                 })
             })
+        case let .exceptions(title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+                arguments.openExceptions()
+            })
         case let .footer(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .appearanceHeader(text):
@@ -369,7 +383,7 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
     }
 }
 
-private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMessageHistorySettings, expanded: Set<TGHubExpandable>, isSynced: Bool) -> [TGHubMessageHistoryEntry] {
+private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMessageHistorySettings, exceptions: String, expanded: Set<TGHubExpandable>, isSynced: Bool) -> [TGHubMessageHistoryEntry] {
     let chatKinds: (Set<String>) -> [(String, String, Bool)] = { selected in
         return TGHubChatKind.allCases.map { ($0.rawValue, $0.title(strings), selected.contains($0.rawValue)) }
     }
@@ -380,6 +394,7 @@ private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMe
     entries.append(.bots(strings.saveInBots, settings.saveInBots))
     entries.append(.formatting(strings.saveFormatting, settings.saveFormatting))
     entries.append(.reactions(strings.saveReactions, settings.saveReactions))
+    entries.append(.exceptions(title: strings.chatExceptions, label: exceptions))
     entries.append(.footer(isSynced ? strings.messageHistorySyncFooter : strings.messageHistoryFooter))
     entries.append(.appearanceHeader(strings.appearance.uppercased()))
     entries.append(.useIcons(strings.useIcons, settings.useIcons))
@@ -445,6 +460,8 @@ public func tghubMessageHistoryController(context: AccountContext) -> ViewContro
         pushControllerImpl?(tghubMediaSavingController(context: context))
     }, openStorageUsage: {
         pushControllerImpl?(tghubMessageHistoryStorageController(context: context))
+    }, openExceptions: {
+        pushControllerImpl?(tghubChatExceptionsController(context: context))
     })
 
     let isSynced: Signal<Bool, NoError>
@@ -461,16 +478,17 @@ public func tghubMessageHistoryController(context: AccountContext) -> ViewContro
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         messageHistory.settings(),
+        tghubChatExceptionsLabel(context: context),
         expanded.get(),
         isSynced
     )
-    |> map { presentationData, settings, expanded, isSynced -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings, exceptions, expanded, isSynced -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
         presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(strings.messageHistory), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubMessageHistoryEntries(strings: strings, settings: settings, expanded: expanded, isSynced: isSynced), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: tghubMessageHistoryEntries(strings: strings, settings: settings, exceptions: exceptions, expanded: expanded, isSynced: isSynced), style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
 

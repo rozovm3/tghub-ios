@@ -51,8 +51,8 @@ final class TGHubSyncHost {
         var isOver = false
         /// The person's secret, if the Keychain has not taken it.
         var member: (name: String, secret: Data)?
-        /// The files of which a part could not be written, with their targets as far as they are known.
-        var lost: [(blob: Data, target: TGHubSyncTarget?)] = []
+        /// The files of which a part could not be written, with all that the server has them for.
+        var lost: [(blob: Data, targets: [TGHubSyncTarget])] = []
     }
 
     private final class Download {
@@ -148,8 +148,11 @@ final class TGHubSyncHost {
     private var nextDownloadId: Int64 = 1
     private var downloads: [TGHubSyncTarget: Download] = [:]
     private var earlyDownloads: [Int64: EarlyDownload] = [:]
-    /// Finished downloads nobody has waited for: their pieces by the files' numbers.
-    private var ready: [Int64: Data] = [:]
+    /// Finished downloads nobody has waited for, by the files' numbers. Under names of their own: the next message with the
+    /// same file may be loading it already.
+    private var ready: [Int64: TempBoxFile] = [:]
+    /// What the files of the downloads hold.
+    private var parts = TGHubSyncParts()
     /// The files on the screen of the open chat.
     private var shown = Set<Int64>()
     private var automaticDownloads: [LocalFileMediaResource] = []
@@ -650,11 +653,14 @@ final class TGHubSyncHost {
             download.subscriber.putError(.generic)
         }
         self.downloads = [:]
-        self.lostBlobs = []
+        self.parts = TGHubSyncParts()
         for download in self.earlyDownloads.values {
             download.subscriber.putError(.generic)
         }
         self.earlyDownloads = [:]
+        for file in self.ready.values {
+            TempBox.shared.dispose(file)
+        }
         self.ready = [:]
         self.automaticDownloads = []
         self.rescues = []
@@ -884,23 +890,21 @@ final class TGHubSyncHost {
         }
         // The pieces of a download are on the disk before the engine's rows say so.
         var lost = Set<Data>()
+        var incomplete = Set<Data>()
         for output in outputs {
             for event in output.events {
                 switch event {
                 case let .part(blob, offset, data):
-                    if offset != 0 && self.lostBlobs.contains(blob) {
-                        // Written after a piece that is missing, it would only look like the whole.
-                        lost.insert(blob)
-                    } else if TGHubSyncFiles.write(directory: self.directory, blob: blob, offset: offset, data: data) {
-                        self.lostBlobs.remove(blob)
-                        lost.remove(blob)
-                    } else {
-                        self.lostBlobs.insert(blob)
-                        lost.insert(blob)
+                    if self.parts.takes(blob, offset: offset) {
+                        let isWritten = TGHubSyncFiles.write(directory: self.directory, blob: blob, offset: offset, data: data)
+                        self.parts.note(blob, isWritten: isWritten)
+                        if !isWritten {
+                            lost.insert(blob)
+                        }
                     }
                 case let .downloaded(file):
-                    if self.lostBlobs.contains(file.blob) {
-                        lost.insert(file.blob)
+                    if !self.parts.isWhole(file.blob) {
+                        incomplete.insert(file.blob)
                     }
                 default:
                     break
@@ -1003,7 +1007,7 @@ final class TGHubSyncHost {
                             }
                         }
                     case let .downloaded(file):
-                        if lost.contains(file.blob) || waitingDownloads.contains(where: { $0.target == file.target && $0.blob == file.blob }) {
+                        if incomplete.contains(file.blob) || waitingDownloads.contains(where: { $0.target == file.target && $0.blob == file.blob }) {
                             break
                         }
                         if applier.file(file.target)?.blob == file.blob, let resource = applier.awaitedResource(file.target) {
@@ -1038,7 +1042,7 @@ final class TGHubSyncHost {
                 rows.remove(key)
             }
             for blob in lost {
-                applied.lost.append((blob: blob, target: waitingDownloads.first(where: { $0.blob == blob })?.target ?? applier.target(blob: blob)))
+                applied.lost.append((blob: blob, targets: applier.targets(blob: blob)))
             }
             for download in waitingDownloads where !applier.isAwaited(download.fileId) {
                 applied.ended.append((target: download.target, fileId: download.fileId, next: applier.awaitedResource(download.target)))
@@ -1194,13 +1198,17 @@ final class TGHubSyncHost {
             self.failJoining(ends)
             return
         }
-        for finished in applied.finished where FileManager.default.fileExists(atPath: TGHubSyncFiles.partPath(directory: self.directory, blob: finished.blob)) {
+        for finished in applied.finished where self.parts.isWhole(finished.blob) {
+            guard let file = self.takeFile(finished.blob) else {
+                continue
+            }
             // Through a download of its own (`download`): so whoever shows the file learns that it is here.
-            self.ready[finished.resource.fileId] = finished.blob
+            self.dropReady(finished.resource.fileId)
+            self.ready[finished.resource.fileId] = file
             self.startAutomaticDownload(finished.resource)
         }
-        for blob in applied.unwanted where !self.downloads.values.contains(where: { $0.file?.blob == blob }) {
-            TGHubSyncFiles.remove(directory: self.directory, blob: blob)
+        for blob in applied.unwanted {
+            self.removeParts(blob)
         }
         if let last = outputs.last {
             self.queued = last.queued
@@ -1227,19 +1235,18 @@ final class TGHubSyncHost {
     /// Downloads whose file has a hole, or that are for something else than what is shown by now. Before the events are
     /// told: one of them may say that such a download is complete.
     private func endDownloads(_ applied: Applied) {
-        for (blob, target) in applied.lost {
-            TGHubSyncFiles.remove(directory: self.directory, blob: blob)
-            guard let target else {
-                continue
-            }
-            let download = self.downloads[target]
-            if let download, download.file?.blob != blob {
-                // Another file is being loaded for it by now, which would end too.
-                continue
-            }
-            self.cancelDownload(target)
-            if let download {
+        for (blob, targets) in applied.lost {
+            // All that wait for this file: there is no room for the next one either.
+            let ended = self.downloads.filter { $0.value.file?.blob == blob }
+            for target in ended.keys {
                 self.downloads.removeValue(forKey: target)
+            }
+            self.removeParts(blob)
+            // If another file is being loaded for one of them by now, that would end too.
+            for target in Set(targets).union(ended.keys) where self.downloads[target] == nil {
+                self.cancelDownload(target)
+            }
+            for download in ended.values {
                 download.subscriber.putError(.generic)
             }
         }
@@ -1251,7 +1258,7 @@ final class TGHubSyncHost {
                 self.downloads.removeValue(forKey: target)
                 self.cancelDownload(target)
                 if let file = download.file {
-                    TGHubSyncFiles.remove(directory: self.directory, blob: file.blob)
+                    self.removeParts(file.blob)
                 }
                 download.subscriber.putError(.generic)
             }
@@ -1271,8 +1278,25 @@ final class TGHubSyncHost {
         }
     }
 
+    /// After the download of a message has ended. Several messages may have the same file, and what is there of it may be
+    /// what comes for another one. What still comes for the one that has ended is not written after a hole.
+    private func removeParts(_ blob: Data) {
+        if self.downloads.values.contains(where: { $0.file?.blob == blob }) {
+            return
+        }
+        TGHubSyncFiles.remove(directory: self.directory, blob: blob)
+        self.parts.note(blob, isWritten: false)
+    }
+
+    private func dropReady(_ fileId: Int64) {
+        if let file = self.ready.removeValue(forKey: fileId) {
+            TempBox.shared.dispose(file)
+        }
+    }
+
     /// Once its file has been removed, the MediaBox tells nobody how a download has ended.
     private func freeAutomaticDownload(_ fileId: Int64) {
+        self.dropReady(fileId)
         if let active = self.activeAutomaticDownloads.removeValue(forKey: fileId) {
             active.dispose()
             self.queue.justDispatch { [weak self] in
@@ -1476,15 +1500,24 @@ final class TGHubSyncHost {
             }
         case let .downloaded(file):
             if let download = self.downloads[file.target], download.file?.blob == file.blob {
-                self.downloads.removeValue(forKey: file.target)
-                self.deliver(file.blob, to: download.subscriber)
+                if self.parts.isWhole(file.blob) {
+                    self.downloads.removeValue(forKey: file.target)
+                    // Before the next message with the same file gets its first piece: no task has been started yet.
+                    self.deliver(self.takeFile(file.blob), to: download.subscriber)
+                } else if download.isAsked {
+                    // Its beginning went with a download that had ended before: once more, from the beginning.
+                    self.call(.download(file))
+                }
             }
-        case let .fileFailed(target, _):
-            self.uploads.removeValue(forKey: target)
-            if let download = self.downloads[target], download.isAsked {
+        case let .fileFailed(target, failure):
+            // It does not say of which file: of the one that was uploaded, or of the one that was coming.
+            if failure.mayBeOfUpload {
+                self.uploads.removeValue(forKey: target)
+            }
+            if failure.mayBeOfDownload, let download = self.downloads[target], download.isAsked {
                 self.downloads.removeValue(forKey: target)
                 if let file = download.file {
-                    TGHubSyncFiles.remove(directory: self.directory, blob: file.blob)
+                    self.removeParts(file.blob)
                 }
                 download.subscriber.putError(.generic)
             }
@@ -1681,8 +1714,6 @@ final class TGHubSyncHost {
 
     /// Uploads the engine was told of since the start and has not ended, and whether they take the place of another file.
     private var uploads: [TGHubSyncTarget: (content: Data, again: Bool)] = [:]
-    /// Files of which a piece could not be written. They are loaded from the beginning if they are asked for again.
-    private var lostBlobs = Set<Data>()
 
     private func prepareUpload(key: Data, target: TGHubSyncTarget, path: String, limit: Int64, again: Bool) {
         let generation = self.generation
@@ -2249,10 +2280,8 @@ final class TGHubSyncHost {
 
     private func automaticDownloadEnded(_ id: Int64) {
         self.activeAutomaticDownloads.removeValue(forKey: id)
-        if let blob = self.ready.removeValue(forKey: id) {
-            // The file was here already.
-            TGHubSyncFiles.remove(directory: self.directory, blob: blob)
-        }
+        // Still there if the file was here already.
+        self.dropReady(id)
         // Not at once: an error would otherwise go through all of them in this very call.
         self.queue.justDispatch { [weak self] in
             self?.startAutomaticDownloads()
@@ -2287,7 +2316,7 @@ final class TGHubSyncHost {
                 self.downloads.removeValue(forKey: item.key)
                 self.cancelDownload(item.key)
                 if let file = item.value.file {
-                    TGHubSyncFiles.remove(directory: self.directory, blob: file.blob)
+                    self.removeParts(file.blob)
                 }
                 self.freeAutomaticDownload(item.value.fileId)
             }
@@ -2295,8 +2324,8 @@ final class TGHubSyncHost {
     }
 
     private func lookUp(id: Int64, resource: LocalFileMediaResource, subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>, lookup: MetaDisposable) {
-        if let blob = self.ready.removeValue(forKey: resource.fileId) {
-            self.deliver(blob, to: subscriber)
+        if let ready = self.ready.removeValue(forKey: resource.fileId) {
+            self.deliver(ready, to: subscriber)
             return
         }
         if case .loading = self.phase {
@@ -2320,8 +2349,8 @@ final class TGHubSyncHost {
                 self.freeAutomaticDownload(resource.fileId)
                 return
             }
-            if let blob = self.ready.removeValue(forKey: resource.fileId) {
-                self.deliver(blob, to: subscriber)
+            if let ready = self.ready.removeValue(forKey: resource.fileId) {
+                self.deliver(ready, to: subscriber)
                 return
             }
             if case .loading = self.phase {
@@ -2352,18 +2381,62 @@ final class TGHubSyncHost {
         }))
     }
 
-    /// Hands a file that is here in full over to the MediaBox.
-    private func deliver(_ blob: Data, to subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>) {
+    /// Moves a file that is here in full away from where the next message with the same one will be loaded to.
+    private func takeFile(_ blob: Data) -> TempBoxFile? {
         let path = TGHubSyncFiles.partPath(directory: self.directory, blob: blob)
         let temporary = TempBox.shared.tempFile(fileName: "file")
         let _ = try? FileManager.default.removeItem(atPath: temporary.path)
         if (try? FileManager.default.moveItem(atPath: path, toPath: temporary.path)) != nil {
-            subscriber.putNext(.moveTempFile(file: temporary))
+            return temporary
+        }
+        TempBox.shared.dispose(temporary)
+        return nil
+    }
+
+    /// Hands a file that is here in full over to the MediaBox.
+    private func deliver(_ file: TempBoxFile?, to subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>) {
+        if let file {
+            subscriber.putNext(.moveTempFile(file: file))
             subscriber.putCompletion()
         } else {
-            TempBox.shared.dispose(temporary)
             subscriber.putError(.generic)
         }
+    }
+}
+
+/// Which of the files that are being loaded lack something: a piece could not be written, or what had come was removed. What
+/// follows would only make them look whole, until they come from the beginning again.
+struct TGHubSyncParts {
+    private var broken = Set<Data>()
+
+    /// Whether a piece is to be written.
+    func takes(_ blob: Data, offset: UInt64) -> Bool {
+        return offset == 0 || !self.broken.contains(blob)
+    }
+
+    /// After a piece that was to be written, and after the file was removed.
+    mutating func note(_ blob: Data, isWritten: Bool) {
+        if isWritten {
+            self.broken.remove(blob)
+        } else {
+            self.broken.insert(blob)
+        }
+    }
+
+    func isWhole(_ blob: Data) -> Bool {
+        return !self.broken.contains(blob)
+    }
+}
+
+extension TGHubSyncFileFailure {
+    /// Only what is uploaded is read from here.
+    var mayBeOfDownload: Bool {
+        return self != .unreadable
+    }
+
+    /// Only what is loaded can be gone from the server.
+    var mayBeOfUpload: Bool {
+        return self != .gone
     }
 }
 

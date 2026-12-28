@@ -2077,14 +2077,14 @@ struct TGHubSyncApplier {
         return self.remoteResource(self.media(target))
     }
 
-    /// The target whose file on the server this is.
-    func target(blob: Data) -> TGHubSyncTarget? {
-        for row in self.rows.rows(prefix: TGHubSyncRow.file) {
-            if let file = try? TGHubSyncFile.tghubSyncDecoded(row.value), file.blob == blob {
-                return file.target
+    /// The targets whose file on the server this is: messages with the same file share it.
+    func targets(blob: Data) -> [TGHubSyncTarget] {
+        return self.rows.rows(prefix: TGHubSyncRow.file).compactMap { row -> TGHubSyncTarget? in
+            guard let file = try? TGHubSyncFile.tghubSyncDecoded(row.value), file.blob == blob else {
+                return nil
             }
+            return file.target
         }
-        return nil
     }
 
     /// How much of what there is here, for the daily report.

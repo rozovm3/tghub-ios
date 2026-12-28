@@ -584,8 +584,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private let maxVisibleIncomingMessageIndex = ValuePromise<MessageIndex>(ignoreRepeated: true)
     let canReadHistory = Promise<Bool>()
     private var canReadHistoryValue: Bool = false
-    private var tghubMaxVisibleIndex: MessageIndex?
-    private var tghubReadingAtEndDisposable: Disposable?
+    private var tghubVisibleCopies = Set<EngineMessage.Id>()
+    private var tghubShownCopies = Set<EngineMessage.Id>()
+    private var tghubIsNewestMessageVisible = false
+    private var tghubHasReadAtEnd = false
     private var canReadHistoryDisposable: Disposable?
     
     var suspendReadingReactions: Bool = false {
@@ -1570,7 +1572,6 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.historyDisposable.dispose()
         self.readHistoryDisposable.dispose()
         self.interactiveReadActionDisposable?.dispose()
-        self.tghubReadingAtEndDisposable?.dispose()
         self.interactiveReadReactionsDisposable?.dispose()
         self.canReadHistoryDisposable?.dispose()
         self.loadedMessagesFromCachedDataDisposable?.dispose()
@@ -1637,9 +1638,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         
         self.interactiveReadActionDisposable?.dispose()
         self.interactiveReadActionDisposable = nil
-        self.tghubReadingAtEndDisposable?.dispose()
-        self.tghubReadingAtEndDisposable = nil
-        self.tghubMaxVisibleIndex = nil
+        self.tghubVisibleCopies = Set()
+        self.tghubShownCopies = Set()
+        self.tghubIsNewestMessageVisible = false
+        self.tghubHasReadAtEnd = false
         
         self.beginChatHistoryTransitions(resetScrolling: true, switchedToAnotherSource: false)
         self.beginReadHistoryManagement()
@@ -4475,8 +4477,26 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         if let maxMessage = chatHistoryMaxVisibleReadIndex(rows: rows, topInset: self.insets.top, lastMessageId: lastMessageId, isThread: self.chatLocation.threadId != nil) {
             self.updateMaxVisibleReadIncomingMessageIndex(maxMessage)
         }
-        // In a topic the kept copies of deleted messages count here, though not for Telegram's read.
-        self.tghubMaxVisibleIndex = chatHistoryMaxVisibleReadIndex(rows: rows, topInset: self.insets.top, lastMessageId: lastMessageId, isThread: false)
+        // TGHub: the kept copies of deleted messages on screen, down to the newest message that counts as seen. In a topic
+        // they count here, though not for Telegram's read.
+        var tghubVisibleCopies = Set<EngineMessage.Id>()
+        if let maxIndex = chatHistoryMaxVisibleReadIndex(rows: rows, topInset: self.insets.top, lastMessageId: lastMessageId, isThread: false) {
+            for row in rows {
+                for index in row.messages {
+                    if index.id.namespace == Namespaces.Message.TGHubDeleted && index <= maxIndex {
+                        tghubVisibleCopies.insert(index.id)
+                    }
+                }
+            }
+        }
+        self.tghubVisibleCopies = tghubVisibleCopies
+        if let historyView = (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView, let newestMessage = chatHistoryNewestMessageListIndex(in: historyView) {
+            self.tghubIsNewestMessageVisible = rows.contains(where: { row in
+                return row.messages.contains(where: { $0.id == newestMessage.id })
+            })
+        } else {
+            self.tghubIsNewestMessageVisible = true
+        }
         self.tghubMarkVisibleCopiesSeen()
     }
     
@@ -4507,31 +4527,40 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
     }
     
-    /// TGHub: the kept copies of deleted messages on screen, and those above, have been seen. At the end of the chat so is
-    /// every one, also those that come.
+    /// TGHub: the kept copies of deleted messages on screen have been seen. When the user comes to the end of the chat, so
+    /// has every one the list has or that is before it; not one that comes later, above what is on screen, while the chat
+    /// stays there, also in the background. An animated scroll to the end reports its offset when it begins: the end is
+    /// reached when the newest message is on screen.
     private func tghubMarkVisibleCopiesSeen() {
-        var location = self.tghubCopiesLocation
-        var isAtEnd = false
         // The history the list shows, not one that is still to come: after a tag was left the tagged messages for a moment.
-        if let originalView = (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView.originalView, originalView.tag == nil {
-            isAtEnd = location != nil && self.isScrollAtBottomPosition && !originalView.isLoading && originalView.laterId == nil && !originalView.holeLater
-        } else {
-            location = nil
-        }
-        if !isAtEnd {
-            self.tghubReadingAtEndDisposable?.dispose()
-            self.tghubReadingAtEndDisposable = nil
-        }
-        guard let location else {
+        guard let originalView = (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView.originalView, originalView.tag == nil else {
+            self.tghubHasReadAtEnd = false
             return
         }
+        // Not when only a gap in the history has opened there: the user has not moved.
+        if !self.isScrollAtBottomPosition {
+            self.tghubHasReadAtEnd = false
+        }
+        guard let location = self.tghubCopiesLocation else {
+            return
+        }
+        let isAtEnd = self.isScrollAtBottomPosition && self.tghubIsNewestMessageVisible && !originalView.isLoading && originalView.laterId == nil && !originalView.holeLater
         let readMarks = self.context.account.tghubGhostMode.readMarks
-        if isAtEnd && self.tghubReadingAtEndDisposable == nil {
-            self.tghubReadingAtEndDisposable = readMarks.beginReadingAtEnd(peerId: location.peerId, threadId: location.threadId)
+        if isAtEnd && !self.tghubHasReadAtEnd {
+            self.tghubHasReadAtEnd = true
+            var loaded = Set<EngineMessage.Id>()
+            for entry in originalView.entries {
+                if entry.message.id.namespace == Namespaces.Message.TGHubDeleted {
+                    loaded.insert(entry.message.id)
+                }
+            }
+            // One that waits for a copy whose row is still to come counts with it.
+            self.tghubShownCopies.formUnion(loaded)
+            let hasEarlier = originalView.earlierId != nil || originalView.holeEarlier
+            readMarks.markCopiesSeen(peerId: location.peerId, threadId: location.threadId, shown: .end(loaded: loaded, first: hasEarlier ? originalView.entries.first?.message.index : nil))
         }
-        if let index = self.tghubMaxVisibleIndex {
-            readMarks.markCopiesSeen(peerId: location.peerId, threadId: location.threadId, upTo: index)
-        }
+        self.tghubShownCopies.formUnion(self.tghubVisibleCopies)
+        readMarks.markCopiesSeen(peerId: location.peerId, threadId: location.threadId, shown: .rows(self.tghubShownCopies))
     }
     
     // Call right before the chat stops reading because it is leaving the screen (`canReadHistory` turning false, or the

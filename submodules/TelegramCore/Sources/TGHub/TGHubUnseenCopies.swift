@@ -44,16 +44,39 @@ struct TGHubUnseenCopy: Hashable {
     var position: Int32 {
         return self.peerId.namespace == Namespaces.Peer.SecretChat ? self.timestamp : self.id
     }
+}
 
-    /// Whether somebody who sees the message at `index` has this one above it, or sees this one.
-    func isAtOrBefore(_ index: MessageIndex) -> Bool {
-        if self.timestamp != index.timestamp {
-            return self.timestamp < index.timestamp
+/// What a chat or topic that is open tells of its kept copies.
+public enum TGHubShownCopies {
+    /// The rows of these are on the screen, or have been since the chat was opened.
+    case rows(Set<MessageId>)
+    /// The user has come to the end of the chat, and so past every message in it: the copies its list has (`loaded`), and
+    /// those before `first`, the oldest message the list has. `first` is nil where nothing is before it. Any other copy has
+    /// just been saved, and its row is still to come.
+    case end(loaded: Set<MessageId>, first: MessageIndex?)
+
+    func contains(_ copy: TGHubUnseenCopy) -> Bool {
+        switch self {
+        case let .rows(ids):
+            return ids.contains(copy.copyId)
+        case let .end(loaded, first):
+            if let first, copy.index < first {
+                return true
+            }
+            return loaded.contains(copy.copyId)
         }
-        if self.peerId.namespace != Namespaces.Peer.SecretChat && (index.id.namespace == Namespaces.Message.Cloud || index.id.namespace == Namespaces.Message.TGHubDeleted) {
-            return self.id <= index.id.id
+    }
+}
+
+/// The copies among these, all of one chat or topic, that count as seen now. A read mark takes with it all that is before
+/// it, so one that is shown waits for those before it that have not been. `counted`: those of them that count as unread.
+func tghubSeenCopies(_ copies: [TGHubUnseenCopy], counted: [TGHubUnseenCopy], shown: TGHubShownCopies) -> [TGHubUnseenCopy] {
+    let firstNotShown = counted.filter({ !shown.contains($0) }).map({ $0.position }).min()
+    return copies.filter { copy in
+        if let firstNotShown, copy.position >= firstNotShown {
+            return false
         }
-        return true
+        return shown.contains(copy)
     }
 }
 
@@ -272,46 +295,62 @@ func tghubForgetUnseenCopies(transaction: Transaction, key: TGHubReadMarkKey, up
     tghubForgetUnseenCopies(transaction: transaction, ids: seen.map { $0.copyId })
 }
 
-/// The copies of a chat or of one of its topics (up to `index`: of those above it) have been seen, or the user has cleared
-/// the chat. The read mark goes with them, so that Sync tells the other devices and nothing older counts later. Whether
-/// any of them counted as unread. The comments of a post are a part of their group: `threadId` of one reaches nothing.
+/// The copies of a chat or of one of its topics have been seen (with `shown`: those that `tghubSeenCopies` tells), or the
+/// user has cleared the chat. The read mark goes with them, so that Sync tells the other devices and nothing older counts
+/// later. Whether any of them counted as unread. The comments of a post are a part of their group: `threadId` of one
+/// reaches nothing.
 @discardableResult
-func tghubMarkCopiesSeen(transaction: Transaction, peerId: PeerId, threadId: Int64?, upTo index: MessageIndex? = nil) -> Bool {
+func tghubMarkCopiesSeen(transaction: Transaction, peerId: PeerId, threadId: Int64?, shown: TGHubShownCopies? = nil) -> Bool {
     var stored = tghubStoredUnseenCopies(transaction: transaction)
     if !stored.copies.contains(where: { $0.peerId == peerId }) {
         return false
     }
     let peer = transaction.getPeer(peerId)
-    var seen: [TGHubUnseenCopy] = []
-    var last: [TGHubReadMarkKey: Int32] = [:]
+    var keyed: [TGHubReadMarkKey: [TGHubUnseenCopy]] = [:]
+    // Counted nowhere (`tghubReadKey`).
+    var others: [TGHubUnseenCopy] = []
     for copy in stored.copies {
         if copy.peerId != peerId {
-            continue
-        }
-        if let index, !copy.isAtOrBefore(index) {
             continue
         }
         let key = peer.flatMap { tghubReadKey(transaction: transaction, peer: $0, threadId: copy.threadId) }
         if let threadId, key?.threadId != threadId {
             continue
         }
-        seen.append(copy)
         if let key {
+            keyed[key, default: []].append(copy)
+        } else {
+            others.append(copy)
+        }
+    }
+    let counted = tghubCountedCopies(transaction: transaction, copies: keyed.values.flatMap { $0 }, marks: tghubStoredReadMarks(transaction: transaction))
+    if let shown {
+        others = others.filter { shown.contains($0) }
+        for (key, copies) in keyed {
+            keyed[key] = tghubSeenCopies(copies, counted: counted[key] ?? [], shown: shown)
+        }
+    }
+    var seen = Set(others.map { $0.copyId })
+    var last: [TGHubReadMarkKey: Int32] = [:]
+    for (key, copies) in keyed {
+        for copy in copies {
+            seen.insert(copy.copyId)
             last[key] = max(last[key] ?? 0, copy.position)
         }
     }
     if seen.isEmpty {
         return false
     }
-    let counted = tghubCountedCopies(transaction: transaction, copies: seen, marks: tghubStoredReadMarks(transaction: transaction))
-    stored.remove(Set(seen.map { $0.copyId }))
+    stored.remove(seen)
     tghubStoreUnseenCopies(stored, transaction: transaction)
     for (key, position) in last {
         if let edge = tghubReadEdge(transaction: transaction, key: key), edge < position {
             tghubRecordReadMark(transaction: transaction, key: key, id: position)
         }
     }
-    return !counted.isEmpty
+    return counted.values.contains(where: { copies in
+        return copies.contains(where: { seen.contains($0.copyId) })
+    })
 }
 
 /// `tghubMarkCopiesSeen` for every chat of a chat list group (within a folder): "Read all".
@@ -334,9 +373,9 @@ func tghubMarkAllCopiesSeen(transaction: Transaction, groupId: PeerGroupId, filt
 }
 
 /// Copies just saved, or just learnt to be of deleted messages: those of incoming messages that nobody has seen count from
-/// now on. `isBeingRead`: the chat is open at its end, so they are on the screen. `seenElsewhere`: up to where another
+/// now on, also in a chat that is open: their rows are still to come into its list. `seenElsewhere`: up to where another
 /// device has seen it.
-func tghubAddUnseenCopies(transaction: Transaction, copyIds: [MessageId], isBeingRead: (TGHubReadMarkKey) -> Bool, seenElsewhere: (TGHubReadMarkKey) -> Int32?) {
+func tghubAddUnseenCopies(transaction: Transaction, copyIds: [MessageId], seenElsewhere: (TGHubReadMarkKey) -> Int32?) {
     var added: [TGHubUnseenCopy] = []
     let marks = tghubStoredReadMarks(transaction: transaction)
     for copyId in copyIds {
@@ -351,10 +390,6 @@ func tghubAddUnseenCopies(transaction: Transaction, copyIds: [MessageId], isBein
         }
         let copy = TGHubUnseenCopy(peerId: copyId.peerId, threadId: message.threadId, id: copyId.id, timestamp: message.timestamp)
         if copy.position <= max(edge, marks.marks[key] ?? 0, seenElsewhere(key) ?? 0) {
-            continue
-        }
-        if isBeingRead(key) {
-            tghubRecordReadMark(transaction: transaction, key: key, id: copy.position)
             continue
         }
         added.append(copy)

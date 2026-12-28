@@ -1275,6 +1275,13 @@ private struct TGHubHiddenReadInput: Equatable {
     let stored: TGHubReadMarks
 }
 
+/// The unseen copies that have been on the screen, among all that there are.
+private struct TGHubShownUnseenCopies: Equatable {
+    let key: TGHubReadMarkKey
+    let shown: Set<MessageId>
+    let unseen: TGHubUnseenCopies
+}
+
 /// The read marks of one account, what they hide, and the unseen copies of deleted messages
 /// (`TGHubGhostModeContext.readMarks`).
 public final class TGHubReadMarksContext {
@@ -1283,8 +1290,8 @@ public final class TGHubReadMarksContext {
     private let currentMarks = Atomic<TGHubReadMarks?>(value: nil)
     /// Nil until they have been read at the start.
     private let currentCopies = Atomic<TGHubUnseenCopies?>(value: nil)
-    /// The chats and topics open at their end, and how often.
-    private let beingRead = Atomic<[TGHubReadMarkKey: Int]>(value: [:])
+    /// What was last passed on of the copies that have been on the screen.
+    private let lastShownCopies = Atomic<TGHubShownUnseenCopies?>(value: nil)
     private let recountNumber = Atomic<Int>(value: 0)
     private let recountPromise = ValuePromise<Int>(0)
     private let currentHiddenReadValue = Atomic<TGHubHiddenReadState>(value: .empty)
@@ -1447,11 +1454,15 @@ public final class TGHubReadMarksContext {
 
     /// What a read of a chat up to `index` reaches on the server. The kept copy of a deleted message is only here: then it
     /// is the newest message before it that is still there. Nil if none is stored. Topics leave copies out themselves
-    /// (`chatHistoryMaxVisibleReadIndex`), secret chats go by date.
+    /// (`chatHistoryMaxVisibleReadIndex`). The copy's own date or id is no read of the chat: it would take the copies before
+    /// it along, seen or not (`tghubSeenCopies`).
     private func liveIndex(_ index: MessageIndex, threadId: Int64?, transaction: Transaction) -> MessageIndex? {
         let peerId = index.id.peerId
-        if index.id.namespace != Namespaces.Message.TGHubDeleted || peerId.namespace == Namespaces.Peer.SecretChat {
+        if index.id.namespace != Namespaces.Message.TGHubDeleted {
             return index
+        }
+        if peerId.namespace == Namespaces.Peer.SecretChat {
+            return transaction.tghubMessageBefore(index, threadId: nil, namespaces: [Namespaces.Message.SecretIncoming])
         }
         guard threadId == nil, let id = tghubCloudId(ofCopy: index.id), let live = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... id, limit: 1, fromUpperBound: true).first else {
             return nil
@@ -1463,11 +1474,7 @@ public final class TGHubReadMarksContext {
     /// the newest message before it that is still there, nil if none is stored. (Telegram has no read state for copies
     /// and would leave that message unread as long as there are newer ones.)
     func liveReadIndex(_ index: MessageIndex, transaction: Transaction) -> MessageIndex? {
-        let peerId = index.id.peerId
-        if peerId.namespace != Namespaces.Peer.SecretChat {
-            return self.liveIndex(index, threadId: nil, transaction: transaction)
-        }
-        return transaction.tghubMessageBefore(index, threadId: nil, namespaces: [Namespaces.Message.SecretIncoming])
+        return self.liveIndex(index, threadId: nil, transaction: transaction)
     }
 
     // MARK: - Unseen copies of deleted messages
@@ -1475,63 +1482,46 @@ public final class TGHubReadMarksContext {
     /// Copies just saved, or just learnt to be of deleted messages (`tghubAddUnseenCopies`).
     func addUnseenCopies(_ copyIds: [MessageId], transaction: Transaction, seenElsewhere: (TGHubReadMarkKey) -> Int32?) {
         let accountPeerId = self.accountPeerId
-        let beingRead = self.beingRead.with { $0 }
-        tghubAddUnseenCopies(transaction: transaction, copyIds: copyIds.filter { $0.peerId != accountPeerId }, isBeingRead: { key in
-            return beingRead[key] != nil || beingRead[TGHubReadMarkKey(peerId: key.peerId, threadId: nil)] != nil
-        }, seenElsewhere: seenElsewhere)
+        tghubAddUnseenCopies(transaction: transaction, copyIds: copyIds.filter { $0.peerId != accountPeerId }, seenElsewhere: seenElsewhere)
     }
 
-    /// The chat (`threadId`: the topic) shows the message at `index`, a copy or not: it and the copies above it have been
-    /// seen. Without `index` all of them. The comments of a post do not reach the copies of their group.
-    public func markCopiesSeen(peerId: PeerId, threadId: Int64?, upTo index: MessageIndex? = nil) {
-        let mayHaveSome = self.currentCopies.with { value -> Bool in
-            guard let value else {
-                return true
-            }
-            return value.copies.contains(where: { copy in
+    /// The chat (`threadId`: the topic) on the screen shows these copies, or has: they have been seen. It may tell so at
+    /// every step of a scroll. The comments of a post do not reach the copies of their group.
+    public func markCopiesSeen(peerId: PeerId, threadId: Int64?, shown: TGHubShownCopies) {
+        if case let .rows(ids) = shown, ids.isEmpty {
+            return
+        }
+        if let unseen = self.currentCopies.with({ $0 }) {
+            var ids = Set<MessageId>()
+            for copy in unseen.copies {
                 if copy.peerId != peerId {
-                    return false
+                    continue
                 }
                 // A message of no topic is one of "General".
                 if let threadId, (copy.threadId ?? 1) != threadId {
-                    return false
+                    continue
                 }
-                if let index {
-                    return copy.isAtOrBefore(index)
+                if shown.contains(copy) {
+                    ids.insert(copy.copyId)
                 }
-                return true
-            })
-        }
-        if !mayHaveSome {
-            return
-        }
-        let _ = self.postbox.transaction({ transaction -> Void in
-            let _ = tghubMarkCopiesSeen(transaction: transaction, peerId: peerId, threadId: threadId, upTo: index)
-        }).start()
-    }
-
-    /// The chat or topic is on the screen at its end until this is disposed: all copies in it are seen, and so are those
-    /// that come.
-    public func beginReadingAtEnd(peerId: PeerId, threadId: Int64?) -> Disposable {
-        let key = TGHubReadMarkKey(peerId: peerId, threadId: threadId)
-        let beingRead = self.beingRead
-        let _ = beingRead.modify { value in
-            var value = value
-            value[key] = (value[key] ?? 0) + 1
-            return value
-        }
-        self.markCopiesSeen(peerId: peerId, threadId: threadId)
-        return ActionDisposable {
-            let _ = beingRead.modify { value in
-                var value = value
-                if let count = value[key], count > 1 {
-                    value[key] = count - 1
-                } else {
-                    value.removeValue(forKey: key)
+            }
+            if ids.isEmpty {
+                return
+            }
+            switch shown {
+            case .rows:
+                // One that waits for another before it (`tghubSeenCopies`) goes on being shown.
+                let value = TGHubShownUnseenCopies(key: TGHubReadMarkKey(peerId: peerId, threadId: threadId), shown: ids, unseen: unseen)
+                if self.lastShownCopies.swap(value) == value {
+                    return
                 }
-                return value
+            case .end:
+                let _ = self.lastShownCopies.swap(nil)
             }
         }
+        let _ = self.postbox.transaction({ transaction -> Void in
+            let _ = tghubMarkCopiesSeen(transaction: transaction, peerId: peerId, threadId: threadId, shown: shown)
+        }).start()
     }
 
     /// "Mark as read" of a chat or topic: whether that was all of it, so that Telegram is told nothing. (Its own toggle

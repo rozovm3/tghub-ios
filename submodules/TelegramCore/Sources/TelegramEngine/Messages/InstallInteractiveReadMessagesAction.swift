@@ -15,6 +15,11 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                 if Namespaces.Message.allEphemeral.contains(id.namespace) {
                     continue
                 }
+                // TGHub: the kept copy of a deleted message is not on the server, and it has been seen only once its row
+                // has been on the screen (TGHubUnseenCopies.swift).
+                if id.namespace == Namespaces.Message.TGHubDeleted {
+                    continue
+                }
                 if threadId == nil || message.threadId == threadId {
                 } else {
                     continue

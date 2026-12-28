@@ -512,16 +512,33 @@ private final class TGHubSyncSelfTest {
         list.add((1 ... Int32(TGHubUnseenCopies.maxCount)).map { TGHubUnseenCopy(peerId: chat, threadId: nil, id: $0, timestamp: $0) })
         self.check("not too many copies", list.copies.count == TGHubUnseenCopies.maxCount && !list.copies.contains(second))
 
-        // What somebody has seen who sees another message.
-        let index: (PeerId, MessageId.Namespace, Int32, Int32) -> MessageIndex = { peerId, namespace, id, timestamp in
-            return MessageIndex(id: MessageId(peerId: peerId, namespace: namespace, id: id), timestamp: timestamp)
-        }
-        self.check("copy above", first.isAtOrBefore(index(chat, Namespaces.Message.Cloud, 12, 101)))
-        self.check("copy itself", first.isAtOrBefore(first.index))
-        self.check("copy below", !first.isAtOrBefore(index(chat, Namespaces.Message.Cloud, 9, 99)))
-        self.check("copy in the same second", first.isAtOrBefore(index(chat, Namespaces.Message.Cloud, 11, 100)) && !first.isAtOrBefore(index(chat, Namespaces.Message.Cloud, 9, 100)))
+        // Which count as seen in a chat that is open.
         let secretCopy = TGHubUnseenCopy(peerId: secret, threadId: nil, id: 500, timestamp: 100)
-        self.check("secret copy", secretCopy.position == 100 && first.position == 10 && secretCopy.isAtOrBefore(index(secret, Namespaces.Message.SecretIncoming, 3, 100)))
+        self.check("position of a copy", secretCopy.position == 100 && first.position == 10)
+        let copy: (Int32) -> TGHubUnseenCopy = { id in
+            return TGHubUnseenCopy(peerId: chat, threadId: nil, id: id, timestamp: id * 10)
+        }
+        let copyIds: ([Int32]) -> Set<MessageId> = { ids in
+            return Set(ids.map { MessageId(peerId: chat, namespace: Namespaces.Message.TGHubDeleted, id: $0) })
+        }
+        let seen: ([Int32], TGHubShownCopies) -> [Int32] = { ids, shown in
+            let copies = ids.map { copy($0) }
+            return tghubSeenCopies(copies, counted: copies, shown: shown).map { $0.id }
+        }
+        self.check("copy on the screen", seen([10], .rows(copyIds([10]))) == [10])
+        self.check("copy still to come into the list", seen([10], .rows(copyIds([]))).isEmpty && seen([10, 20], .rows(copyIds([10]))) == [10])
+        self.check("copy above the screen", seen([10, 20], .rows(copyIds([20]))).isEmpty)
+        self.check("copy above the screen comes on it", seen([10, 20], .rows(copyIds([10, 20]))) == [10, 20])
+        self.check("copies between those on the screen", seen([10, 20, 30, 40], .rows(copyIds([10, 20, 40]))) == [10, 20])
+        self.check("copy that does not count holds nothing back", tghubSeenCopies([copy(10), copy(20)], counted: [copy(20)], shown: .rows(copyIds([20]))) == [copy(20)])
+        self.check("end of a chat", seen([10, 20, 30], .end(loaded: copyIds([10, 20, 30]), first: nil)) == [10, 20, 30])
+        self.check("end of a chat with more before", seen([10, 20, 30], .end(loaded: copyIds([20, 30]), first: copy(20).index)) == [10, 20, 30])
+        self.check("end of a chat with a copy to come", seen([10, 20, 30], .end(loaded: copyIds([10, 20]), first: nil)) == [10, 20])
+        self.check("end of a chat with a copy to come above", seen([10, 20, 30], .end(loaded: copyIds([10, 30]), first: copy(10).index)) == [10])
+        self.check("end of a chat with two copies to come", seen([5, 10, 20, 30, 40], .end(loaded: copyIds([10, 30]), first: copy(10).index)) == [5, 10])
+        self.check("end of a chat that has no rows yet", seen([10, 20], .end(loaded: copyIds([]), first: nil)).isEmpty)
+        let sameSecond = TGHubUnseenCopy(peerId: secret, threadId: nil, id: 7, timestamp: 100)
+        self.check("secret copies of one second", tghubSeenCopies([secretCopy, sameSecond], counted: [secretCopy, sameSecond], shown: .rows(Set([secretCopy.copyId]))).isEmpty && tghubSeenCopies([secretCopy, sameSecond], counted: [secretCopy, sameSecond], shown: .rows(Set([secretCopy.copyId, sameSecond.copyId]))).count == 2)
 
         // The totals.
         let delta: (Int32, Bool, Int32) -> [Int32] = { count, isMarkedUnread, shown in

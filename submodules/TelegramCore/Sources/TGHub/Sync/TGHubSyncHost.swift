@@ -151,6 +151,12 @@ final class TGHubSyncHost {
     private var nextDownloadId: Int64 = 1
     private var downloads: [TGHubSyncTarget: Download] = [:]
     private var earlyDownloads: [Int64: EarlyDownload] = [:]
+    /// Downloads whose file is being looked for in the database.
+    private var lookups = Set<Int64>()
+    /// Downloads that were stopped while the engine was closed, which has remembered them.
+    private var stopped = Set<TGHubSyncTarget>()
+    /// Calls are being given up with their engine: what they were for is asked for again of the next one.
+    private var dropsCalls = false
     /// Finished downloads nobody has waited for, by the files' numbers. Under names of their own: the next message with the
     /// same file may be loading it already.
     private var ready: [Int64: TempBoxFile] = [:]
@@ -506,9 +512,18 @@ final class TGHubSyncHost {
         self.listen()
         self.applyUploads()
         self.applyWaiting()
+        let stopped = self.stopped
+        self.stopped = []
+        for target in stopped {
+            self.cancelDownload(target)
+        }
         // Of several messages with the same file, the engine has remembered only the one it was coming for. The last one asked
         // for goes first.
-        for download in self.downloads.values.sorted(by: { $0.id < $1.id }) {
+        let waiting = self.downloads.values.sorted(by: { $0.id < $1.id })
+        for download in waiting where self.isUnhurried(download.fileId) {
+            self.ask(download)
+        }
+        for download in waiting where !self.isUnhurried(download.fileId) {
             self.ask(download)
         }
         let early = self.earlyDownloads.sorted(by: { $0.key < $1.key })
@@ -556,7 +571,7 @@ final class TGHubSyncHost {
         let calls = self.calls
         self.calls = []
         for call in calls {
-            call.completion?(TGHubSyncEngineError.broken)
+            self.drop(call)
         }
         self.queued = 0
         self.isSynced = false
@@ -566,6 +581,12 @@ final class TGHubSyncHost {
             download.isAsked = false
         }
         self.generation += 1
+    }
+
+    private func drop(_ call: Call) {
+        self.dropsCalls = true
+        call.completion?(TGHubSyncEngineError.broken)
+        self.dropsCalls = false
     }
 
     /// Tells answers for a closed engine from those for the present one.
@@ -669,6 +690,8 @@ final class TGHubSyncHost {
             download.subscriber.putError(.generic)
         }
         self.earlyDownloads = [:]
+        self.lookups = []
+        self.stopped = []
         for file in self.ready.values {
             TempBox.shared.dispose(file)
         }
@@ -1025,9 +1048,6 @@ final class TGHubSyncHost {
                             }
                         }
                     case let .downloaded(file):
-                        if !incomplete.contains(file.blob) && applier.file(file.target)?.blob == file.blob {
-                            rows.remove(TGHubSyncRow.key(TGHubSyncRow.wanted, file.target))
-                        }
                         if incomplete.contains(file.blob) || waitingDownloads.contains(where: { $0.target == file.target && $0.blob == file.blob }) {
                             break
                         }
@@ -1063,7 +1083,12 @@ final class TGHubSyncHost {
                 rows.remove(key)
             }
             for blob in lost {
-                applied.lost.append((blob: blob, targets: applier.targets(blob: blob)))
+                let targets = applier.targets(blob: blob)
+                for target in targets + waitingDownloads.filter({ $0.blob == blob }).map({ $0.target }) {
+                    // The user sees that it has failed.
+                    rows.remove(TGHubSyncRow.key(TGHubSyncRow.wanted, target))
+                }
+                applied.lost.append((blob: blob, targets: targets))
             }
             for download in waitingDownloads where !applier.isAwaited(download.fileId) {
                 applied.ended.append((target: download.target, fileId: download.fileId, next: applier.awaitedResource(download.target)))
@@ -1129,7 +1154,7 @@ final class TGHubSyncHost {
             }
             guard self.generation == generation else {
                 // Closed meanwhile: whoever asked still gets an answer.
-                call.completion?(TGHubSyncEngineError.broken)
+                self.drop(call)
                 return
             }
             self.applied(applied, outputs: outputs, call: call, refusal: refusal)
@@ -1295,7 +1320,12 @@ final class TGHubSyncHost {
     /// then in vain is thrown away when it is here.
     private func cancelDownload(_ target: TGHubSyncTarget) {
         if self.uploads[target] == nil {
-            self.call(.cancel(target))
+            self.call(.cancel(target), completion: { [weak self] error in
+                if error != nil {
+                    // There is no engine now, and the next one goes on from what was saved.
+                    self?.stopped.insert(target)
+                }
+            })
         }
     }
 
@@ -1527,7 +1557,7 @@ final class TGHubSyncHost {
                     self.deliver(self.takeFile(file.blob), to: download.subscriber)
                 } else if download.isAsked {
                     // Its beginning went with a download that had ended before: once more, from the beginning.
-                    self.call(.download(file))
+                    self.ask(download)
                 }
             }
         case let .fileFailed(target, failure):
@@ -1843,6 +1873,8 @@ final class TGHubSyncHost {
                 return nil
             }
             tghubSyncEnqueue(applier.newSeenMarks(), transaction: transaction)
+            // Forgets what has come since.
+            let _ = applier.wantedFiles()
             guard wantsHeld, var meta = TGHubSyncMeta.read(applier.rows) else {
                 return nil
             }
@@ -2335,24 +2367,43 @@ final class TGHubSyncHost {
                 guard let self else {
                     return
                 }
-                if let early = self.earlyDownloads.removeValue(forKey: id) {
-                    self.freeAutomaticDownload(early.resource.fileId)
-                }
-                guard let item = self.downloads.first(where: { $0.value.id == id }) else {
+                let wasEarly = self.earlyDownloads.removeValue(forKey: id) != nil
+                let wasLookedUp = self.lookups.remove(id) != nil
+                let item = self.downloads.first(where: { $0.value.id == id })
+                guard wasEarly || wasLookedUp || item != nil else {
+                    // It has ended by itself.
                     return
                 }
-                let target = item.key
-                self.downloads.removeValue(forKey: target)
-                self.cancelDownload(target)
-                let _ = self.postbox.transaction({ transaction -> Void in
-                    transaction.tghubSyncRows?.remove(TGHubSyncRow.key(TGHubSyncRow.wanted, target))
-                }).start()
-                if let file = item.value.file {
-                    self.removeParts(file.blob)
+                if let item {
+                    self.downloads.removeValue(forKey: item.key)
+                    self.cancelDownload(item.key)
+                    if let file = item.value.file {
+                        self.removeParts(file.blob)
+                    }
                 }
-                self.freeAutomaticDownload(item.value.fileId)
+                self.forgetWanted(resource, isAsked: item != nil)
+                self.freeAutomaticDownload(resource.fileId)
             }
         }
+    }
+
+    /// After a download was stopped: by the user, or by the MediaBox because another file has taken the place of this one. Then
+    /// the resource belongs to nothing any more, and the file is still wanted.
+    private func forgetWanted(_ resource: LocalFileMediaResource, isAsked: Bool) {
+        let _ = (self.postbox.transaction { transaction -> TGHubSyncTarget? in
+            guard let rows = transaction.tghubSyncRows, let target = TGHubSyncApplier.target(of: resource, rows: rows) else {
+                return nil
+            }
+            rows.remove(TGHubSyncRow.key(TGHubSyncRow.wanted, target))
+            return target
+        }
+        |> deliverOn(self.queue)).start(next: { [weak self] target in
+            guard let self, let target, !isAsked, self.downloads[target] == nil else {
+                return
+            }
+            // The engine may be loading it since before its start.
+            self.cancelDownload(target)
+        })
     }
 
     private func lookUp(id: Int64, resource: LocalFileMediaResource, subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>, lookup: MetaDisposable) {
@@ -2366,6 +2417,7 @@ final class TGHubSyncHost {
             return
         }
         let history = self.history
+        self.lookups.insert(id)
         lookup.set((self.postbox.transaction { transaction -> TGHubSyncFile? in
             guard let applier = history.syncApplier(transaction: transaction), let target = TGHubSyncApplier.target(of: resource, rows: applier.rows) else {
                 return nil
@@ -2376,6 +2428,7 @@ final class TGHubSyncHost {
             guard let self else {
                 return
             }
+            self.lookups.remove(id)
             guard let file else {
                 // It belongs to nothing any more: the next one takes its turn.
                 self.freeAutomaticDownload(resource.fileId)
@@ -2407,14 +2460,14 @@ final class TGHubSyncHost {
         }))
     }
 
-    /// For one that is coming already this changes nothing.
+    /// For one that is coming already this changes nothing. Without an engine it waits for the next one (`begin`).
     private func ask(_ download: Download) {
-        guard let file = download.file else {
+        guard let file = download.file, self.engine != nil else {
             return
         }
         let id = download.id
         self.call(.download(file), completion: { [weak self] error in
-            guard let self, error != nil, let download = self.downloads[file.target], download.id == id else {
+            guard let self, error != nil, !self.dropsCalls, let download = self.downloads[file.target], download.id == id else {
                 return
             }
             self.downloads.removeValue(forKey: file.target)

@@ -58,7 +58,8 @@ private struct TGHubRegistrationSelfTest {
         self.check("read again", TGHubRegistration(row: both.row) == both && TGHubRegistration(row: country.row) == country)
         self.check("too short", TGHubRegistration(row: both.row.prefix(15)) == nil && TGHubRegistration(row: Data()) == nil)
         self.check("a month that is none", TGHubRegistration(row: TGHubRegistration(month: 202213, monthDate: self.now, country: "SG", countryDate: self.now).row) == TGHubRegistration(month: nil, monthDate: 0, country: "SG", countryDate: self.now))
-        self.check("nothing right", TGHubRegistration(row: tghubEncodeTimes([202200, 1, 0x3131, 1])) == nil)
+        self.check("times that are none", TGHubRegistration(row: tghubEncodeTimes([202202, Int32.min, 0x5347, -1])) == TGHubRegistration(month: 202202, monthDate: 0, country: "SG", countryDate: 0))
+        self.check("nothing right", TGHubRegistration(row: tghubEncodeTimes([202200, 1, 0x3131, 1])) == nil && TGHubRegistration(row: tghubEncodeTimes([1_000_001, 1, 0, 0])) == nil)
     }
 
     mutating func checkNews() {

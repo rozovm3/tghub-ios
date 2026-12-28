@@ -70,12 +70,12 @@ public struct TGHubRegistration: Equatable {
         guard let values = tghubDecodeTimes(row, count: 4) else {
             return nil
         }
-        let month = values[0] > 0 && (1 ... 12).contains(values[0] % 100) ? values[0] : nil
+        let month = (1 ... 999912).contains(values[0]) && (1 ... 12).contains(values[0] % 100) ? values[0] : nil
         let country = (1 ... 0xffff).contains(values[2]) ? TGHubRegistration.country(String(decoding: [UInt8(truncatingIfNeeded: values[2] >> 8), UInt8(truncatingIfNeeded: values[2])], as: UTF8.self)) : nil
         if month == nil && country == nil {
             return nil
         }
-        self.init(month: month, monthDate: values[1], country: country, countryDate: values[3])
+        self.init(month: month, monthDate: max(0, values[1]), country: country, countryDate: max(0, values[3]))
     }
 }
 
@@ -188,11 +188,24 @@ public final class TGHubRegistrationContext: TGHubCachedDataObserver {
         }
     }
 
-    /// Of these people, or of all.
+    /// Of these people, or of all. Also what Telegram's own settings of them still hold: they would bring it back though
+    /// Telegram has not said it again.
     func clear(transaction: Transaction, peerIds: [PeerId]?) {
         guard let rows = transaction.tghubSyncRows else {
             return
         }
+        let people = (peerIds ?? rows.rows(prefix: TGHubSyncRow.registration).compactMap({ TGHubSyncRow.number($0.key).map({ PeerId($0) }) })).filter({ $0.namespace == Namespaces.Peer.CloudUser })
+        for peerId in people {
+            guard let cachedData = transaction.getPeerCachedData(peerId: peerId) as? CachedUserData, var settings = cachedData.peerStatusSettings, settings.registrationDate != nil || settings.phoneCountry != nil else {
+                continue
+            }
+            settings.registrationDate = nil
+            settings.phoneCountry = nil
+            transaction.updatePeerCachedData(peerIds: [peerId], update: { _, _ in
+                return cachedData.withUpdatedPeerStatusSettings(settings)
+            })
+        }
+        // After that: what goes there is noted once more.
         if let peerIds {
             for peerId in peerIds {
                 rows.remove(TGHubSyncRow.key(TGHubSyncRow.registration, number: peerId.toInt64()))

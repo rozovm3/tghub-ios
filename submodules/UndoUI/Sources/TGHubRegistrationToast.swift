@@ -6,6 +6,6 @@ public func tghubRegistrationToast(created: String, country: String?) -> UndoOve
         // The title is shown as it is, the text is not: it is read as Markdown.
         return .info(title: created, text: country, timeout: nil, customUndoText: nil)
     }
-    let text = created.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")").replacingOccurrences(of: "**", with: "*\u{2060}*")
+    let text = created.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")").replacingOccurrences(of: "*", with: "*\u{2060}")
     return .info(title: nil, text: text, timeout: nil, customUndoText: nil)
 }

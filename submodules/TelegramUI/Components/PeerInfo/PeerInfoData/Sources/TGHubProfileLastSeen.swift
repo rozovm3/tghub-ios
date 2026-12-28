@@ -10,7 +10,7 @@ import PeerInfoPaneNode
 // Telegram's status, which a tap on it says together with how it is known.
 
 /// What a profile keeps free beside its status: its sides, the level and what may follow.
-private let statusSideWidth: CGFloat = 100.0
+private let statusSideWidth: CGFloat = 150.0
 private let statusFont = UIFont.systemFont(ofSize: 17.0)
 
 /// `status`: Telegram's; nil if there is none.

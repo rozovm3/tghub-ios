@@ -380,6 +380,10 @@ extension TGHubMessageHistoryContext {
             return
         }
         let now = self.serverTime
+        let privateDays = settings.retention(.privateChats).rawValue
+        if privateDays > 0 {
+            self.times.applyRetention(transaction: transaction, limit: now - privateDays * 24 * 60 * 60)
+        }
         var expired: [Message] = []
         var resourceIds: [MediaResourceId] = []
         var touched = Set<PeerId>()
@@ -487,6 +491,9 @@ extension TGHubMessageHistoryContext {
     /// `erasing` matters while TGHub Sync is on: whether the user's other devices lose it too.
     public func clear(peerIds: [EnginePeer.Id]?, kinds: Set<TGHubSavedKind>, includingVersions: Bool = true, erasing: TGHubSyncErasing = .thisDevice) -> Signal<Never, NoError> {
         return self.postbox.transaction { transaction -> Void in
+            if includingVersions && kinds.contains(.text) {
+                self.times.clear(transaction: transaction, peerIds: peerIds)
+            }
             let peers = peerIds ?? self.keptPeerIds(transaction)
             self.mediaCompletion?.cancel(where: { item in
                 if case .version = item.target, !includingVersions {

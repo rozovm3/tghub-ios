@@ -457,6 +457,7 @@ private final class PollResultsOptionContext {
                                     peerId = peerIdValue.peerId
                                     date = messagePeerVoteMultipleData.date
                                 }
+                                tghubNoteSeen(transaction: transaction, peerId: peerId, date: date, reason: .vote, chatId: messageId.peerId) // TGHub
                                 if let peer = transaction.getPeer(peerId) {
                                     resultPeers.append(.init(peer: RenderedPeer(peer: peer), date: date))
                                 }

@@ -145,6 +145,9 @@ func _internal_applyMaxReadIndexInteractively(transaction: Transaction, stateMan
 func applyOutgoingReadMaxIndex(transaction: Transaction, index: MessageIndex, beginCountdownAt timestamp: Int32) {
     let messageIds = transaction.applyOutgoingReadMaxIndex(index)
     if index.id.peerId.namespace == Namespaces.Peer.SecretChat {
+        if let secretChat = transaction.getPeer(index.id.peerId) as? TelegramSecretChat { // TGHub: they were there
+            tghubNoteSeen(transaction: transaction, peerId: secretChat.regularPeerId, date: timestamp, reason: .read, chatId: secretChat.id)
+        }
         for id in messageIds {
             applySecretOutgoingMessageReadActions(transaction: transaction, id: id, beginCountdownAt: timestamp)
         }

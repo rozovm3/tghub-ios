@@ -2291,6 +2291,14 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }), false), at: 0)
         }
         
+        // TGHub: the saved read time where Telegram is not asked.
+        if !canViewStats, let text = tghubReadTimeText(context: context, message: message, strings: chatPresentationInterfaceState.strings, dateTimeFormat: chatPresentationInterfaceState.dateTimeFormat) {
+            if !actions.isEmpty {
+                actions.insert(.separator, at: 0)
+            }
+            actions.insert(.custom(ChatReadReportContextItem(context: context, message: message, hasReadReports: false, info: .tghubRead(text), stats: MessageReadStats(reactionCount: 0, peers: [], readTimestamps: [:]), action: nil), false), at: 0)
+        }
+
         if let peer = message.peers[message.id.peerId], (canViewStats || reactionCount != 0) {
             var hasReadReports = false
             if let channel = peer as? TelegramChannel {
@@ -3438,6 +3446,8 @@ final class ChatReadReportContextItem: ContextMenuCustomItem {
         case sent
         /// Bubble mode off: who signed a post, since its header shows just the time.
         case author(String)
+        /// TGHub: when it was read, by the saved time.
+        case tghubRead(String)
     }
     
     fileprivate let context: AccountContext
@@ -3495,6 +3505,8 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
     private var customEmojiPacksDisposable: Disposable?
     private var customEmojiPacks: [StickerPackCollectionInfo] = []
     private var firstCustomEmojiReaction: TelegramMediaFile?
+    /// TGHub: shown if Telegram has no read time.
+    private let tghubReadText: String?
 
     init(presentationData: PresentationData, item: ChatReadReportContextItem, getController: @escaping () -> ContextControllerProtocol?, actionSelected: @escaping (ContextMenuActionResult) -> Void) {
         self.item = item
@@ -3502,6 +3514,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         self.getController = getController
         self.actionSelected = actionSelected
         self.currentStats = item.stats
+        self.tghubReadText = item.info == nil && item.message.id.peerId.namespace == Namespaces.Peer.CloudUser ? tghubReadTimeText(context: item.context, message: item.message, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat) : nil
 
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
 
@@ -3519,6 +3532,12 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         self.textNode.displaysAsynchronously = false
         self.textNode.attributedText = NSAttributedString(string: " ", font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
         self.textNode.maximumNumberOfLines = 1
+        // TGHub: an interval over several days.
+        if self.tghubReadText != nil {
+            self.textNode.maximumNumberOfLines = 2
+        } else if case .tghubRead = item.info {
+            self.textNode.maximumNumberOfLines = 2
+        }
         self.textNode.alpha = 0.0
 
         self.shimmerNode = ShimmerEffectNode()
@@ -3541,6 +3560,8 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
                 self.iconNode.image = generateScaledImage(image: generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Time"), color: presentationData.theme.contextMenu.primaryColor), size: CGSize(width: 20.0, height: 20.0), opaque: false)
             case .author:
                 self.iconNode.image = generateScaledImage(image: generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/User"), color: presentationData.theme.contextMenu.primaryColor), size: CGSize(width: 20.0, height: 20.0), opaque: false)
+            case .tghubRead:
+                self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/MenuReadIcon"), color: presentationData.theme.contextMenu.primaryColor)
             }
         } else if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {
             self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/MenuReadIcon"), color: presentationData.theme.contextMenu.primaryColor)
@@ -3580,7 +3601,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         
         var isBubblelessInfoRow = false
         switch item.info {
-        case .sent, .author:
+        case .sent, .author, .tghubRead:
             // The bubble-free info rows offer no reaction tips.
             isBubblelessInfoRow = true
         case .edited, nil:
@@ -3637,7 +3658,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
 
         if let currentStats = self.currentStats {
             if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {
-                self.buttonNode.isUserInteractionEnabled = item.action != nil && currentStats.peers.isEmpty
+                self.buttonNode.isUserInteractionEnabled = item.action != nil && currentStats.peers.isEmpty && self.tghubReadText == nil
             } else {
                 self.buttonNode.isUserInteractionEnabled = item.action != nil && (!currentStats.peers.isEmpty || reactionCount != 0)
             }
@@ -3716,12 +3737,14 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             return self.sentTimestampText(self.item.message.timestamp)
         case let .author(title):
             return title
+        case let .tghubRead(text):
+            return text
         }
     }
     
     func updateStats(stats: MessageReadStats, transition: ContainedViewLayoutTransition) {
         if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {
-            self.buttonNode.isUserInteractionEnabled = self.item.action != nil && stats.peers.isEmpty
+            self.buttonNode.isUserInteractionEnabled = self.item.action != nil && stats.peers.isEmpty && self.tghubReadText == nil
         } else {
             self.buttonNode.isUserInteractionEnabled = self.item.action != nil && (!stats.peers.isEmpty || stats.reactionCount != 0)
         }
@@ -3742,6 +3765,10 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
 
     func updateLayout(constrainedWidth: CGFloat, maximumWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
         return self.layoutRow(constrainedWidth: constrainedWidth, maximumWidth: maximumWidth, constrainedHeight: constrainedHeight)
+    }
+
+    private func tghubAttributed(_ text: String) -> NSAttributedString {
+        return NSAttributedString(string: text, font: Font.regular(floor(self.presentationData.listsFontSize.baseDisplaySize * 0.8)), textColor: self.presentationData.theme.contextMenu.primaryColor)
     }
 
     /// `maximumWidth`: how wide the menu may grow to show a row about the message itself whole (issue #268), or nil where
@@ -3777,7 +3804,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             reactionCount = currentStats.reactionCount
             
             if currentStats.peers.isEmpty {
-                if let infoText = self.infoText() {
+                if let infoText = self.infoText() ?? self.tghubReadText {
                     self.textNode.attributedText = NSAttributedString(string: infoText, font: Font.regular(floor(self.presentationData.listsFontSize.baseDisplaySize * 0.8)), textColor: self.presentationData.theme.contextMenu.primaryColor)
                 } else if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {
                     let text = NSAttributedString(string: self.presentationData.strings.Chat_ContextMenuReadDate_ReadAvailablePrefix, font: Font.regular(floor(self.presentationData.listsFontSize.baseDisplaySize * 0.8)), textColor: self.presentationData.theme.contextMenu.primaryColor)
@@ -3859,8 +3886,12 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         // menu fits on screen, to show its text whole; every other row, and text this width shows whole, keeps it.
         var rowWidth = calculatedWidth
         var textWidth = calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0
-        if self.item.info != nil, let maximumWidth {
-            let naturalTextWidth = self.textNode.updateLayout(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).width
+        if self.item.info != nil || self.tghubReadText != nil, let maximumWidth {
+            var naturalTextWidth = self.textNode.updateLayout(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).width
+            if let tghubReadText = self.tghubReadText {
+                // Its room is there before Telegram answers: the menu keeps its width then.
+                naturalTextWidth = max(naturalTextWidth, ceil(self.tghubAttributed(tghubReadText).size().width) + 1.0)
+            }
             let widths = chatReadReportInfoRowWidths(standardWidth: calculatedWidth, maximumWidth: maximumWidth, textOriginX: textOriginX, masterTextWidth: textWidth, naturalTextWidth: naturalTextWidth)
             rowWidth = widths.rowWidth
             textWidth = widths.textWidth
@@ -3905,13 +3936,20 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             }
         }
 
-        let combinedTextHeight = textSize.height
+        var combinedTextHeight = textSize.height
+        if let tghubReadText = self.tghubReadText {
+            // Two lines have their room before Telegram answers too.
+            let line = ceil(self.tghubAttributed(tghubReadText).size().height)
+            if ceil(self.tghubAttributed(tghubReadText).size().width) > textWidth {
+                combinedTextHeight = max(combinedTextHeight, line * 2.0)
+            }
+        }
         return (CGSize(width: rowWidth, height: verticalInset * 2.0 + combinedTextHeight), { size, transition in
             self.validLayout = (calculatedWidth: calculatedWidth, maximumWidth: maximumWidth, size: size)
             
             let positionTransition: ContainedViewLayoutTransition = animatePositions ? transition : .immediate
             
-            let verticalOrigin = floor((size.height - combinedTextHeight) / 2.0)
+            let verticalOrigin = floor((size.height - textSize.height) / 2.0)
             let textFrame = CGRect(origin: CGPoint(x: textOriginX, y: verticalOrigin), size: textSize)
             
             positionTransition.updateFrameAdditive(node: self.textNode, frame: textFrame)
@@ -4053,7 +4091,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         if self.item.action == nil {
             return false
         }
-        if self.item.info != nil {
+        if self.item.info != nil || self.tghubReadText != nil {
             return false
         }
         if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {

@@ -207,6 +207,8 @@ public struct ProfileSnapshot: Equatable {
     public var hasVerification: Bool = false
     /// The user hides their last seen from the account (`PeerInfoStatusData.isHiddenStatus`).
     public var isHiddenStatus: Bool = false
+    /// TGHub: a tap on the status says more (`PeerInfoStatusData.tghubNotice`).
+    public var tghubHasStatusNotice: Bool = false
     /// `CachedUserData.walletCard.balance`, in nano-TON.
     public var walletBalanceNano: Int64?
     /// `CachedUserData.isSuspiciousPeer`: the emoji status and the collectible look are not shown.

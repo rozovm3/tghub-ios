@@ -54,6 +54,7 @@ public func tghubBehaviorController(context: AccountContext) -> ViewController {
     let isExpandedValue = Atomic<Bool>(value: false)
 
     var pushControllerImpl: ((ViewController) -> Void)?
+    var presentControllerImpl: ((ViewController) -> Void)?
 
     let arguments = TGHubInterfaceArguments(choose: { choice in
         switch choice {
@@ -68,6 +69,10 @@ public func tghubBehaviorController(context: AccountContext) -> ViewController {
         }
     }, toggleMenuItems: {
         isExpanded.set(isExpandedValue.modify { !$0 })
+    }, clearTimes: {
+        tghubConfirmClearTimes(context: context, present: { c in
+            presentControllerImpl?(c)
+        })
     })
 
     let hasSeveralAccounts: Signal<Bool, NoError> = context.sharedContext.activeAccountContexts
@@ -76,14 +81,25 @@ public func tghubBehaviorController(context: AccountContext) -> ViewController {
     }
     |> distinctUntilChanged
 
+    // The records of every account, also while the switches are off.
+    let hasTimes: Signal<Bool, NoError> = context.sharedContext.activeAccountContexts
+    |> mapToSignal { _, accounts, _ -> Signal<Bool, NoError> in
+        return combineLatest(accounts.map { $0.1.account.tghubTimes.hasRecords() })
+        |> map { values -> Bool in
+            return values.contains(true)
+        }
+    }
+    |> distinctUntilChanged
+
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         TGHubInterface.settings(),
         isExpanded.get(),
         context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings]),
-        hasSeveralAccounts
+        hasSeveralAccounts,
+        hasTimes
     )
-    |> map { presentationData, settings, isExpanded, sharedData, hasSeveralAccounts -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings, isExpanded, sharedData, hasSeveralAccounts, hasTimes -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
         presentationData = presentationData.withUpdated(theme: presentationData.theme.withModalBlocksBackground())
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
@@ -110,6 +126,17 @@ public func tghubBehaviorController(context: AccountContext) -> ViewController {
         builder.add(.footer(strings.archiveFooter))
 
         builder.startSection()
+        builder.add(.header(strings.sectionTimes))
+        addToggle(strings.saveLastSeen, \.saveLastSeen)
+        addToggle(strings.saveReadDates, \.saveReadDates)
+        if hasTimes {
+            builder.add(.clearTimes(strings.clearTimes))
+        } else {
+            builder.skip()
+        }
+        builder.add(.footer(strings.timesFooter))
+
+        builder.startSection()
         builder.add(.header(strings.sectionVibration))
         addToggle(strings.inAppVibration, \.vibration)
 
@@ -134,7 +161,36 @@ public func tghubBehaviorController(context: AccountContext) -> ViewController {
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)
     }
+    presentControllerImpl = { [weak controller] c in
+        controller?.present(c, in: .window(.root))
+    }
     return controller
+}
+
+/// Deletes the saved read and last seen times of all accounts, after a question.
+private func tghubConfirmClearTimes(context: AccountContext, present: (ViewController) -> Void) {
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+    let actionSheet = ActionSheetController(presentationData: presentationData)
+    let dismissAction: () -> Void = { [weak actionSheet] in
+        actionSheet?.dismissAnimated()
+    }
+    actionSheet.setItemGroups([
+        ActionSheetItemGroup(items: [
+            ActionSheetTextItem(title: strings.clearTimesConfirm),
+            ActionSheetButtonItem(title: strings.clearTimes, color: .destructive, action: {
+                dismissAction()
+                let _ = (context.sharedContext.activeAccountContexts
+                |> take(1)).start(next: { _, accounts, _ in
+                    for (_, accountContext, _) in accounts {
+                        let _ = accountContext.account.tghubTimes.clear().start()
+                    }
+                })
+            })
+        ]),
+        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
+    ])
+    present(actionSheet)
 }
 
 // MARK: - The target language

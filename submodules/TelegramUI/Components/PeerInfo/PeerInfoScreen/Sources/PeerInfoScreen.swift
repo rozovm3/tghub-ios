@@ -2413,6 +2413,19 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 }
             }
             
+            self.headerNode.tghubDisplayStatusNotice = { [weak self] in
+                guard let self, let notice = self.data?.status?.tghubNotice else {
+                    return
+                }
+                let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+                self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: notice.title, text: notice.text, timeout: nil, customUndoText: notice.offersPremium && !isPremiumDisabled ? self.presentationData.strings.PeerInfo_HiddenStatusBadge : nil), elevatedLayout: false, animateInAsReplacement: false, action: { [weak self] action in
+                    if case .undo = action {
+                        self?.headerNode.displayStatusPremiumIntro?()
+                    }
+                    return false
+                }), in: .current)
+            }
+
             self.headerNode.displayStatusPremiumIntro = { [weak self] in
                 guard let self else {
                     return

@@ -63,7 +63,7 @@ extension ProfileSnapshot {
         // branch passes `status`), a bug not ported (spec §6.2).
         var hasHiddenCommunityPrefix = false
         if let linkedPeer = data.linkedCommunityData?.cachedData?.linkedPeers.first(where: { $0.peerId == user.id }), linkedPeer.visible == false, !statusText.isEmpty {
-            statusText = strings.PeerInfo_HiddenCommunityStatus(profileHiddenCommunityStatusText(statusText)).string
+            statusText = strings.PeerInfo_HiddenCommunityStatus(data.status?.tghubNotice != nil ? statusText : profileHiddenCommunityStatusText(statusText)).string
             hasHiddenCommunityPrefix = true
         }
 
@@ -240,6 +240,7 @@ extension ProfileSnapshot {
         }
         self.hasVerification = cachedUserData?.verification != nil
         self.isHiddenStatus = data.status?.isHiddenStatus ?? false
+        self.tghubHasStatusNotice = data.status?.tghubNotice != nil
         self.walletBalanceNano = cachedUserData?.walletCard?.balance
         self.isSuspiciousPeer = cachedUserData?.isSuspiciousPeer ?? false
         self.hasHiddenCommunityPrefix = hasHiddenCommunityPrefix

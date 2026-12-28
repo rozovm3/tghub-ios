@@ -27,6 +27,8 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
         switch action {
         case .openHiddenStatusIntro:
             self.openHiddenStatusIntro()
+        case .tghubOpenStatusNotice:
+            self.tghubOpenStatusNotice()
         case .openWallet:
             var sourceView: UIView?
             if case let .row(_, view) = source {
@@ -56,6 +58,21 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
             return
         }
         environment.push(environment.context.sharedContext.makePremiumPrivacyControllerController(context: environment.context, subject: .presence, peerId: peer.id))
+    }
+
+    /// TGHub: by what the last seen time is known, and what Telegram says; its "when?" is a button here.
+    private func tghubOpenStatusNotice() {
+        let environment = self.environment
+        guard let notice = environment.data?.status?.tghubNotice else {
+            return
+        }
+        let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: environment.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+        environment.toast(.info(title: notice.title, text: notice.text, timeout: nil, customUndoText: notice.offersPremium && !isPremiumDisabled ? environment.presentationData.strings.PeerInfo_HiddenStatusBadge : nil), action: { [weak self] action in
+            if case .undo = action {
+                self?.openHiddenStatusIntro()
+            }
+            return false
+        })
     }
 
     /// Balance: the user's wallet, animating in from the pill; its Send opens the wallet's send screen, as today's.

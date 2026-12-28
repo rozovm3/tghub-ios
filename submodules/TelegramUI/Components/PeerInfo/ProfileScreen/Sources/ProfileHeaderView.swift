@@ -192,6 +192,9 @@ final class ProfileHeaderView: UIView {
     var onBadgeTap: ((UIView) -> Void)?
     var onLevelTap: (() -> Void)?
     var onStatusBadgeTap: (() -> Void)?
+    /// TGHub: a tap on the status, while it has something to say (`TGHubStatusNotice`).
+    var tghubOnStatusTap: (() -> Void)?
+    private var tghubStatusTap: UITapGestureRecognizer?
     /// A forum topic's subtitle pill (slice 5d): the group's chat.
     var onStatusTap: (() -> Void)?
     /// Settings' "+phone • @username" line (Settings v2): a long press opens its copy menu, with the line's view (today's
@@ -333,6 +336,10 @@ final class ProfileHeaderView: UIView {
         if (result === self.avatarContainer || result === self.avatar.view || (self.topicIcon?.view.map { result.isDescendant(of: $0) } ?? false)) && self.avatarTakesTaps && self.onAvatarTap != nil {
             return self.avatarContainer
         }
+        // TGHub: as much of the band as a finger needs.
+        if self.tghubStatusTap != nil, self.isUserInteractionEnabled, !self.isHidden, self.alpha > 0.01, self.statusContainer.superview === self, self.statusContainer.alpha > 0.01, self.statusLabel.alpha > 0.01, result === self || result.isDescendant(of: self.statusContainer), self.statusContainer.bounds.insetBy(dx: 0.0, dy: -8.0).contains(self.convert(point, to: self.statusContainer)) {
+            return self.statusContainer
+        }
         // Settings' status line takes its long press while it shows (it fades as the name becomes the bar's title).
         if self.statusLongPress != nil, (result === self.statusContainer || result.isDescendant(of: self.statusContainer)), self.statusLabel.alpha > 0.01 {
             return self.statusContainer
@@ -349,6 +356,25 @@ final class ProfileHeaderView: UIView {
 
     @objc private func statusPillTapped() {
         self.onStatusTap?()
+    }
+
+    @objc private func tghubStatusTapped() {
+        self.tghubOnStatusTap?()
+    }
+
+    private func tghubUpdateStatusTap(isOn: Bool) {
+        if isOn, self.tghubStatusTap == nil {
+            let recognizer = UITapGestureRecognizer(target: self, action: #selector(self.tghubStatusTapped))
+            self.statusContainer.addGestureRecognizer(recognizer)
+            self.tghubStatusTap = recognizer
+            self.statusContainer.isUserInteractionEnabled = true
+            self.statusLabel.accessibilityTraits = .button
+        } else if !isOn, let recognizer = self.tghubStatusTap {
+            self.statusContainer.removeGestureRecognizer(recognizer)
+            self.tghubStatusTap = nil
+            self.statusContainer.isUserInteractionEnabled = self.statusLongPress != nil
+            self.statusLabel.accessibilityTraits = .staticText
+        }
     }
 
     @objc private func statusLongPressed(_ recognizer: UILongPressGestureRecognizer) {
@@ -771,6 +797,7 @@ final class ProfileHeaderView: UIView {
         self.statusLabel.alpha = 1.0
         self.statusColor = colors.status
         self.statusTextForFade = snapshot.statusText
+        self.tghubUpdateStatusTap(isOn: snapshot.tghubHasStatusNotice)
         self.updatePaneStatusText(animatedFrom: nil)
         transition.setBounds(view: self.statusLabel, bounds: CGRect(origin: CGPoint(), size: statusFrame.size))
         transition.setPosition(view: self.statusLabel, position: CGPoint(x: statusFrame.width / 2.0, y: statusFrame.height / 2.0))

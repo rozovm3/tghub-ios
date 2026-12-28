@@ -56,6 +56,8 @@ public struct TGHubInterfaceSettings: Equatable {
     public var hideArchive: Bool = false
     public var openArchiveOnPull: Bool = false
     public var disableUnarchiveSwipe: Bool = true
+    public var saveLastSeen: Bool = false
+    public var saveReadDates: Bool = false
     public var vibration: Bool = true
 
     public init() {
@@ -69,7 +71,7 @@ public struct TGHubInterfaceSettings: Equatable {
     fileprivate func looksDifferent(from other: TGHubInterfaceSettings) -> Bool {
         var lhs = self
         var rhs = other
-        let behaviorKeys: [WritableKeyPath<TGHubInterfaceSettings, Bool>] = [\.groupMessageMenu, \.vibration, \.openArchiveOnPull]
+        let behaviorKeys: [WritableKeyPath<TGHubInterfaceSettings, Bool>] = [\.groupMessageMenu, \.vibration, \.openArchiveOnPull, \.saveLastSeen, \.saveReadDates]
         for key in behaviorKeys {
             lhs[keyPath: key] = false
             rhs[keyPath: key] = false
@@ -97,6 +99,8 @@ private extension TGHubInterfaceSettings {
         ("hideArchive", \.hideArchive),
         ("openArchiveOnPull", \.openArchiveOnPull),
         ("disableUnarchiveSwipe", \.disableUnarchiveSwipe),
+        ("saveLastSeen", \.saveLastSeen),
+        ("saveReadDates", \.saveReadDates),
         ("inAppVibration", \.vibration)
     ]
 

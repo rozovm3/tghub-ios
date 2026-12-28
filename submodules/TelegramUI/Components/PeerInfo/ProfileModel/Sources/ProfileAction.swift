@@ -251,6 +251,8 @@ public enum ProfileAction: Equatable {
     case openPersonalChannel
     /// The header's "when?" pill: the last-seen Premium explainer.
     case openHiddenStatusIntro
+    /// TGHub: the status, when it is a saved last seen time: how that is known.
+    case tghubOpenStatusNotice
     /// The header's Balance pill: the user's wallet.
     case openWallet
     /// The location row: the map.

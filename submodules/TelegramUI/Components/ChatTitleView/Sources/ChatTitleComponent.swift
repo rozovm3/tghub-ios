@@ -601,6 +601,10 @@ public final class ChatTitleComponent: Component {
         private var isObservingAgentSettings = false
         private var agentModelName: String?
         private let agentSettingsDisposable = MetaDisposable()
+        /// TGHub: follows the saved last seen times (TGHubChatTitleLastSeen.swift).
+        private let tghubTimesDisposable = MetaDisposable()
+        private var tghubObservesTimes = false
+        private var tghubTimesChange: Int64?
         
         override init(frame: CGRect) {
             self.contentContainer = UIView()
@@ -632,6 +636,26 @@ public final class ChatTitleComponent: Component {
         
         deinit {
             self.agentSettingsDisposable.dispose()
+            self.tghubTimesDisposable.dispose()
+        }
+
+        private func tghubObserveTimes(context: AccountContext) {
+            if self.tghubObservesTimes {
+                return
+            }
+            self.tghubObservesTimes = true
+            self.tghubTimesDisposable.set((context.account.tghubTimes.changes()
+            |> deliverOnMainQueue).startStrict(next: { [weak self] change in
+                guard let self else {
+                    return
+                }
+                // What is known now is in the title that asks.
+                let isFirst = self.tghubTimesChange == nil
+                self.tghubTimesChange = change
+                if !isFirst {
+                    self.state?.updated(transition: .spring(duration: 0.4))
+                }
+            }))
         }
         
         private func observeAgentSettings(context: AccountContext) {
@@ -978,6 +1002,7 @@ public final class ChatTitleComponent: Component {
             
             let subtitleFont = Font.regular(12.0)
             var state: ChatTitleActivityNodeState = .none
+            var tghubFullLastSeen: String?
             switch component.networkState {
             case .waitingForNetwork, .connecting, .updating:
                 var infoText: String
@@ -1109,7 +1134,13 @@ public final class ChatTitleComponent: Component {
                                     } else {
                                         userPresence = TelegramUserPresence(status: .none, lastActivity: 0)
                                     }
-                                    let (string, activity) = stringAndActivityForUserPresence(strings: component.strings, dateTimeFormat: component.dateTimeFormat, presence: EnginePeer.Presence(userPresence), relativeTo: Int32(timestamp))
+                                    let (telegramString, activity) = stringAndActivityForUserPresence(strings: component.strings, dateTimeFormat: component.dateTimeFormat, presence: EnginePeer.Presence(userPresence), relativeTo: Int32(timestamp))
+                                    var string = telegramString
+                                    self.tghubObserveTimes(context: component.context)
+                                    if !activity, let lastSeen = tghubChatTitleLastSeen(context: component.context, user: user, presence: userPresence, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: subtitleFont, width: availableSize.width - containerSideInset * 2.0) {
+                                        string = lastSeen.short
+                                        tghubFullLastSeen = lastSeen.full
+                                    }
                                     let attributedString = NSAttributedString(string: string, font: subtitleFont, textColor: activity ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.inputControlColor)
                                     state = .info(attributedString, activity ? .online : .lastSeenTime)
                                 } else {
@@ -1192,7 +1223,7 @@ public final class ChatTitleComponent: Component {
                         break
                     }
                     
-                    self.accessibilityValue = state.string
+                    self.accessibilityValue = tghubFullLastSeen ?? state.string
                 }
             }
             

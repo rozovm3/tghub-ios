@@ -76,6 +76,8 @@ public struct PeerInfoStatusData: Equatable {
     public var isHiddenStatus: Bool
     public var hasHiddenCommunityPrefix: Bool
     public var key: PeerInfoPaneKey?
+    /// TGHub: what a tap on the status says.
+    public var tghubNotice: TGHubStatusNotice?
     
     public init(
         text: String,

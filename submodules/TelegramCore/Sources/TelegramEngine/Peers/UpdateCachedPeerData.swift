@@ -288,6 +288,9 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                             
                             switch fullUser {
                             case let .userFull(userFullData):
+                                if case let .photo(photo) = userFullData.profilePhoto { // TGHub: the person's own, not the one I set
+                                    tghubNoteSeen(transaction: transaction, peerId: peerId, date: photo.date, reason: .photo)
+                                }
                                 let userFullNotifySettings = userFullData.notifySettings
                                 updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
                                 transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: userFullNotifySettings)])

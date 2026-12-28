@@ -240,7 +240,7 @@ func _internal_getCurrentGroupCall(account: Account, reference: InternalGroupCal
                 
                 updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
                 
-                let parsedParticipants = participants.compactMap { GroupCallParticipantsContext.Participant($0, transaction: transaction) }
+                let parsedParticipants = participants.compactMap { GroupCallParticipantsContext.Participant($0, transaction: transaction, tghubChatId: peerId) }
                 return GroupCallSummary(
                     info: info,
                     topParticipants: parsedParticipants
@@ -3246,7 +3246,8 @@ func _internal_getVideoBroadcastPart(dataSource: AudioBroadcastDataSource, callI
 }
 
 extension GroupCallParticipantsContext.Participant {
-     init?(_ apiParticipant: Api.GroupCallParticipant, transaction: Transaction) {
+     /// `tghubChatId`: the group of the call. Without it nothing is noted of the person: it may be one not to save.
+     init?(_ apiParticipant: Api.GroupCallParticipant, transaction: Transaction, tghubChatId: PeerId? = nil) {
         switch apiParticipant {
             case let .groupCallParticipant(groupCallParticipantData):
                 let (flags, apiPeerId, date, activeDate, source, volume, about, raiseHandRating, video, presentation, paidStarsTotal) = (groupCallParticipantData.flags, groupCallParticipantData.peer, groupCallParticipantData.date, groupCallParticipantData.activeDate, groupCallParticipantData.source, groupCallParticipantData.volume, groupCallParticipantData.about, groupCallParticipantData.raiseHandRating, groupCallParticipantData.video, groupCallParticipantData.presentation, groupCallParticipantData.paidStarsTotal)
@@ -3254,6 +3255,9 @@ extension GroupCallParticipantsContext.Participant {
                 let ssrc = UInt32(bitPattern: source)
                 guard let peer = transaction.getPeer(peerId) else {
                     return nil
+                }
+                if let tghubChatId, (flags & (1 << 1)) == 0 { // TGHub: not one who has left
+                    tghubNoteSeen(transaction: transaction, peerId: peerId, date: date, reason: .videoChat, chatId: tghubChatId)
                 }
                 let muted = (flags & (1 << 0)) != 0
                 let mutedByYou = (flags & (1 << 9)) != 0

@@ -480,6 +480,8 @@ func updatePeerPresences(transaction: Transaction, accountPeerId: PeerId, peerPr
     // TGHub: the server's status for the user, kept for the own profile in Ghost Mode (TGHubOwnPresence.swift).
     tghubRecordOwnServerPresence(transaction: transaction, presence: parsedPresences[accountPeerId])
     parsedPresences.removeValue(forKey: accountPeerId)
+    // TGHub: the last time named before it is hidden (TGHubTimesContext.swift).
+    tghubNotePresences(transaction: transaction, presences: parsedPresences)
         
     transaction.updatePeerPresencesInternal(presences: parsedPresences, merge: { previous, updated in
         if let previous = previous as? TelegramUserPresence, let updated = updated as? TelegramUserPresence, previous.lastActivity != updated.lastActivity {
@@ -509,6 +511,8 @@ func updatePeerPresencesClean(transaction: Transaction, accountPeerId: PeerId, p
         tghubRecordOwnServerPresence(transaction: transaction, presence: parsedPresences[accountPeerId])
         parsedPresences.removeValue(forKey: accountPeerId)
     }
+    // TGHub: the last time named before it is hidden (TGHubTimesContext.swift).
+    tghubNotePresences(transaction: transaction, presences: parsedPresences)
     
     transaction.updatePeerPresencesInternal(presences: parsedPresences, merge: { previous, updated in
         if let previous = previous as? TelegramUserPresence, let updated = updated as? TelegramUserPresence, previous.lastActivity != updated.lastActivity {
@@ -523,6 +527,8 @@ func updatePeerPresenceLastActivities(transaction: Transaction, accountPeerId: P
     if activities[accountPeerId] != nil {
         activities.removeValue(forKey: accountPeerId)
     }
+    // TGHub: a packet that came live has its date here (TGHubTimesContext.swift).
+    tghubNoteActivities(transaction: transaction, activities: activities)
     for (peerId, timestamp) in activities {
         transaction.updatePeerPresenceInternal(peerId: peerId, update: { previous in
             if let previous = previous as? TelegramUserPresence, previous.lastActivity < timestamp {

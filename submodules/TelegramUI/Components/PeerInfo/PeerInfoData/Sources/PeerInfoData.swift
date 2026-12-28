@@ -403,7 +403,7 @@ private func peerInfoStatusWithHiddenCommunityPrefix(_ status: PeerInfoStatusDat
     var status = status
     let statusComponents = status.text.components(separatedBy: ", ")
     var statusText = status.text
-    if statusComponents.count > 1 {
+    if statusComponents.count > 1, status.tghubNotice == nil {
         statusText = statusComponents[0]
     }
     status.text = strings.PeerInfo_HiddenCommunityStatus(statusText).string
@@ -1246,6 +1246,7 @@ public func peerInfoScreenData(
             
             enum StatusInputData: Equatable {
                 case none
+                case tghubNoUser
                 case presence(TelegramUserPresence)
                 case bot(subscriberCount: Int32?)
                 case support
@@ -1256,6 +1257,8 @@ public func peerInfoScreenData(
                     var updateManager: QueueLocalObject<PeerPresenceStatusManager>? = nil
                 }
                 let manager = Atomic<Manager>(value: Manager())
+                let tghubUser = Atomic<TelegramUser?>(value: nil)
+                let tghubWidth = UIScreen.main.bounds.width
                 let notify: () -> Void = {
                     let data = manager.with { manager -> PeerInfoStatusData? in
                         if let presence = manager.currentValue {
@@ -1268,9 +1271,10 @@ public func peerInfoScreenData(
                             default:
                                 break
                             }
-                            return PeerInfoStatusData(text: text, isActivity: isActivity, isHiddenStatus: isHiddenStatus, key: nil)
+                            let status = PeerInfoStatusData(text: text, isActivity: isActivity, isHiddenStatus: isHiddenStatus, key: nil)
+                            return tghubStatusWithLastSeen(status, context: context, user: tghubUser.with { $0 }, presence: presence, strings: strings, dateTimeFormat: dateTimeFormat, width: tghubWidth)
                         } else {
-                            return nil
+                            return tghubStatusWithLastSeen(nil, context: context, user: tghubUser.with { $0 }, presence: nil, strings: strings, dateTimeFormat: dateTimeFormat, width: tghubWidth)
                         }
                     }
                     subscriber.putNext(data)
@@ -1288,11 +1292,12 @@ public func peerInfoScreenData(
                 }
                 // TGHub Ghost Mode: while "Don't send online status" is on, the own profile shows the status others see.
                 let tghubOwnStatus: Signal<TelegramUserPresence?, NoError> = userPeerId == context.account.peerId ? context.account.tghubGhostMode.ownStatusWhileNotSendingOnline() : .single(nil)
-                let disposable = (combineLatest(context.account.viewTracker.peerView(userPeerId, updateData: false), tghubOwnStatus)
+                let tghubInput: Signal<StatusInputData, NoError> = combineLatest(context.account.viewTracker.peerView(userPeerId, updateData: false), tghubOwnStatus)
                 |> map { view, tghubOwnStatus -> StatusInputData in
                     guard let user = view.peers[userPeerId] as? TelegramUser else {
-                        return .none
+                        return .tghubNoUser
                     }
+                    let _ = tghubUser.swap(user)
                     if user.id == context.account.peerId {
                         if let tghubOwnStatus {
                             return .presence(tghubOwnStatus)
@@ -1313,7 +1318,9 @@ public func peerInfoScreenData(
                     }
                     return .presence(presence)
                 }
-                |> distinctUntilChanged).start(next: { inputData in
+                |> distinctUntilChanged
+                // TGHub: again with every change of the saved times.
+                let disposable = combineLatest(tghubInput, context.account.tghubTimes.changes()).start(next: { inputData, _ in
                     switch inputData {
                     case let .bot(subscriberCount):
                         if let subscriberCount, subscriberCount > 0 {
@@ -1341,7 +1348,7 @@ public func peerInfoScreenData(
                                         })
                                     })
                                     // TGHub: officially nothing keeps the manager, and its timer never fires.
-                                    if TGHubInterface.current.relativeLastSeen {
+                                    if TGHubInterface.current.relativeLastSeen || TGHubInterface.current.saveLastSeen {
                                         manager.updateManager = updateManager
                                     }
                                 }

@@ -256,6 +256,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     
     var displayPremiumIntro: ((UIView, PeerEmojiStatus?, Signal<(TelegramMediaFile, LoadedStickerPack)?, NoError>, Bool) -> Void)?
     var displayStatusPremiumIntro: (() -> Void)?
+    /// TGHub: a tap on the status, while it has something to say (`TGHubStatusNotice`).
+    var tghubDisplayStatusNotice: (() -> Void)?
+    private var tghubHasStatusNotice = false
     var displayUniqueGiftInfo: ((UIView, String) -> Void)?
     var openUniqueGift: ((UIView, String) -> Void)?
     
@@ -489,6 +492,13 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         let phoneGestureRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.handlePhoneLongPress(_:)))
         self.subtitleNodeRawContainer.view.addGestureRecognizer(phoneGestureRecognizer)
+        self.subtitleNodeRawContainer.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tghubStatusTapped)))
+    }
+
+    @objc private func tghubStatusTapped() {
+        if self.tghubHasStatusNotice, self.buttonsContainerNode.alpha != 0.0 {
+            self.tghubDisplayStatusNotice?()
+        }
     }
     
     @objc private func handleUsernameLongPress(_ gestureRecognizer: UILongPressGestureRecognizer) {
@@ -498,7 +508,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     }
     
     @objc private func handlePhoneLongPress(_ gestureRecognizer: UILongPressGestureRecognizer) {
-        if gestureRecognizer.state == .began {
+        // TGHub: a status that says more on a tap takes nothing else.
+        if gestureRecognizer.state == .began, !self.tghubHasStatusNotice {
             self.displayCopyContextMenu?(self.subtitleNodeRawContainer, true, !self.isAvatarExpanded)
         }
     }
@@ -1705,6 +1716,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         let _ = panelSubtitleNodeLayout[TitleNodeStateRegular]!.size
         let usernameSize = usernameNodeLayout[TitleNodeStateRegular]!.size
         
+        self.tghubHasStatusNotice = statusData?.tghubNotice != nil
         if let statusData, statusData.isHiddenStatus, !self.isPremiumDisabled {
             let subtitleBadgeView: PeerInfoSubtitleBadgeView
             if let current = self.subtitleBadgeView {
@@ -1722,6 +1734,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             
             subtitleBadgeSize = subtitleBadgeView.update(title: presentationData.strings.PeerInfo_HiddenStatusBadge, fillColor: contentButtonBackgroundColor, foregroundColor: contentButtonForegroundColor)
         } else if let subtitleBadgeView = self.subtitleBadgeView {
+            self.subtitleBadgeView = nil // TGHub: it may come back
             subtitleBadgeView.removeFromSuperview()
         }
         
@@ -2982,7 +2995,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             return result
         }
         
-        if self.isSettings && self.buttonsContainerNode.alpha != 0.0 {
+        if (self.isSettings || (self.tghubHasStatusNotice && !(self.state?.isEditing ?? false))) && self.buttonsContainerNode.alpha != 0.0 {
             if self.subtitleNodeRawContainer.bounds.contains(self.view.convert(point, to: self.subtitleNodeRawContainer.view)) {
                 return self.subtitleNodeRawContainer.view
             }

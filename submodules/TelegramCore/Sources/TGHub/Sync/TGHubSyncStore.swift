@@ -63,6 +63,13 @@ enum TGHubSyncRow {
     /// + chat and topic: up to where another device has seen the kept copies (`TGHubSyncSeen`), whether or not Ghost Mode
     /// holds the reads back here.
     static let seenCopies = Data([0x15])
+    // Not Sync's, and never removed with it: "Save Read Time" and "Save Last Seen" (TGHubTimesContext.swift).
+    /// + person: when they read my messages.
+    static let readTime = Data([0x16])
+    /// + person: when they were certainly there.
+    static let seenTime = Data([0x17])
+    /// The last moment up to which everything had come.
+    static let timesContact = Data([0x18])
 
     static func key(_ prefix: Data, _ value: TGHubSyncCodable) -> Data {
         return prefix + value.tghubSyncEncoded()

@@ -1064,6 +1064,9 @@ final class ProfileScreenComponent: Component {
                 // A topic's subtitle pill: the group's chat (slice 5d).
                 self?.controller?.actionRouter.perform(.openTopicGroupChat)
             }
+            self.headerView.tghubOnStatusTap = { [weak self] in
+                self?.controller?.actionRouter.perform(.tghubOpenStatusNotice, source: .none)
+            }
             self.headerView.onStatusBadgeTap = { [weak self] in
                 self?.controller?.actionRouter.perform(.openHiddenStatusIntro, source: .none)
             }

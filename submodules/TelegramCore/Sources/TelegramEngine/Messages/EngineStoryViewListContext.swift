@@ -479,6 +479,7 @@ public final class EngineStoryViewListContext {
                                         let isBlockedFromStories = (flags & (1 << 1)) != 0
 
                                         let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId))
+                                        tghubNoteSeen(transaction: transaction, peerId: peerId, date: date, reason: .storyView) // TGHub
                                         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, cachedData in
                                             let previousData: CachedUserData
                                             if let current = cachedData as? CachedUserData {

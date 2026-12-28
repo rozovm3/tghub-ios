@@ -269,6 +269,12 @@ public final class Transaction {
         return result
     }
 
+    /// TGHub: who is told when people were there (TGHubTimes.swift).
+    public var tghubTimesObserver: TGHubTimesObserver? {
+        assert(!self.disposed)
+        return self.postbox?.tghubTimesObserver
+    }
+
     /// TGHub: the rows TGHub Sync keeps in this database (TGHubSyncRows.swift).
     public var tghubSyncRows: TGHubSyncRows? {
         assert(!self.disposed)
@@ -2158,6 +2164,8 @@ final class PostboxImpl {
     var tghubArrivedMessageIds: [MessageId] = []
     // TGHub: see TGHubUnstoredDeletions.swift.
     var tghubDeletionObserver: ((Transaction, [MessageId], [Int32]) -> Void)?
+    // TGHub: see TGHubTimes.swift.
+    weak var tghubTimesObserver: TGHubTimesObserver?
     private var currentUpdatedChatListInclusions: [PeerId: PeerChatListInclusion] = [:]
     private var currentUnsentOperations: [IntermediateMessageHistoryUnsentOperation] = []
     private var currentUpdatedSynchronizeReadStateOperations: [PeerId: PeerReadStateSynchronizationOperation?] = [:]
@@ -2783,6 +2791,7 @@ final class PostboxImpl {
     
     fileprivate func addMessages(transaction: Transaction, messages: [StoreMessage], location: AddMessagesLocation) -> [Int64: MessageId] {
         self.tghubCollectArrivedMessages(messages, location: location)
+        self.tghubTimesObserver?.tghubTimesReceived(messages, location: location)
         // R2 holes below each new message only: one already stored is where it was, its spaces as they were. Each
         // anchored chat's anchor is read before its batch is stored, so a first read's initial anchor (the seed's hook)
         // sees the store as it was and a first store above the history never takes itself as the anchor. The derived
@@ -3235,6 +3244,7 @@ final class PostboxImpl {
     }
     
     fileprivate func applyOutgoingReadMaxId(_ messageId: MessageId) {
+        self.tghubNoteOutgoingRead(messageId)
         self.messageHistoryTable.applyOutgoingReadMaxId(messageId, operationsByPeerId: &self.currentOperationsByPeerId, updatedPeerReadStateOperations: &self.currentUpdatedSynchronizeReadStateOperations)
     }
     
@@ -3339,6 +3349,7 @@ final class PostboxImpl {
     }
     
     fileprivate func setStoryItems(peerId: PeerId, items: [StoryItemsTableEntry]) {
+        self.tghubTimesObserver?.tghubTimesStories(peerId: peerId, items: items)
         self.storyItemsTable.replace(peerId: peerId, entries: items, topItemTable: self.storyTopItemsTable, events: &self.currentStoryItemsEvents, topItemEvents: &self.currentStoryTopItemEvents)
         for item in items {
             self.storyTable.set(id: StoryId(peerId: peerId, id: item.id), value: item.value, events: &self.currentStoryEvents)
@@ -4239,6 +4250,7 @@ final class PostboxImpl {
         let result = f(transaction)
         self.tghubFlushMessageChanges(transaction)
         self.tghubFlushArrivedMessages(transaction)
+        self.tghubTimesObserver?.tghubTimesFlush(transaction)
         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
         transaction.disposed = true
         self.valueBox.commit()
@@ -6266,6 +6278,14 @@ public class Postbox {
     public func tghubSetArrivedMessagesObserver(isWanted: ((StoreMessage, MessageId, AddMessagesLocation) -> Bool)?, _ f: ((Transaction, [MessageId]) -> Void)?) {
         self.impl.with { impl in
             impl.tghubSetArrivedMessagesObserver(isWanted: isWanted, f)
+        }
+    }
+
+    /// TGHub: tells `observer`, which is not held, when people were there, from within the transactions
+    /// (TGHubTimes.swift).
+    public func tghubSetTimesObserver(_ observer: TGHubTimesObserver?) {
+        self.impl.with { impl in
+            impl.tghubSetTimesObserver(observer)
         }
     }
 

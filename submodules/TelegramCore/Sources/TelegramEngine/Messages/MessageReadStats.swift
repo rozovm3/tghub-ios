@@ -79,6 +79,7 @@ func _internal_messageReadStats(account: Account, id: MessageId) -> Signal<Messa
                     var missingPeerIds: [PeerId] = []
 
                     let authorId = transaction.getMessage(id)?.author?.id
+                    let messageId = id
 
                     if let result = result {
                         for (id, timestamp) in result {
@@ -87,6 +88,7 @@ func _internal_messageReadStats(account: Account, id: MessageId) -> Signal<Messa
                             if peerId == account.peerId {
                                 continue
                             }
+                            tghubNoteSeen(transaction: transaction, peerId: peerId, date: timestamp, reason: .groupRead, chatId: messageId.peerId) // TGHub
                             if peerId == authorId {
                                 continue
                             }

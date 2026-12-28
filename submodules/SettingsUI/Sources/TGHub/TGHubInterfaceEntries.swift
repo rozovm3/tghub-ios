@@ -13,11 +13,13 @@ import TGHubInterface
 final class TGHubInterfaceArguments {
     let choose: (TGHubInterfaceEntry.Choice) -> Void
     let toggleMenuItems: () -> Void
+    let clearTimes: () -> Void
     let selectAppIcon: (PresentationAppIcon) -> Void
 
-    init(choose: @escaping (TGHubInterfaceEntry.Choice) -> Void, toggleMenuItems: @escaping () -> Void = {}, selectAppIcon: @escaping (PresentationAppIcon) -> Void = { _ in }) {
+    init(choose: @escaping (TGHubInterfaceEntry.Choice) -> Void, toggleMenuItems: @escaping () -> Void = {}, clearTimes: @escaping () -> Void = {}, selectAppIcon: @escaping (PresentationAppIcon) -> Void = { _ in }) {
         self.choose = choose
         self.toggleMenuItems = toggleMenuItems
+        self.clearTimes = clearTimes
         self.selectAppIcon = selectAppIcon
     }
 }
@@ -42,6 +44,7 @@ struct TGHubInterfaceEntry: ItemListNodeEntry {
         case footer(String)
         case toggle(title: String, text: String?, path: WritableKeyPath<TGHubInterfaceSettings, Bool>, value: Bool, isEnabled: Bool)
         case choice(title: String, label: String, choice: Choice)
+        case clearTimes(String)
         case menuItems(title: String, items: [MenuItem], isExpanded: Bool)
         case appIcon(theme: PresentationTheme, strings: PresentationStrings, icons: [PresentationAppIcon], current: String?)
     }
@@ -63,6 +66,8 @@ struct TGHubInterfaceEntry: ItemListNodeEntry {
             return lhsTitle == rhsTitle && lhsText == rhsText && lhsPath == rhsPath && lhsValue == rhsValue && lhsIsEnabled == rhsIsEnabled
         case let (.choice(lhsTitle, lhsLabel, lhsChoice), .choice(rhsTitle, rhsLabel, rhsChoice)):
             return lhsTitle == rhsTitle && lhsLabel == rhsLabel && lhsChoice == rhsChoice
+        case let (.clearTimes(lhsTitle), .clearTimes(rhsTitle)):
+            return lhsTitle == rhsTitle
         case let (.menuItems(lhsTitle, lhsItems, lhsIsExpanded), .menuItems(rhsTitle, rhsItems, rhsIsExpanded)):
             return lhsTitle == rhsTitle && lhsItems == rhsItems && lhsIsExpanded == rhsIsExpanded
         case let (.appIcon(lhsTheme, lhsStrings, lhsIcons, lhsCurrent), .appIcon(rhsTheme, rhsStrings, rhsIcons, rhsCurrent)):
@@ -92,6 +97,10 @@ struct TGHubInterfaceEntry: ItemListNodeEntry {
         case let .choice(title, label, choice):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
                 arguments.choose(choice)
+            })
+        case let .clearTimes(title):
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                arguments.clearTimes()
             })
         case let .menuItems(title, items, isExpanded):
             return ItemListExpandableSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: items.contains(where: { $0.isShown }), isExpanded: isExpanded, subItems: items.map { item in
@@ -130,6 +139,11 @@ struct TGHubInterfaceEntriesBuilder {
 
     mutating func startSection() {
         self.section += 1
+    }
+
+    /// The place of a row that comes and goes: the ones after it keep their numbers.
+    mutating func skip() {
+        self.nextId += 1
     }
 
     mutating func add(_ content: TGHubInterfaceEntry.Content) {

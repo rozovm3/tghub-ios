@@ -129,7 +129,8 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                     TelegramEngine.EngineData.Item.Peer.IsContact(id: peer.id),
                     TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: peer.id),
                     TelegramEngine.EngineData.Item.NotificationSettings.Global(),
-                    TelegramEngine.EngineData.Item.Messages.PeerReadCounters(id: peer.id)
+                    // TGHub: of the chat itself. `peer` of a secret chat is its user, whose own chat may be read when this is not.
+                    TelegramEngine.EngineData.Item.Messages.PeerReadCounters(id: peerId)
                 )
                 |> map { [weak chatListController] isContact, notificationSettings, globalNotificationSettings, readCounters -> [ContextMenuItem] in
                     if promoInfo != nil {
@@ -372,7 +373,8 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                         if !isCommunity {
                             if isUnread {
                                 items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_MarkAsRead, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
-                                    let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: nil).startStandalone()
+                                    // TGHub: what the item says, whatever has come or been read since.
+                                    let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: false).startStandalone()
                                     f(.default)
                                 })))
                             } else if !isForum {
@@ -382,7 +384,7 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                                 }
                                 if canMarkAsUnread {
                                     items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_MarkAsUnread, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsUnread"), color: theme.contextMenu.primaryColor) }, action: { _, f in
-                                        let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: nil).startStandalone()
+                                        let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: true).startStandalone()
                                         f(.default)
                                     })))
                                 }

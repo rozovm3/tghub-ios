@@ -1084,6 +1084,15 @@ private func forumThreadRevealOptions(strings: PresentationStrings, theme: Prese
     return options
 }
 
+/// TGHub Ghost Mode: whether the chat of the row only shows as read, and is unread for Telegram.
+private func tghubIsReadOnlyHere(item: ChatListItem, peerId: EnginePeer.Id) -> Bool {
+    let hiddenRead = item.context.account.tghubGhostMode.readMarks.currentHiddenRead
+    if case let .savedMessagesChats(parentPeerId) = item.chatListLocation {
+        return hiddenRead.isFullyHidden(peerId: parentPeerId, threadId: peerId.toInt64())
+    }
+    return hiddenRead.isFullyHidden(peerId: peerId)
+}
+
 private func leftRevealOptions(strings: PresentationStrings, theme: PresentationTheme, isUnread: Bool, isEditing: Bool, isPinned: Bool, isSavedMessages: Bool, location: ChatListControllerLocation, peer: EnginePeer, filterData: ChatListItemFilterData?) -> [ItemListRevealOption] {
     switch location {
     case let .chatList(groupId):
@@ -1708,6 +1717,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
     private var accessibilityActivityText: String?
     /// The custom actions are rebuilt only when this changes (option keys and names, open-app and "More" presence).
     private var accessibilityCustomActionsKey: [String]?
+    private var tghubSwipeReadsHidden = false
     
     override public var canBeSelected: Bool {
         if self.selectableControlNode != nil || self.item?.editing == true {
@@ -4318,6 +4328,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
 
             var peerRevealOptions: [ItemListRevealOption]
             var peerLeftRevealOptions: [ItemListRevealOption]
+            var tghubSwipeReadsHidden = false
             switch item.content {
                 case .loading:
                     peerRevealOptions = []
@@ -4354,15 +4365,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     if let enabledContextActions = item.enabledContextActions {
                         // TGHub Ghost Mode: a chat only shown as read is unread for Telegram, and the swipe reads it there.
                         // So it says "Read", never "Unread".
-                        var tghubSwipeReads = unreadCount.unread
-                        if !tghubSwipeReads, case let .chat(itemPeer) = contentPeer {
-                            let tghubHiddenRead = item.context.account.tghubGhostMode.readMarks.currentHiddenRead
-                            if case let .savedMessagesChats(parentPeerId) = item.chatListLocation {
-                                tghubSwipeReads = tghubHiddenRead.isFullyHidden(peerId: parentPeerId, threadId: itemPeer.peerId.toInt64())
-                            } else {
-                                tghubSwipeReads = tghubHiddenRead.isFullyHidden(peerId: itemPeer.peerId)
-                            }
+                        if !unreadCount.unread, case let .chat(itemPeer) = contentPeer {
+                            tghubSwipeReadsHidden = tghubIsReadOnlyHere(item: item, peerId: itemPeer.peerId)
                         }
+                        let tghubSwipeReads = unreadCount.unread || tghubSwipeReadsHidden
                         switch enabledContextActions {
                         case .auto:
                             if case .forum = item.chatListLocation {
@@ -6026,8 +6032,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     strongSelf.updateLayout(size: CGSize(width: layout.contentSize.width, height: itemHeight), leftInset: params.leftInset, rightInset: params.rightInset)
                     
                     if item.editing {
+                        strongSelf.tghubSwipeReadsHidden = false
                         strongSelf.setRevealOptions((left: [], right: []), enableAnimations: item.context.sharedContext.energyUsageSettings.fullTranslucency)
                     } else {
+                        strongSelf.tghubSwipeReadsHidden = tghubSwipeReadsHidden
                         strongSelf.setRevealOptions((left: peerLeftRevealOptions, right: peerRevealOptions), enableAnimations: item.context.sharedContext.energyUsageSettings.fullTranslucency)
                     }
                     if !strongSelf.customAnimationInProgress {
@@ -6352,6 +6360,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     self.revealOptionsInteractivelyClosed()
                 }
             case RevealOptionKey.toggleMarkedUnread.rawValue:
+                // TGHub: "Read", but it has been read for Telegram since, which changes nothing in the row: a toggle would
+                // mark the chat as unread.
+                if self.tghubSwipeReadsHidden && !tghubIsReadOnlyHere(item: item, peerId: index.messageIndex.id.peerId) {
+                    break
+                }
                 item.interaction.togglePeerMarkedUnread(index.messageIndex.id.peerId, animated)
                 close = false
             case RevealOptionKey.hide.rawValue:

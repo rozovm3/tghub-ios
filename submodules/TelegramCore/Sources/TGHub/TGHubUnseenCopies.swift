@@ -220,7 +220,12 @@ func tghubDropSeenCopies(transaction: Transaction) {
                 dropped.insert(copy.copyId)
                 continue
             }
-            guard let peer, let key = tghubReadKey(transaction: transaction, peer: peer, threadId: copy.threadId) else {
+            guard let peer else {
+                continue
+            }
+            guard let key = tghubReadKey(transaction: transaction, peer: peer, threadId: copy.threadId) else {
+                // Counted no more, and nothing the user looks at would take it out.
+                dropped.insert(copy.copyId)
                 continue
             }
             let border: Int32

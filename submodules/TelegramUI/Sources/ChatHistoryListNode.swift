@@ -4510,11 +4510,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     /// TGHub: the kept copies of deleted messages on screen, and those above, have been seen. At the end of the chat so is
     /// every one, also those that come.
     private func tghubMarkVisibleCopiesSeen() {
-        let location = self.tghubCopiesLocation
+        var location = self.tghubCopiesLocation
         var isAtEnd = false
-        // The history the list shows, not one that is still to come.
-        if location != nil, self.isScrollAtBottomPosition, let originalView = (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView.originalView {
-            isAtEnd = !originalView.isLoading && originalView.laterId == nil && !originalView.holeLater
+        // The history the list shows, not one that is still to come: after a tag was left the tagged messages for a moment.
+        if let originalView = (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView.originalView, originalView.tag == nil {
+            isAtEnd = location != nil && self.isScrollAtBottomPosition && !originalView.isLoading && originalView.laterId == nil && !originalView.holeLater
+        } else {
+            location = nil
         }
         if !isAtEnd {
             self.tghubReadingAtEndDisposable?.dispose()

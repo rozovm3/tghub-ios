@@ -964,8 +964,8 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
                 forumPeerIds.append(key.peerId)
             }
             let data = transaction.getMessageHistoryThreadInfo(peerId: key.peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self)
-            // Without a mark the read position: Telegram's count may still hold the messages these copies are of.
-            let mark = marks.marks[key] ?? data?.maxIncomingReadId ?? 0
+            // At least the read position: Telegram's count may still hold the messages these copies are of.
+            let mark = max(marks.marks[key] ?? 0, data?.maxIncomingReadId ?? 0)
             // Mentions and reactions are hidden by a mark alone.
             let heldMark = marks.marks[key] ?? 0
             let visibleUnreadCount = tghubThreadVisibleUnreadCount(transaction: transaction, peerId: key.peerId, threadId: threadId, mark: mark)

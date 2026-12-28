@@ -306,7 +306,9 @@ extension ChatListV2Screen {
                 context.engine.peers.getForumChannelPinnedTopics(id: parentPeerId)
             )
             |> map { threadData, pinnedThreadIds -> [ChatListSubChatAction] in
-                let isUnread = threadData.flatMap { $0.incomingUnreadCount != 0 || $0.isMarkedUnread } ?? false
+                // TGHub: also with only kept copies of deleted messages unread.
+                let tghubUnseenCount: Int32 = context.account.tghubGhostMode.readMarks.currentHiddenRead.unreadCount(peerId: parentPeerId, threadId: threadId, count: 0)
+                let isUnread = tghubUnseenCount != 0 || (threadData.flatMap { $0.incomingUnreadCount != 0 || $0.isMarkedUnread } ?? false)
                 return chatListSubChatActions(deletion: deletion, isAllThreadsRow: false, isPinned: pinnedThreadIds.contains(threadId), isUnread: isUnread)?.menu ?? []
             }
             strongSelf.openSubChatContextMenu(parentPeerId: parentPeerId, peerId: peer.id, messageId: messageId, actions: actions, node: node, gesture: gesture, location: location)

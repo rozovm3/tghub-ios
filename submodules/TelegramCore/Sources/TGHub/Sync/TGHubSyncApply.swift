@@ -1909,9 +1909,36 @@ struct TGHubSyncApplier {
         }
     }
 
+    /// What was seen in "All" of a bot with topics gets the marks of these topics, which the other devices understand. That of
+    /// "All" is always one of this device.
+    private func markTopicsOfAll() {
+        guard let held = tghubCurrentHeldReadMarks(transaction: self.transaction) else {
+            return
+        }
+        // All these marks have to find room together, or each would take the place of another at every turn.
+        var left = TGHubReadMarks.maxCount / 2
+        var found: [(key: TGHubReadMarkKey, id: Int32)] = []
+        for peerId in held.chatPeerIds where left > 0 && peerId.namespace == Namespaces.Peer.CloudUser && tghubSyncShares(peerId, accountPeerId: self.accountPeerId) {
+            guard let peer = self.transaction.getPeer(peerId), tghubIsBotWithTopics(peer) else {
+                continue
+            }
+            found.append(contentsOf: tghubTopicMarksOfAll(transaction: self.transaction, marks: held, peerId: peerId, limit: left))
+            left -= 100
+        }
+        if found.isEmpty {
+            return
+        }
+        self.updateReadMarks { marks in
+            for (key, id) in found {
+                marks.set(key, id: id)
+            }
+        }
+    }
+
     /// The marks set here since the last time, for the other devices: all where Ghost Mode holds the reads back, elsewhere
     /// those of kept copies, which Telegram does not pass on.
     func newSeenMarks() -> [TGHubSyncOutboxItem] {
+        self.markTopicsOfAll()
         let marks = tghubStoredReadMarks(transaction: self.transaction)
         let held = tghubCurrentHeldReadMarks(transaction: self.transaction)
         var result: [TGHubSyncOutboxItem] = []

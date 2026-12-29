@@ -530,6 +530,10 @@ private final class TGHubSyncSelfTest {
         self.check("topics seen in all", marks.mark(peerId: bot, threadId: 7) == 30 && marks.mark(peerId: bot, threadId: 8) == 20)
         self.check("other marks stay", marks.mark(peerId: bot, threadId: nil) == 20 && marks.mark(peerId: other, threadId: 9) == 5 && marks.keys.count == 4)
 
+        // "All" seen up to 20: a topic gets the mark of its own newest message up to there, if that is news.
+        self.check("topic mark of all", tghubTopicMarkOfAll(seen: 20, newest: 18, own: nil, read: 10) == 18 && tghubTopicMarkOfAll(seen: 20, newest: 20, own: 18, read: 10) == 20)
+        self.check("no topic mark of all", tghubTopicMarkOfAll(seen: 20, newest: 18, own: 18, read: 10) == nil && tghubTopicMarkOfAll(seen: 20, newest: 18, own: 19, read: 10) == nil && tghubTopicMarkOfAll(seen: 20, newest: 10, own: nil, read: 10) == nil && tghubTopicMarkOfAll(seen: 20, newest: 21, own: nil, read: 10) == nil)
+
         // Two topics unread, of five messages three seen in "All": one topic is left, and two messages.
         let tags = PeerSummaryCounterTags(rawValue: 0)
         let hidden = TGHubHiddenReadState(peers: [

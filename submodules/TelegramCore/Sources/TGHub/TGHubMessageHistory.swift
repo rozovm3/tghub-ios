@@ -570,6 +570,29 @@ func tghubIsSentSecretChatMessage(_ message: Message) -> Bool {
     return message.id.namespace == Namespaces.Message.Local && message.id.peerId.namespace == Namespaces.Peer.SecretChat && message.flags.intersection([.Unsent, .Failed, .Sending]).isEmpty
 }
 
+/// A secret chat message the history keeps when it is deleted: received, or my own that went out, no service message.
+private func tghubIsKeptSecretChatMessage(_ message: Message) -> Bool {
+    if !(message.id.namespace == Namespaces.Message.SecretIncoming && message.flags.contains(.Incoming)) && !tghubIsSentSecretChatMessage(message) {
+        return false
+    }
+    return !message.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent })
+}
+
+/// TGHub: whether a secret chat that the other side ends together with its history stays in the chat list, as an ended one:
+/// something of it is kept, now or since before. Asked before its history is cleared.
+func tghubKeepsEndedSecretChat(transaction: Transaction, peerId: PeerId) -> Bool {
+    let settings = tghubSavingSettings(transaction: transaction, peerId: peerId)
+    let savesDeleted = settings.saveDeleted && settings.deletedIn.contains(TGHubChatKind.privateChats.rawValue)
+    var result = false
+    transaction.withAllMessages(peerId: peerId, { message in
+        if message.id.namespace == Namespaces.Message.TGHubDeleted || (savesDeleted && tghubIsKeptSecretChatMessage(message)) {
+            result = true
+        }
+        return !result
+    })
+    return result
+}
+
 /// The saving settings as they apply to this chat, its exception included.
 private func tghubSavingSettings(transaction: Transaction, peerId: PeerId) -> TGHubMessageHistorySettings {
     let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
@@ -583,13 +606,8 @@ func tghubKeepsFilesOfDeletedMessage(transaction: Transaction, message: Message)
     if transaction.tghubIsIgnoringMessageChanges {
         return false
     }
-    if !(message.id.namespace == Namespaces.Message.SecretIncoming && message.flags.contains(.Incoming)) && !tghubIsSentSecretChatMessage(message) {
+    if !tghubIsKeptSecretChatMessage(message) {
         return false
-    }
-    for media in message.media {
-        if media is TelegramMediaAction || media is TelegramMediaExpiredContent {
-            return false
-        }
     }
     let settings = tghubSavingSettings(transaction: transaction, peerId: message.id.peerId)
     let kind = TGHubChatKind.privateChats.rawValue

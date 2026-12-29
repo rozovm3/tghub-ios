@@ -87,9 +87,14 @@ func updateSecretChat(encryptionProvider: EncryptionProvider, accountPeerId: Pee
                 
                 if isRemoved {
                     let peerId = currentPeer.id
+                    // TGHub: with something of it kept the chat stays where it is, as an ended one. One the user has deleted
+                    // is in no list any more, and stays so.
+                    let tghubKeepsChat = tghubKeepsEndedSecretChat(transaction: transaction, peerId: peerId)
                     _internal_clearHistory(transaction: transaction, mediaBox: mediaBox, peerId: peerId, threadId: nil, namespaces: .all)
-                    transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)
-                    transaction.removeOrderedItemListItem(collectionId: Namespaces.OrderedItemList.RecentlySearchedPeerIds, itemId: RecentPeerItemId(peerId).rawValue)
+                    if !tghubKeepsChat {
+                        transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)
+                        transaction.removeOrderedItemListItem(collectionId: Namespaces.OrderedItemList.RecentlySearchedPeerIds, itemId: RecentPeerItemId(peerId).rawValue)
+                    }
                 }
             } else {
                 Logger.shared.log("State", "got encryptedChatDiscarded, but peer doesn't exist")

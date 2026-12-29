@@ -111,6 +111,15 @@ enum TGHubSyncCommand {
         return try? reader.value(TGHubSyncSettingKey.self)
     }
 
+    /// The read mark an encoded `record` passes on; nil for any other command.
+    static func seen(_ command: Data) -> TGHubSyncSeen? {
+        let reader = TGHubSyncReader(command)
+        guard (try? reader.variant()) == 20, let merged = try? reader.value(TGHubSyncMerged.self), case let .seen(seen) = merged.body else {
+            return nil
+        }
+        return seen
+    }
+
     func encoded() -> Data {
         let writer = TGHubSyncWriter()
         switch self {

@@ -504,6 +504,16 @@ private final class TGHubSyncSelfTest {
         let withCopy = TGHubHiddenReadPeer(mark: 0, maxIncomingReadId: 0, serverCount: 4, hiddenCount: 1, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 3, copyCount: 1)
         self.check("never read topic with a copy", withCopy.apply(state(0, 4))?.count == 4 && withCopy.apply(state(20, 4))?.count == 4)
         self.checkBotTopics()
+
+        // A group that counts messages goes out when all its unread topics were seen.
+        let otherSeen = TGHubHiddenReadPeer(mark: 30, maxIncomingReadId: 10, serverCount: 2, hiddenCount: 2, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 0)
+        self.check("all topics seen", tghubAreTopicsSeen([seen, otherSeen], isComplete: true, count: 9))
+        self.check("one topic not seen", !tghubAreTopicsSeen([seen, nil], isComplete: true, count: 6) && !tghubAreTopicsSeen([seen, partlySeen], isComplete: true, count: 8))
+        self.check("no unread topic", !tghubAreTopicsSeen([], isComplete: true, count: 6))
+        self.check("topics that are not known", !tghubAreTopicsSeen([seen, otherSeen], isComplete: false, count: 7) && tghubAreTopicsSeen([seen, otherSeen], isComplete: false, count: 6))
+        // The unseen copy still counts, in its topic and in the group.
+        let seenWithCopy = TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 4, hiddenCount: 4, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 0, copyCount: 1)
+        self.check("all topics seen but a copy", tghubAreTopicsSeen([seenWithCopy, otherSeen], isComplete: true, count: 6) && TGHubHiddenReadPeer(mark: 30, maxIncomingReadId: 10, serverCount: 6, hiddenCount: 6, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, copyCount: 1).apply(state(10, 6))?.count == 1)
     }
 
     /// A bot with topics: what was seen in "All" was seen in its topics. Its row counts topics, "All" counts messages.

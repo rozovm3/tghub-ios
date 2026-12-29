@@ -169,7 +169,7 @@ func tghubReadKey(transaction: Transaction, peer: Peer, threadId: Int64?) -> TGH
 
 /// Up to where a chat or topic is read for Telegram: a message id, in a secret chat a date. Nil where Telegram has nothing
 /// of it here: then nothing in it is unseen.
-private func tghubReadEdge(transaction: Transaction, key: TGHubReadMarkKey) -> Int32? {
+func tghubReadEdge(transaction: Transaction, key: TGHubReadMarkKey) -> Int32? {
     if let threadId = key.threadId {
         return transaction.getMessageHistoryThreadInfo(peerId: key.peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self)?.maxIncomingReadId
     }

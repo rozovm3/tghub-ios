@@ -944,6 +944,37 @@ private func tghubIsThreadBasedPeer(transaction: Transaction, seedConfiguration:
     return true
 }
 
+/// Whether all unread topics of a group that counts messages (its topics are tabs, or it is shown as one chat) have been seen:
+/// then nothing of its `count` shows. `topics`: what is hidden of each unread one. The list of topics may not have been
+/// loaded to its end (`isComplete`), and one that is not known may be unread: then the seen ones have to make up the count.
+func tghubAreTopicsSeen(_ topics: [TGHubHiddenReadPeer?], isComplete: Bool, count: Int32) -> Bool {
+    var hiddenCount: Int64 = 0
+    for topic in topics {
+        guard let topic, topic.serverCount > 0, topic.hiddenCount >= topic.serverCount else {
+            return false
+        }
+        hiddenCount += Int64(topic.hiddenCount)
+    }
+    return hiddenCount > 0 && (isComplete || hiddenCount >= Int64(count))
+}
+
+/// Whether one of the newest unread messages of a group is in a topic the list does not have: a new topic may come only after
+/// its first message.
+private func tghubHasUnknownTopic(transaction: Transaction, peerId: PeerId, after readId: Int32, topics: Set<Int64>) -> Bool {
+    guard readId >= 0 && readId < Int32.max - 1 else {
+        return true
+    }
+    for id in transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: (readId + 1) ... (Int32.max - 1), limit: 100, fromUpperBound: true) {
+        guard let message = transaction.getMessage(id), !message.flags.intersection(.IsIncomingMask).isEmpty else {
+            continue
+        }
+        if !topics.contains(message.threadId ?? 1) {
+            return true
+        }
+    }
+    return false
+}
+
 /// Whether a mention or reaction among those of all topics is hidden: by the mark of its topic, in a bot without a topic by
 /// that of "All". A forum's own mark means nothing.
 private func tghubIsHiddenByTopic(transaction: Transaction, peer: Peer, marks: TGHubReadMarks) -> (MessageId.Id) -> Bool {
@@ -1097,28 +1128,54 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
             continue
         }
         if !tghubIsThreadBasedPeer(transaction: transaction, seedConfiguration: seedConfiguration, peer: peer) {
-            // A forum shown as one chat counts its messages.
+            // A forum shown as one chat counts its messages: all of them, until every topic has been seen. (Telegram's counts
+            // of the topics do not add up to it, so there is no part of it to take off.)
             var copyCount: Int32 = 0
             for (key, copies) in copies where key.peerId == peerId {
                 copyCount += Int32(clamping: copies.count)
             }
-            if copyCount == 0 {
-                continue
-            }
             let state = transaction.getCombinedPeerReadState(peerId)
             let stateCount = max(0, state?.count ?? 0)
             let isMarkedUnread = state?.markedUnread ?? false
-            let delta = tghubTotalsDelta(count: stateCount, isMarkedUnread: isMarkedUnread, shown: stateCount + copyCount)
+            var hiddenCount: Int32 = 0
+            // At least the group's own read position: the marks are those of its topics.
+            let readId = tghubReadEdge(transaction: transaction, key: TGHubReadMarkKey(peerId: peerId, threadId: nil)) ?? 0
+            var peerMark = readId
+            for key in marks.keys where key.peerId == peerId && key.threadId != nil {
+                peerMark = max(peerMark, marks.marks[key] ?? 0)
+            }
+            if stateCount > 0 && !isMarkedUnread && peerMark > readId && tghubReadsByTopic(transaction: transaction, peer: peer) {
+                let limit = 100
+                let index = transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: limit)
+                let topics = index.filter({ $0.info.summary.totalUnreadCount > 0 }).map { threads[TGHubReadMarkKey(peerId: peerId, threadId: $0.threadId)] }
+                // 1: there are no more topics.
+                let isComplete = index.count < limit && transaction.getPeerThreadCombinedState(peerId: peerId)?.validIndexBoundary?.messageId == 1
+                if tghubAreTopicsSeen(topics, isComplete: isComplete, count: stateCount) && !tghubHasUnknownTopic(transaction: transaction, peerId: peerId, after: readId, topics: Set(index.map { $0.threadId })) {
+                    hiddenCount = stateCount
+                }
+            }
+            let isHidden = tghubIsHiddenByTopic(transaction: transaction, peer: peer, marks: marks)
+            let mentions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .mention, isHidden: isHidden)
+            let reactions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .reaction, isHidden: isHidden)
+            if hiddenCount == 0 && mentions.hidden == 0 && reactions.hidden == 0 && copyCount == 0 {
+                continue
+            }
+            let visibleCount = stateCount - hiddenCount
+            let delta = tghubTotalsDelta(count: stateCount, isMarkedUnread: isMarkedUnread, shown: visibleCount + copyCount)
             peers[peerId] = TGHubHiddenReadPeer(
-                mark: 0,
-                maxIncomingReadId: 0,
-                serverCount: 0,
-                hiddenCount: 0,
+                mark: peerMark,
+                maxIncomingReadId: readId,
+                serverCount: hiddenCount,
+                hiddenCount: hiddenCount,
                 groupId: transaction.getPeerChatListIndex(peerId)?.0,
                 summaryTags: summaryTags(peer, transaction.isPeerContact(peerId: peerId)),
                 isRemovedFromTotalUnreadCount: resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalSettings, peer: peer, peerSettings: transaction.getPeerNotificationSettings(id: peerId)),
+                mentionCount: mentions.count,
+                hiddenMentionCount: mentions.hidden,
+                reactionCount: reactions.count,
+                hiddenReactionCount: reactions.hidden,
                 copyCount: copyCount,
-                isUnreadOnlyByCopies: stateCount == 0 && !isMarkedUnread,
+                isUnreadOnlyByCopies: copyCount > 0 && visibleCount == 0 && !isMarkedUnread,
                 messageDelta: delta.messages,
                 chatDelta: delta.chats
             )

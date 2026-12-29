@@ -115,6 +115,17 @@ func tghubSyncKeepsOwnMark(_ own: Int32?, told: Int32?, received: Int32) -> Bool
     return own > received && own > (told ?? 0)
 }
 
+/// Whether this read mark of this device still waits among `items` for its turn: the engine does not know it yet.
+func tghubSyncWaits(_ seen: TGHubSyncSeen, in items: [TGHubSyncOutboxItem]) -> Bool {
+    let command = TGHubSyncCommand.record(TGHubSyncMerged(.seen(seen))).encoded()
+    return items.contains(where: { item in
+        if case .command = item.kind {
+            return item.data == command
+        }
+        return false
+    })
+}
+
 /// Whether one of these media was replaced by a placeholder: a photo or file that is not here.
 private func tghubSyncIsPlaceholder(_ media: [Media]) -> Bool {
     return media.contains(where: { $0 is TelegramMediaExpiredContent })
@@ -1552,10 +1563,12 @@ struct TGHubSyncApplier {
             guard let key = self.readMarkKey(peer: peer, root: root) else {
                 return
             }
+            // One set here since does not go with those of the others.
+            let told = self.toldMark(key, peer: peer, root: root, received: 0)
             self.rows.remove(TGHubSyncApplier.seenRow(peer: peer, root: root))
             self.rows.remove(TGHubSyncApplier.seenRow(TGHubSyncRow.seenCopies, peer: peer, root: root))
             self.updateReadMarks { marks in
-                marks.remove(where: { current, _ in current == key })
+                marks.remove(where: { current, id in current == key && !tghubSyncKeepsOwnMark(id, told: told, received: 0) })
             }
         case let .setting(key):
             // Ghost Mode's defaults are its least private ones: they are not taken from elsewhere.
@@ -1855,6 +1868,21 @@ struct TGHubSyncApplier {
         self.transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
     }
 
+    /// The last mark this device and the others have had in common. Nil as well while the one here, above `received`, still
+    /// waits in the outbox: the row has it already, but the engine does not know it.
+    private func toldMark(_ key: TGHubReadMarkKey, peer: TGHubSyncPeer, root: UInt32?, received: Int32) -> Int32? {
+        guard let last = self.rows.get(TGHubSyncApplier.seenRow(peer: peer, root: root)).flatMap({ try? TGHubSyncSeen.tghubSyncDecoded($0) }), let told = Int32(exactly: last.last.id) else {
+            return nil
+        }
+        if let own = tghubStoredReadMarks(transaction: self.transaction).marks[key], own == told, own > received {
+            let items = self.rows.rows(prefix: TGHubSyncRow.outbox).compactMap { try? JSONDecoder().decode(TGHubSyncOutboxItem.self, from: $0.value) }
+            if tghubSyncWaits(last, in: items) {
+                return nil
+            }
+        }
+        return told
+    }
+
     /// Only what this device shows. The live messages only where Ghost Mode holds the reads back here as well; the kept
     /// copies always, as Telegram knows nothing of them.
     private func applySeen(_ seen: TGHubSyncSeen) {
@@ -1872,11 +1900,10 @@ struct TGHubSyncApplier {
         if !self.exceptions.holdsReads(peerId: key.peerId, dontReadMessages: dontReadMessages) {
             return
         }
-        let row = TGHubSyncApplier.seenRow(peer: seen.peer, root: seen.root)
-        let last = self.rows.get(row).flatMap { try? TGHubSyncSeen.tghubSyncDecoded($0) }
-        self.rows.set(row, seen.tghubSyncEncoded())
+        let told = self.toldMark(key, peer: seen.peer, root: seen.root, received: id)
+        self.rows.set(TGHubSyncApplier.seenRow(peer: seen.peer, root: seen.root), seen.tghubSyncEncoded())
         self.updateReadMarks { marks in
-            if !tghubSyncKeepsOwnMark(marks.marks[key], told: last.flatMap { Int32(exactly: $0.last.id) }, received: id) {
+            if !tghubSyncKeepsOwnMark(marks.marks[key], told: told, received: id) {
                 marks.set(key, id: id)
             }
         }

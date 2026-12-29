@@ -652,6 +652,10 @@ private final class TGHubSyncSelfTest {
         self.check("mark above mine", !tghubSyncKeepsOwnMark(5, told: nil, received: 10))
         self.check("mark below mine that they know", !tghubSyncKeepsOwnMark(20, told: 20, received: 10))
         self.check("mark below mine that is not passed on yet", tghubSyncKeepsOwnMark(20, told: 15, received: 17) && tghubSyncKeepsOwnMark(20, told: nil, received: 10))
+        let mine = TGHubSyncSeen(peer: self.peer, root: 12, last: self.ids[0])
+        let theirs = TGHubSyncSeen(peer: self.peer, root: 13, last: self.ids[0])
+        let outbox = [TGHubSyncOutboxItem.command(.listen(true)), TGHubSyncOutboxItem.command(.record(TGHubSyncMerged(.seen(mine))))]
+        self.check("mark waiting to be passed on", tghubSyncWaits(mine, in: outbox) && !tghubSyncWaits(theirs, in: outbox) && !tghubSyncWaits(mine, in: []))
         self.check("mark like mine", !tghubSyncKeepsOwnMark(10, told: 5, received: 10))
         self.check("mark has moved", tghubSyncMarksDelay(sinceFirstMove: 0.0) == 0.5 && tghubSyncMarksDelay(sinceFirstMove: 1.5) == 0.5)
         self.check("mark goes on moving", tghubSyncMarksDelay(sinceFirstMove: 1.75) == 0.25 && tghubSyncMarksDelay(sinceFirstMove: 2.0) == 0.0 && tghubSyncMarksDelay(sinceFirstMove: 5.0) == 0.0)

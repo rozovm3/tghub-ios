@@ -156,6 +156,23 @@ public final class TGHubSyncContext {
                 host.setNetworkType(isOnline: type != .none, isOnWifi: type == .wifi)
             }
         }))
+        // Whether Telegram is reached: told only when that changes, not with every attempt.
+        self.disposables.add((network.connectionStatus
+        |> map { status -> Bool in
+            switch status {
+            case .waitingForNetwork, .connecting:
+                return false
+            case .updating, .online:
+                return true
+            }
+        }
+        |> distinctUntilChanged).start(next: { isReached in
+            if isReached {
+                host.with { host in
+                    host.telegramIsReached()
+                }
+            }
+        }))
         self.disposables.add((account.applicationInForeground.get()
         |> distinctUntilChanged).start(next: { value in
             host.with { host in

@@ -2340,6 +2340,13 @@ final class TGHubSyncHost {
         self.publish()
     }
 
+    /// A server that was out of reach may be there again as well. Otherwise the engine goes on as it does.
+    func telegramIsReached() {
+        if self.isUnreachable {
+            self.tryNow()
+        }
+    }
+
     func setRoute(_ route: TGHubSyncRoute) {
         if self.network.route == route {
             return

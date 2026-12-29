@@ -164,7 +164,7 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
                 
                 var badge: WidgetDataPeer.Badge?
                 
-                let unreadCount: Int32 = hiddenRead.isFullyHidden(peerId: peer.id) ? 0 : hiddenRead.unreadCount(peerId: peer.id, count: transaction.getCombinedPeerReadState(peer.id)?.count ?? 0)
+                let unreadCount: Int32 = hiddenRead.isFullyHidden(peerId: peer.id) ? 0 : Int32(hiddenRead.messageCount(peerId: peer.id, count: Int(transaction.getCombinedPeerReadState(peer.id)?.count ?? 0)))
                 if unreadCount > 0 {
                     var isMuted = false
                     if let notificationSettings = transaction.getPeerNotificationSettings(id: peer.id) as? TelegramPeerNotificationSettings {

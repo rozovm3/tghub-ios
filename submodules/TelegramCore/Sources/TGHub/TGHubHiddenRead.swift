@@ -1370,6 +1370,10 @@ func tghubRecordReadMark(transaction: Transaction, key: TGHubReadMarkKey, id: In
             return false
         } else {
             if let combinedState = transaction.getCombinedPeerReadState(key.peerId), let cloudState = combinedState.states.first(where: { $0.0 == Namespaces.Message.Cloud }), case let .idBased(maxIncomingReadId, _, _, _, _) = cloudState.1 {
+                if maxIncomingReadId >= mark, let peer = transaction.getPeer(key.peerId), tghubIsBotWithTopics(peer) {
+                    // Reading the whole chat on another device leaves the counts of its topics: the mark still hides them.
+                    return !transaction.getMessageHistoryThreadIndex(peerId: key.peerId, limit: 100).contains(where: { $0.info.summary.totalUnreadCount > 0 })
+                }
                 return maxIncomingReadId >= mark
             }
             if let combinedState = transaction.getCombinedPeerReadState(key.peerId), let secret = tghubSecretChatReadState(combinedState) {

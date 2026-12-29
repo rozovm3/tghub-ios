@@ -380,6 +380,7 @@ func tghubMarkAllCopiesSeen(transaction: Transaction, groupId: PeerGroupId, filt
 func tghubAddUnseenCopies(transaction: Transaction, copyIds: [MessageId], seenElsewhere: (TGHubReadMarkKey) -> Int32?) {
     var added: [TGHubUnseenCopy] = []
     let marks = tghubStoredReadMarks(transaction: transaction)
+    var topicMarks: [PeerId: TGHubReadMarks] = [:]
     for copyId in copyIds {
         guard let message = transaction.getMessage(copyId), message.flags.contains(.Incoming), let facts = message.tghubDeleted, facts.isDeleted, !facts.keptByMe else {
             continue
@@ -391,8 +392,9 @@ func tghubAddUnseenCopies(transaction: Transaction, copyIds: [MessageId], seenEl
             continue
         }
         let copy = TGHubUnseenCopy(peerId: copyId.peerId, threadId: message.threadId, id: copyId.id, timestamp: message.timestamp)
-        let mark = tghubMarksWithTopics(transaction: transaction, marks: marks, peerId: copy.peerId).marks[key] ?? 0
-        if copy.position <= max(edge, mark, seenElsewhere(key) ?? 0) {
+        let peerMarks = topicMarks[copy.peerId] ?? tghubMarksWithTopics(transaction: transaction, marks: marks, peerId: copy.peerId)
+        topicMarks[copy.peerId] = peerMarks
+        if copy.position <= max(edge, peerMarks.marks[key] ?? 0, seenElsewhere(key) ?? 0) {
             continue
         }
         added.append(copy)

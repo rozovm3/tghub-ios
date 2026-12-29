@@ -150,6 +150,8 @@ final class TGHubSyncHost {
     private var allowsUploads = false
     private var isSynced = false
     private var isUnreachable = false
+    /// When the server was last tried because Telegram was reached, by the time since the start of the system.
+    private var reachedAt: Double?
     private var isLeaving = false
     private var progress = TGHubSyncProgress()
     /// What was saved of it has been read, or is not wanted.
@@ -2340,11 +2342,15 @@ final class TGHubSyncHost {
         self.publish()
     }
 
-    /// A server that was out of reach may be there again as well. Otherwise the engine goes on as it does.
+    /// A server that was out of reach may be there again as well. Otherwise the engine goes on as it does, and so it does
+    /// when Telegram comes and goes: each such attempt makes its pauses begin anew.
     func telegramIsReached() {
-        if self.isUnreachable {
-            self.tryNow()
+        let now = ProcessInfo.processInfo.systemUptime
+        guard self.isUnreachable, self.engine != nil, now - (self.reachedAt ?? -60.0) >= 60.0 else {
+            return
         }
+        self.reachedAt = now
+        self.tryNow()
     }
 
     func setRoute(_ route: TGHubSyncRoute) {

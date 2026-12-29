@@ -570,6 +570,12 @@ func tghubIsSentSecretChatMessage(_ message: Message) -> Bool {
     return message.id.namespace == Namespaces.Message.Local && message.id.peerId.namespace == Namespaces.Peer.SecretChat && message.flags.intersection([.Unsent, .Failed, .Sending]).isEmpty
 }
 
+/// The saving settings as they apply to this chat, its exception included.
+private func tghubSavingSettings(transaction: Transaction, peerId: PeerId) -> TGHubMessageHistorySettings {
+    let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
+    return settings.forChat(tghubChatExceptions(transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account)).exception(peerId).save)
+}
+
 /// TGHub: whether the deleted message history will keep the files of this secret chat message when it is deleted. A
 /// secret chat's deletion starts removing the files before the message goes; for such a message it leaves them to the
 /// history, which copies them and then removes them.
@@ -585,7 +591,7 @@ func tghubKeepsFilesOfDeletedMessage(transaction: Transaction, message: Message)
             return false
         }
     }
-    let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
+    let settings = tghubSavingSettings(transaction: transaction, peerId: message.id.peerId)
     let kind = TGHubChatKind.privateChats.rawValue
     if message.media.contains(where: { TGHubMediaKinds($0) != nil && !settings.savesMedia($0, in: .privateChats) }) {
         return false

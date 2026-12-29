@@ -505,6 +505,21 @@ private final class TGHubSyncSelfTest {
         self.check("never read topic with a copy", withCopy.apply(state(0, 4))?.count == 4 && withCopy.apply(state(20, 4))?.count == 4)
         self.checkBotTopics()
 
+        // Seen up to the last but one: one message is left, in the topic and in the count of topics of the group.
+        let forumTopic = TGHubReadMarkKey(peerId: forum, threadId: 7)
+        let topicState: (TGHubHiddenReadPeer) -> TGHubHiddenReadState = { topic in
+            return TGHubHiddenReadState(peers: [:], threads: [forumTopic: topic])
+        }
+        self.check("last message of a never read topic", topicState(partlySeen).unreadCount(peerId: forum, threadId: 7, count: 4) == 1 && !topicState(partlySeen).isFullyHidden(peerId: forum, threadId: 7))
+        // All four seen, two came, the last of them was deleted: Telegram's count stays at six, the unseen copy counts.
+        let deletedLast = TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 6, hiddenCount: 5, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 1, copyCount: 1)
+        self.check("new message and a copy in a seen topic", topicState(deletedLast).unreadCount(peerId: forum, threadId: 7, count: 6) == 2 && deletedLast.apply(state(0, 6))?.count == 2)
+        // Neither the topic nor its group was ever read: Telegram's count stands still when messages come.
+        self.check("messages that are not counted", tghubUncountedUnread(visible: 2, count: 1, topicReadId: 0, groupReadId: 0) == 1 && tghubUncountedUnread(visible: 1, count: 0, topicReadId: 0, groupReadId: 0) == 1)
+        self.check("messages that are counted", tghubUncountedUnread(visible: 2, count: 6, topicReadId: 0, groupReadId: 0) == 0 && tghubUncountedUnread(visible: 2, count: 1, topicReadId: 5, groupReadId: 0) == 0 && tghubUncountedUnread(visible: 2, count: 1, topicReadId: 0, groupReadId: 5) == 0 && tghubUncountedUnread(visible: nil, count: 1, topicReadId: 0, groupReadId: 0) == 0)
+        let uncounted = TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 0, hiddenCount: 0, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 2, copyCount: 1)
+        self.check("row with messages that are not counted", topicState(uncounted).unreadCount(peerId: forum, threadId: 7, count: 1) == 2 && uncounted.apply(state(0, 1))?.count == 2)
+
         // A group that counts messages goes out when all its unread topics were seen.
         let otherSeen = TGHubHiddenReadPeer(mark: 30, maxIncomingReadId: 10, serverCount: 2, hiddenCount: 2, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 0)
         self.check("all topics seen", tghubAreTopicsSeen([seen, otherSeen], isComplete: true, count: 9))

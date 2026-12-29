@@ -489,6 +489,20 @@ private final class TGHubSyncSelfTest {
         self.check("badge of a read forum", badges[forum] == nil)
         self.check("badge of another chat", badges[other]?.0 == 2)
         self.check("new message after the mark", hidden.unreadBadges([read: (8, false)])[read]?.0 == 1)
+
+        // The row of a topic that was never read on the server (`maxIncomingReadId` 0), by our mark.
+        let state: (Int32, Int32) -> CombinedPeerReadState = { read, count in
+            return CombinedPeerReadState(states: [(Namespaces.Message.Cloud, .idBased(maxIncomingReadId: read, maxOutgoingReadId: 0, maxKnownId: 1, count: count, markedUnread: false))])
+        }
+        let seen = TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 4, hiddenCount: 4, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 0)
+        self.check("never read topic seen to its end", seen.isFullyHidden && seen.apply(state(0, 4))?.isUnread == false)
+        self.check("never read topic with the group read up to the mark", seen.apply(state(20, 4))?.isUnread == false)
+        self.check("topic read beyond the mark", seen.apply(state(21, 4)) == nil)
+        let partlySeen = TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 4, hiddenCount: 3, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 1)
+        self.check("never read topic seen in part", !partlySeen.isFullyHidden && partlySeen.apply(state(0, 4))?.count == 1)
+        // Four unread, one of them deleted since: Telegram's count still holds it, the unseen copy takes its place.
+        let withCopy = TGHubHiddenReadPeer(mark: 0, maxIncomingReadId: 0, serverCount: 4, hiddenCount: 1, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 3, copyCount: 1)
+        self.check("never read topic with a copy", withCopy.apply(state(0, 4))?.count == 4 && withCopy.apply(state(20, 4))?.count == 4)
     }
 
     /// Deleted messages that count as unread until their copies have been seen.

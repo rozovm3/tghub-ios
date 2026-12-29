@@ -242,9 +242,13 @@ public struct TGHubHiddenReadPeer: Equatable {
     /// `combinedState` as the UI shows it: read up to the mark, with the unseen copies. Nil when nothing changes (the
     /// server read reached the mark, the chat is marked unread by hand, nothing is unread).
     func apply(_ combinedState: CombinedPeerReadState) -> CombinedPeerReadState? {
+        // The list of topics gives one that was never read the group's read position: at the mark, or after it when there is
+        // only an unseen copy and no mark. While the count is the one counted, that is not a read.
+        let isCountedTopic = self.visibleUnreadCount != nil && combinedState.count == self.serverCount
         // Only a topic hides something at the read position itself (`tghubHiddenThreadReadCount`).
-        let isAtReadPosition = self.maxIncomingReadId == self.mark
-        let hidden = tghubApplyHiddenRead(combinedState, mark: self.mark, allowsReadPosition: isAtReadPosition, hiddenCount: { _ in self.hiddenRowCount })
+        let isAtReadPosition = self.maxIncomingReadId == self.mark || isCountedTopic
+        let isNeverRead = isCountedTopic && self.maxIncomingReadId == 0 && self.mark == 0
+        let hidden = tghubApplyHiddenRead(combinedState, mark: self.mark, allowsReadPosition: isAtReadPosition, ignoresReadPosition: isNeverRead, hiddenCount: { _ in self.hiddenRowCount })
         if self.addedRowCount <= 0 {
             return hidden
         }
@@ -285,7 +289,8 @@ private func tghubSecretChatReadState(_ combinedState: CombinedPeerReadState) ->
 }
 
 /// `allowsReadPosition`: a mark right at the read position hides something as well, which only a wrong count can have.
-private func tghubApplyHiddenRead(_ combinedState: CombinedPeerReadState, mark: Int32, allowsReadPosition: Bool = false, hiddenCount: (Int32) -> Int32) -> CombinedPeerReadState? {
+/// `ignoresReadPosition`: the read position is not the topic's own (`TGHubHiddenReadPeer.apply`).
+private func tghubApplyHiddenRead(_ combinedState: CombinedPeerReadState, mark: Int32, allowsReadPosition: Bool = false, ignoresReadPosition: Bool = false, hiddenCount: (Int32) -> Int32) -> CombinedPeerReadState? {
     if combinedState.markedUnread {
         return nil
     }
@@ -306,7 +311,10 @@ private func tghubApplyHiddenRead(_ combinedState: CombinedPeerReadState, mark: 
     guard let index = combinedState.states.firstIndex(where: { $0.0 == Namespaces.Message.Cloud }), case let .idBased(maxIncomingReadId, maxOutgoingReadId, maxKnownId, count, markedUnread) = combinedState.states[index].1 else {
         return nil
     }
-    if count <= 0 || maxIncomingReadId > mark || (maxIncomingReadId == mark && !allowsReadPosition) {
+    if count <= 0 {
+        return nil
+    }
+    if !ignoresReadPosition && (maxIncomingReadId > mark || (maxIncomingReadId == mark && !allowsReadPosition)) {
         return nil
     }
     let visibleCount = max(0, count - hiddenCount(count))
@@ -314,7 +322,7 @@ private func tghubApplyHiddenRead(_ combinedState: CombinedPeerReadState, mark: 
         return nil
     }
     var states = combinedState.states
-    states[index] = (Namespaces.Message.Cloud, .idBased(maxIncomingReadId: mark, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: max(maxKnownId, mark), count: visibleCount, markedUnread: markedUnread))
+    states[index] = (Namespaces.Message.Cloud, .idBased(maxIncomingReadId: max(maxIncomingReadId, mark), maxOutgoingReadId: maxOutgoingReadId, maxKnownId: max(maxKnownId, mark), count: visibleCount, markedUnread: markedUnread))
     return CombinedPeerReadState(states: states)
 }
 

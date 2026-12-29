@@ -503,6 +503,31 @@ private final class TGHubSyncSelfTest {
         // Four unread, one of them deleted since: Telegram's count still holds it, the unseen copy takes its place.
         let withCopy = TGHubHiddenReadPeer(mark: 0, maxIncomingReadId: 0, serverCount: 4, hiddenCount: 1, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 3, copyCount: 1)
         self.check("never read topic with a copy", withCopy.apply(state(0, 4))?.count == 4 && withCopy.apply(state(20, 4))?.count == 4)
+        self.checkBotTopics()
+    }
+
+    /// A bot with topics: what was seen in "All" was seen in its topics. Its row counts topics, "All" counts messages.
+    private func checkBotTopics() {
+        let bot = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(5))
+        let other = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(6))
+        var marks = TGHubReadMarks()
+        marks.set(TGHubReadMarkKey(peerId: bot, threadId: 7), id: 30)
+        marks.raiseTopics(peerId: bot, threadIds: [7, 8])
+        self.check("topics without a mark of all", marks.keys.count == 1)
+        marks.set(TGHubReadMarkKey(peerId: bot, threadId: nil), id: 20)
+        marks.set(TGHubReadMarkKey(peerId: other, threadId: 9), id: 5)
+        marks.raiseTopics(peerId: bot, threadIds: [7, 8])
+        self.check("topics seen in all", marks.mark(peerId: bot, threadId: 7) == 30 && marks.mark(peerId: bot, threadId: 8) == 20)
+        self.check("other marks stay", marks.mark(peerId: bot, threadId: nil) == 20 && marks.mark(peerId: other, threadId: 9) == 5 && marks.keys.count == 4)
+
+        // Two topics unread, of five messages three seen in "All": one topic is left, and two messages.
+        let tags = PeerSummaryCounterTags(rawValue: 0)
+        let hidden = TGHubHiddenReadState(peers: [
+            bot: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 0, hiddenCount: 0, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, hiddenTopicCount: 1, hiddenMessageCount: 3),
+            other: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 10, serverCount: 5, hiddenCount: 3, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false)
+        ])
+        self.check("row of a bot with topics", hidden.unreadCount(peerId: bot, count: Int32(2)) == 1 && hidden.isUnread(peerId: bot, isUnread: true))
+        self.check("all of a bot with topics", hidden.messageCount(peerId: bot, count: 5) == 2 && hidden.messageCount(peerId: other, count: 5) == 2)
     }
 
     /// Deleted messages that count as unread until their copies have been seen.

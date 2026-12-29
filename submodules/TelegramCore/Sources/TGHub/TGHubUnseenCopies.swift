@@ -148,11 +148,11 @@ private func tghubStoreUnseenCopies(_ copies: TGHubUnseenCopies, transaction: Tr
 }
 
 /// What a message of the chat is read with: its topic where the chat reads by topic, else the whole chat. The thread of
-/// a comment means nothing: its message is one of the group's. Nil for a message of no topic among topics, and in a bot
-/// with topics: their rows count topics, which no mark has yet, so its copies count as seen.
+/// a comment means nothing: its message is one of the group's. Nil for a message of no topic among topics: the row counts
+/// topics, so its copy counts as seen.
 func tghubReadKey(transaction: Transaction, peer: Peer, threadId: Int64?) -> TGHubReadMarkKey? {
-    if peer is TelegramUser && peer.isForum {
-        return nil
+    if tghubIsBotWithTopics(peer) {
+        return threadId.map { TGHubReadMarkKey(peerId: peer.id, threadId: $0) }
     }
     if !tghubReadsByTopic(transaction: transaction, peer: peer) {
         return TGHubReadMarkKey(peerId: peer.id, threadId: nil)
@@ -200,6 +200,7 @@ func tghubCountedCopies(transaction: Transaction, copies: [TGHubUnseenCopy], mar
         guard let peer = transaction.getPeer(peerId), peerKeepsReadState(peer), transaction.getPeerChatListIndex(peerId) != nil else {
             continue
         }
+        let topicMarks = tghubMarksWithTopics(transaction: transaction, marks: marks, peerId: peerId)
         var borders: [TGHubReadMarkKey: Int32] = [:]
         for copy in copies {
             guard let key = tghubReadKey(transaction: transaction, peer: peer, threadId: copy.threadId) else {
@@ -210,7 +211,7 @@ func tghubCountedCopies(transaction: Transaction, copies: [TGHubUnseenCopy], mar
                 border = known
             } else {
                 if let edge = tghubReadEdge(transaction: transaction, key: key) {
-                    border = max(edge, marks.marks[key] ?? 0)
+                    border = max(edge, topicMarks.marks[key] ?? 0)
                 } else {
                     border = Int32.max
                 }
@@ -238,6 +239,7 @@ func tghubDropSeenCopies(transaction: Transaction) {
     var borders: [TGHubReadMarkKey: Int32] = [:]
     for (peerId, copies) in Dictionary(grouping: stored.copies, by: { $0.peerId }) {
         let peer = transaction.getPeer(peerId)
+        let topicMarks = tghubMarksWithTopics(transaction: transaction, marks: marks, peerId: peerId)
         for copy in copies {
             if !transaction.messageExists(id: copy.copyId) {
                 dropped.insert(copy.copyId)
@@ -255,7 +257,7 @@ func tghubDropSeenCopies(transaction: Transaction) {
             if let known = borders[key] {
                 border = known
             } else {
-                border = max(tghubReadEdge(transaction: transaction, key: key) ?? 0, marks.marks[key] ?? 0)
+                border = max(tghubReadEdge(transaction: transaction, key: key) ?? 0, topicMarks.marks[key] ?? 0)
                 borders[key] = border
             }
             if copy.position <= border {
@@ -389,7 +391,8 @@ func tghubAddUnseenCopies(transaction: Transaction, copyIds: [MessageId], seenEl
             continue
         }
         let copy = TGHubUnseenCopy(peerId: copyId.peerId, threadId: message.threadId, id: copyId.id, timestamp: message.timestamp)
-        if copy.position <= max(edge, marks.marks[key] ?? 0, seenElsewhere(key) ?? 0) {
+        let mark = tghubMarksWithTopics(transaction: transaction, marks: marks, peerId: copy.peerId).marks[key] ?? 0
+        if copy.position <= max(edge, mark, seenElsewhere(key) ?? 0) {
             continue
         }
         added.append(copy)

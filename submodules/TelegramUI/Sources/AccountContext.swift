@@ -834,7 +834,7 @@ public final class AccountContextImpl: AccountContext {
                 self.account.tghubGhostMode.readMarks.hiddenRead
             )
             |> map { count, tghubHiddenRead -> Int in
-                return tghubHiddenRead.unreadCount(peerId: peerId, count: count)
+                return tghubHiddenRead.messageCount(peerId: peerId, count: count)
             }
         case let .replyThread(data):
             if data.isForumPost {

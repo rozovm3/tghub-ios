@@ -2147,7 +2147,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                                     }
                                     self.toolbarActionSelected?(.left)
                                 } : nil
-                            )],
+                            )] + tghubToolbarItems(readHere: toolbarData.tghubReadHereAction, action: { [weak self] in
+                                self?.toolbarActionSelected?(.tghubReadHere)
+                            }),
                             background: .panel
                         )
                     },

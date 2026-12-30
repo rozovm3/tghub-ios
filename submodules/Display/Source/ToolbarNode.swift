@@ -6,6 +6,8 @@ public enum ToolbarActionOption {
     case left
     case right
     case middle
+    /// TGHub: `Toolbar.tghubReadHereAction`.
+    case tghubReadHere
 }
 
 public final class ToolbarTheme {

@@ -39,6 +39,7 @@ private final class TGHubSyncSelfTest {
         self.checkShownFirst()
         self.checkHiddenBadges()
         self.checkUnseenCopies()
+        self.checkReadHere()
         self.checkAccountOrder()
         self.checkLinks()
         self.checkMoving()
@@ -751,6 +752,21 @@ private final class TGHubSyncSelfTest {
         self.check("state of a topic with a wrong count", hidden.threads[topic]?.apply(state(20, 4))?.count == 3)
         let secretState = CombinedPeerReadState(states: [(Namespaces.Message.SecretIncoming, .indexBased(maxIncomingReadIndex: secretCopy.index, maxOutgoingReadIndex: secretCopy.index, count: 1, markedUnread: false))])
         self.check("secret state with copies", tghubAddingUnread(secretState, count: 2)?.count == 3)
+    }
+
+    /// Up to where "Read only for me" goes.
+    private func checkReadHere() {
+        let id: (Int32?, Int32, Int32, Bool) -> Int32? = { top, known, read, hasGap in
+            return tghubReadHereId(top: top, known: known, read: read, hasGap: { _ in hasGap })
+        }
+        self.check("seen to the newest message", id(30, 30, 10, false) == 30 && id(30, 0, 10, false) == 30)
+        // Telegram has told of 35: some up to it may be missing here, or it is one that was deleted.
+        self.check("seen past a gap", id(30, 35, 10, true) == 35)
+        self.check("seen to the newest message left", id(30, 35, 10, false) == 30)
+        self.check("seen where nothing unread is stored", id(10, 35, 10, false) == 35 && id(nil, 35, 0, false) == 35)
+        self.check("seen in a channel left", id(30, Int32.max - 1, Int32.max - 1, true) == 30)
+        self.check("nothing to be seen", id(nil, 0, 0, true) == nil)
+        self.check("seen without messages", tghubIsSeenWithoutMessages(mark: 35, known: 35) && !tghubIsSeenWithoutMessages(mark: 34, known: 35) && !tghubIsSeenWithoutMessages(mark: 35, known: 0))
     }
 
     /// Which overwrites of a message of mine leave a previous version.

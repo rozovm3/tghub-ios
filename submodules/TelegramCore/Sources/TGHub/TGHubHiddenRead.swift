@@ -708,7 +708,7 @@ private struct TGHubHiddenReadCount {
 /// or is too long to count: then nothing is hidden. `known`: the newest message the server has told of.
 private func tghubVisibleUnreadCount(transaction: Transaction, peerId: PeerId, mark: Int32, known: Int32, serverCount: Int32) -> Int32 {
     guard let topId = transaction.getTopPeerMessageId(peerId: peerId, namespace: Namespaces.Message.Cloud)?.id else {
-        return serverCount
+        return tghubIsSeenWithoutMessages(mark: mark, known: known) ? 0 : serverCount
     }
     guard let range = tghubCountedThreadRange(mark: mark, top: topId, known: known) else {
         return 0
@@ -887,6 +887,12 @@ func tghubCountedThreadRange(mark: Int32, top: Int32, known: Int32) -> ClosedRan
     return last > mark ? (mark + 1) ... last : nil
 }
 
+/// Whether nothing is unread in a chat or topic of which no message is stored (any more): it is seen up to the newest one
+/// Telegram has told of (`known`, 0: it has not).
+func tghubIsSeenWithoutMessages(mark: Int32, known: Int32) -> Bool {
+    return known > 0 && mark >= known
+}
+
 /// Up to where "Read" reads a topic: to its newest stored message (`top`), or to the newest one Telegram has told of (`known`),
 /// which may not be stored (any more). Nil when neither is known.
 func tghubTopicReadId(top: Int32?, known: Int32) -> Int32? {
@@ -908,7 +914,7 @@ func tghubTopicReadIndex(transaction: Transaction, peerId: PeerId, threadId: Int
 /// `known`: the newest message of a topic that Telegram has told of.
 private func tghubThreadVisibleUnreadCount(transaction: Transaction, peerId: PeerId, threadId: Int64, mark: Int32, known: Int32) -> Int32? {
     guard let top = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])) else {
-        return nil
+        return tghubIsSeenWithoutMessages(mark: mark, known: known) ? 0 : nil
     }
     guard let range = tghubCountedThreadRange(mark: mark, top: top.id.id, known: known) else {
         return 0
@@ -1579,7 +1585,7 @@ private func tghubHeldReadMarks(ghost: PreferencesEntry?, exceptions: Preference
 }
 
 /// Whether automatic reads of the chat are held back now.
-private func tghubHoldsReads(transaction: Transaction, peerId: PeerId) -> Bool {
+func tghubHoldsReads(transaction: Transaction, peerId: PeerId) -> Bool {
     let ghost = transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)?.get(TGHubGhostModeSettings.self)
     return tghubChatExceptions(transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account)).holdsReads(peerId: peerId, dontReadMessages: ghost?.dontReadMessages ?? false)
 }
@@ -1702,11 +1708,23 @@ private func tghubTopicHasUnread(transaction: Transaction, peerId: PeerId, threa
 /// one that is not stored yet: those that Telegram's count lacks, now or later, are counted from the mark. It goes when they
 /// have been read.
 func tghubRecordReadMark(transaction: Transaction, key: TGHubReadMarkKey, id: Int32) {
+    tghubRecordReadMarks(transaction: transaction, [(key: key, id: id)])
+}
+
+/// `tghubRecordReadMark` of several at once: the other marks are looked through only once.
+func tghubRecordReadMarks(transaction: Transaction, _ raised: [(key: TGHubReadMarkKey, id: Int32)]) {
     var marks = transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
-    if let current = marks.marks[key], current >= id {
+    var isRaised = false
+    for (key, id) in raised {
+        if let current = marks.marks[key], current >= id {
+            continue
+        }
+        marks.set(key, id: id)
+        isRaised = true
+    }
+    if !isRaised {
         return
     }
-    marks.set(key, id: id)
     let allMarks = marks
     marks.remove(where: { key, mark in
         if let threadId = key.threadId {
@@ -1859,7 +1877,7 @@ private struct TGHubShownUnseenCopies: Equatable {
 /// (`TGHubGhostModeContext.readMarks`).
 public final class TGHubReadMarksContext {
     private let postbox: Postbox
-    private let accountPeerId: PeerId
+    let accountPeerId: PeerId
     private let currentMarks = Atomic<TGHubReadMarks?>(value: nil)
     /// Nil until they have been read at the start.
     private let currentCopies = Atomic<TGHubUnseenCopies?>(value: nil)

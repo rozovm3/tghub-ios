@@ -378,6 +378,11 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                                     let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: false).startStandalone()
                                     f(.default)
                                 })))
+                                if context.account.tghubCanReadHere(peerId: peerId, readCounters: readCounters) {
+                                    items.append(tghubReadHereMenuItem(strings: strings, action: {
+                                        let _ = context.account.tghubReadHere(peerIds: [peerId]).startStandalone()
+                                    }))
+                                }
                             } else if !isForum {
                                 var canMarkAsUnread = true
                                 if peerId.namespace == Namespaces.Peer.CloudChannel && joined {
@@ -700,6 +705,11 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
                 let _ = context.engine.messages.markForumThreadAsRead(peerId: peerId, threadId: threadId).startStandalone()
                 f(.default)
             })))
+            if context.account.tghubCanReadHere(peerId: peerId, threadId: threadId, data: threadData) {
+                items.append(tghubReadHereMenuItem(strings: strings, action: {
+                    let _ = context.account.tghubReadHere(peerId: peerId, threadIds: [threadId]).startStandalone()
+                }))
+            }
         }
         
         var canOpenClose = false
@@ -1044,12 +1054,12 @@ public func savedMessagesPeerMenuItems(context: AccountContext, threadId: Int64,
 }
 
 /// The long-press menu of a row of a sub-chat list (`chatListSubChatActions`): every item acts on `parentPeerId`'s
-/// thread with `peerId`, never on `peerId`'s own chat.
-public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, actions: [ChatListSubChatAction], chatListController: ChatListMenuHost) -> [ContextMenuItem] {
+/// thread with `peerId`, never on `peerId`'s own chat. `tghubThreadData`: that thread's, for "Read only for me".
+public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, actions: [ChatListSubChatAction], tghubThreadData: MessageHistoryThreadData?, chatListController: ChatListMenuHost) -> [ContextMenuItem] {
     let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
     let threadId = peerId.toInt64()
 
-    return actions.map { action -> ContextMenuItem in
+    var items = actions.map { action -> ContextMenuItem in
         switch action {
         case .pin, .unpin:
             let isPinned = action == .unpin
@@ -1088,6 +1098,21 @@ public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: Engi
             }))
         }
     }
+    // TGHub: beside "Mark as Read".
+    if let index = actions.firstIndex(of: .markAsRead), let tghubThreadData, context.account.tghubCanReadHere(peerId: parentPeerId, threadId: threadId, data: tghubThreadData) {
+        items.insert(tghubReadHereMenuItem(strings: strings, action: {
+            let _ = context.account.tghubReadHere(peerId: parentPeerId, threadIds: [threadId]).startStandalone()
+        }), at: index + 1)
+    }
+    return items
+}
+
+/// TGHub: "Read only for me", beside "Mark as Read" while reads are held back.
+private func tghubReadHereMenuItem(strings: PresentationStrings, action: @escaping () -> Void) -> ContextMenuItem {
+    return .action(ContextMenuActionItem(text: TGHubStrings(languageCode: strings.baseLanguageCode).readOnlyForMe, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Eye"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+        action()
+        f(.default)
+    }))
 }
 
 private func openCustomMute(context: AccountContext, peerId: EnginePeer.Id, threadId: Int64, baseController: ViewController) {

@@ -416,3 +416,16 @@ public final class GlassControlPanelComponent: Component {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
 }
+
+/// TGHub: the icon of "Read only for me" beside the left action of a selection toolbar (`Toolbar.tghubReadHereAction`).
+public func tghubToolbarItems(readHere: ToolbarAction?, action: @escaping () -> Void) -> [GlassControlGroupComponent.Item] {
+    guard let readHere else {
+        return []
+    }
+    return [GlassControlGroupComponent.Item(
+        id: "tghubReadHere",
+        content: .icon("Chat/Context Menu/Eye"),
+        action: readHere.isEnabled ? action : nil,
+        accessibilityLabel: readHere.title
+    )]
+}

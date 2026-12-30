@@ -303,7 +303,7 @@ final class ChatListV2ScreenComponent: Component {
                     (self?.environment?.controller() as? ChatListV2Screen)?.toolbarActionSelected(action: option)
                 }
                 let theme = environment.theme
-                func item(_ value: ToolbarAction?, id: String, option: ToolbarActionOption) -> GlassControlPanelComponent.Item? {
+                func item(_ value: ToolbarAction?, id: String, option: ToolbarActionOption, tghubReadHere: ToolbarAction? = nil) -> GlassControlPanelComponent.Item? {
                     return value.flatMap { value in
                         return GlassControlPanelComponent.Item(
                             items: [GlassControlGroupComponent.Item(
@@ -313,7 +313,9 @@ final class ChatListV2ScreenComponent: Component {
                                 action: value.isEnabled ? {
                                     action(option)
                                 } : nil
-                            )],
+                            )] + tghubToolbarItems(readHere: tghubReadHere, action: {
+                                action(.tghubReadHere)
+                            }),
                             background: .panel
                         )
                     }
@@ -322,7 +324,7 @@ final class ChatListV2ScreenComponent: Component {
                     transition: toolbarTransition,
                     component: AnyComponent(GlassControlPanelComponent(
                         theme: theme,
-                        leftItem: item(toolbarData.leftAction, id: "left_", option: .left),
+                        leftItem: item(toolbarData.leftAction, id: "left_", option: .left, tghubReadHere: toolbarData.tghubReadHereAction),
                         centralItem: item(toolbarData.middleAction, id: "right_", option: .middle),
                         rightItem: item(toolbarData.rightAction, id: "right_", option: .right),
                         centerAlignmentIfPossible: true

@@ -31,10 +31,13 @@ public struct Toolbar: Equatable {
     public let leftAction: ToolbarAction?
     public let rightAction: ToolbarAction?
     public let middleAction: ToolbarAction?
+    /// TGHub: "Read only for me", an icon in the group of the left action ("Read"); its title is read by VoiceOver.
+    public let tghubReadHereAction: ToolbarAction?
     
-    public init(leftAction: ToolbarAction?, rightAction: ToolbarAction?, middleAction: ToolbarAction?) {
+    public init(leftAction: ToolbarAction?, rightAction: ToolbarAction?, middleAction: ToolbarAction?, tghubReadHereAction: ToolbarAction? = nil) {
         self.leftAction = leftAction
         self.rightAction = rightAction
         self.middleAction = middleAction
+        self.tghubReadHereAction = tghubReadHereAction
     }
 }

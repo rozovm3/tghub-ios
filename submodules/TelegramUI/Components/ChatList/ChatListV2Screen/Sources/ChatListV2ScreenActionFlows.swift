@@ -126,6 +126,12 @@ extension ChatListV2Screen {
                 self?.donePressed()
                 completion?()
             })
+        } else if case .tghubReadHere = action {
+            // TGHub: the selected ones as seen, only here.
+            let _ = (tghubReadHere(context: self.context, location: self.chatListDisplayNode.effectiveContainerNode.location, peerIds: peerIds, threadIds: threadIds)
+            |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
+                self?.donePressed()
+            })
         } else if case .right = action {
             if !threadIds.isEmpty, case let .forum(peerId) = self.chatListDisplayNode.effectiveContainerNode.location {
                 let alertScreen = AlertScreen(
@@ -953,13 +959,14 @@ extension ChatListV2Screen {
         }
         
         let context = self.context
-        let items = actions
+        // TGHub: with the thread, for "Read only for me".
+        let items = combineLatest(actions, context.engine.data.get(TelegramEngine.EngineData.Item.Peer.ThreadData(id: parentPeerId, threadId: threadId)))
         |> deliverOnMainQueue
-        |> map { [weak self] actions -> ContextController.Items in
+        |> map { [weak self] actions, tghubThreadData -> ContextController.Items in
             guard let self else {
                 return ContextController.Items(content: .list([]))
             }
-            return ContextController.Items(content: .list(chatListSubChatMenuItems(context: context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, chatListController: self)))
+            return ContextController.Items(content: .list(chatListSubChatMenuItems(context: context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, tghubThreadData: tghubThreadData, chatListController: self)))
         }
         let contextController = makeContextController(context: self.context, presentationData: self.presentationData, source: source, items: items, gesture: gesture)
         self.presentInGlobalOverlay(contextController)

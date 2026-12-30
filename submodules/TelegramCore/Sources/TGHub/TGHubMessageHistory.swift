@@ -248,11 +248,11 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
     let keptByMe: Bool
     /// What is known of a photo or file that is not here (`TGHubSyncMedia`): the copy shows a placeholder instead.
     let mediaInfo: Data?
-    /// Another device has told that a message whose media burnt was deleted: its record does not say which of the two
-    /// `deletedAt` is the time of. Not part of a record.
-    let isDeletionTimeUnknown: Bool
+    /// A message of a secret chat, not media that burns, that went when its timer ran out: nobody deleted it. Not part of a
+    /// record: secret chats are not shared.
+    let isExpired: Bool
 
-    init(deletedAt: Int32, originalNamespace: Int32, burnt: Bool = false, viewed: Bool = false, isDeleted: Bool = true, isForeign: Bool = false, noForwards: Bool? = false, selfDestruct: Bool = false, keptByMe: Bool = false, mediaInfo: Data? = nil, isDeletionTimeUnknown: Bool = false) {
+    init(deletedAt: Int32, originalNamespace: Int32, burnt: Bool = false, viewed: Bool = false, isDeleted: Bool = true, isForeign: Bool = false, noForwards: Bool? = false, selfDestruct: Bool = false, keptByMe: Bool = false, mediaInfo: Data? = nil, isExpired: Bool = false) {
         self.deletedAt = deletedAt
         self.originalNamespace = originalNamespace
         self.burnt = burnt
@@ -263,7 +263,7 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
         self.selfDestruct = selfDestruct
         self.keptByMe = keptByMe
         self.mediaInfo = mediaInfo
-        self.isDeletionTimeUnknown = isDeletionTimeUnknown
+        self.isExpired = isExpired
     }
 
     public init(decoder: PostboxDecoder) {
@@ -273,16 +273,13 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
         self.burnt = burnt
         // Before these two were stored, only media whose timer ran out was burnt: viewed and not deleted.
         self.viewed = decoder.decodeInt32ForKey("v", orElse: burnt ? 1 : 0) != 0
-        let isDeleted = decoder.decodeInt32ForKey("x", orElse: burnt ? 0 : 1) != 0
-        self.isDeleted = isDeleted
-        let isForeign = decoder.decodeInt32ForKey("f", orElse: 0) != 0
-        self.isForeign = isForeign
+        self.isDeleted = decoder.decodeInt32ForKey("x", orElse: burnt ? 0 : 1) != 0
+        self.isForeign = decoder.decodeInt32ForKey("f", orElse: 0) != 0
         self.noForwards = decoder.decodeOptionalInt32ForKey("nf").map { $0 != 0 }
         self.selfDestruct = decoder.decodeInt32ForKey("sd", orElse: 0) != 0
         self.keptByMe = decoder.decodeInt32ForKey("k", orElse: 0) != 0
         self.mediaInfo = decoder.decodeDataForKey("mi")
-        // Before this was stored, it was so of what had come from another device.
-        self.isDeletionTimeUnknown = decoder.decodeInt32ForKey("du", orElse: burnt && isDeleted && isForeign ? 1 : 0) != 0
+        self.isExpired = decoder.decodeInt32ForKey("ex", orElse: 0) != 0
     }
 
     public func encode(_ encoder: PostboxEncoder) {
@@ -302,7 +299,7 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
         } else {
             encoder.encodeNil(forKey: "mi")
         }
-        encoder.encodeInt32(self.isDeletionTimeUnknown ? 1 : 0, forKey: "du")
+        encoder.encodeInt32(self.isExpired ? 1 : 0, forKey: "ex")
     }
 
     /// The same copy with what was learnt later: a fact once known stays.
@@ -318,39 +315,37 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
             selfDestruct: self.selfDestruct,
             keptByMe: self.keptByMe,
             mediaInfo: self.mediaInfo,
-            isDeletionTimeUnknown: self.isDeletionTimeUnknown
+            isExpired: self.isExpired
         )
     }
 
     /// The same copy as this device saved it itself, after it had come from another one.
     func savedHere(keptByMe: Bool) -> TGHubDeletedMessageAttribute {
-        return TGHubDeletedMessageAttribute(deletedAt: self.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: false, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe || keptByMe, mediaInfo: self.mediaInfo, isDeletionTimeUnknown: self.isDeletionTimeUnknown)
+        return TGHubDeletedMessageAttribute(deletedAt: self.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: false, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe || keptByMe, mediaInfo: self.mediaInfo, isExpired: self.isExpired)
     }
 
     func with(mediaInfo: Data?) -> TGHubDeletedMessageAttribute {
-        return TGHubDeletedMessageAttribute(deletedAt: self.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: self.isForeign, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe, mediaInfo: mediaInfo, isDeletionTimeUnknown: self.isDeletionTimeUnknown)
-    }
-
-    /// The same copy with the time of the deletion as `other` knows it.
-    func with(deletionTimeOf other: TGHubDeletedMessageAttribute) -> TGHubDeletedMessageAttribute {
-        return TGHubDeletedMessageAttribute(deletedAt: other.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: self.isForeign, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe, mediaInfo: self.mediaInfo, isDeletionTimeUnknown: other.isDeletionTimeUnknown)
+        return TGHubDeletedMessageAttribute(deletedAt: self.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: self.isForeign, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe, mediaInfo: mediaInfo, isExpired: self.isExpired)
     }
 
     func isSame(as other: TGHubDeletedMessageAttribute) -> Bool {
-        return self.deletedAt == other.deletedAt && self.originalNamespace == other.originalNamespace && self.burnt == other.burnt && self.viewed == other.viewed && self.isDeleted == other.isDeleted && self.isForeign == other.isForeign && self.noForwards == other.noForwards && self.selfDestruct == other.selfDestruct && self.keptByMe == other.keptByMe && self.mediaInfo == other.mediaInfo && self.isDeletionTimeUnknown == other.isDeletionTimeUnknown
+        return self.deletedAt == other.deletedAt && self.originalNamespace == other.originalNamespace && self.burnt == other.burnt && self.viewed == other.viewed && self.isDeleted == other.isDeleted && self.isForeign == other.isForeign && self.noForwards == other.noForwards && self.selfDestruct == other.selfDestruct && self.keptByMe == other.keptByMe && self.mediaInfo == other.mediaInfo && self.isExpired == other.isExpired
     }
+}
+
+/// Whether the timer of a message had run out when it went (`timestamp`). A second is left for the two clocks: that of the timers
+/// is rounded.
+func tghubIsExpired(countdownBeginTime: Int32, timeout: Int32, at timestamp: Int32) -> Bool {
+    return countdownBeginTime > 0 && Int64(countdownBeginTime) + Int64(timeout) <= Int64(timestamp) + 1
 }
 
 /// "Deletion noticed": when a device of the user first learnt that the message of a kept copy was deleted. Telegram does not tell
 /// when it was. `earlier`: when another device of theirs saved it, if before this one (`TGHubSyncRow.captured`). Nil where there
-/// was no deletion, only media whose timer ran out, or where the time is not known.
-func tghubDeletionTime(_ facts: TGHubDeletedMessageAttribute, isSecretChat: Bool, earlier: Int32?) -> Int32? {
-    guard facts.isDeleted, facts.deletedAt > 0 else {
+/// was no deletion, only a timer that ran out, and always for self-destructing media: their copy may have been saved when they
+/// were opened.
+func tghubDeletionTime(_ facts: TGHubDeletedMessageAttribute, earlier: Int32?) -> Int32? {
+    guard facts.isDeleted, facts.deletedAt > 0, !facts.burnt, !facts.selfDestruct, !facts.isExpired else {
         return nil
-    }
-    if facts.burnt {
-        // In a secret chat the message goes with its media. `earlier` may be the time the media burnt.
-        return isSecretChat || facts.isDeletionTimeUnknown ? nil : facts.deletedAt
     }
     if let earlier, earlier > 0 {
         return min(facts.deletedAt, earlier)
@@ -374,7 +369,7 @@ public extension Account {
                 let value = rows.get(TGHubSyncRow.key(TGHubSyncRow.captured, TGHubSyncTarget.copy(key))).flatMap(TGHubSyncRow.number).flatMap { UInt32(exactly: $0) }
                 earlier = value.map { tghubSyncLocalTimestamp($0) }
             }
-            return tghubDeletionTime(facts, isSecretChat: messageId.peerId.namespace == Namespaces.Peer.SecretChat, earlier: earlier)
+            return tghubDeletionTime(facts, earlier: earlier)
         }
     }
 }
@@ -1061,7 +1056,11 @@ public final class TGHubMessageHistoryContext {
             burnt = timerStarted || opened.contains(message.id)
             viewed = timerStarted && message.flags.contains(.Incoming)
         }
-        return TGHubDeletedMessageAttribute(deletedAt: timestamp, originalNamespace: message.id.namespace, burnt: burnt, viewed: viewed, isDeleted: true, noForwards: message.isCopyProtected(), selfDestruct: message.containsSecretMedia, keptByMe: keptByMe)
+        var isExpired = false
+        if message.id.peerId.namespace == Namespaces.Peer.SecretChat, !message.containsSecretMedia, let attribute = message.autoremoveAttribute, let begin = attribute.countdownBeginTime {
+            isExpired = tghubIsExpired(countdownBeginTime: begin, timeout: attribute.timeout, at: timestamp)
+        }
+        return TGHubDeletedMessageAttribute(deletedAt: timestamp, originalNamespace: message.id.namespace, burnt: burnt, viewed: viewed, isDeleted: true, noForwards: message.isCopyProtected(), selfDestruct: message.containsSecretMedia, keptByMe: keptByMe, isExpired: isExpired)
     }
 
     private func storeCopies(_ copies: [StoreMessage], peerIds: Set<PeerId>, transaction: Transaction) {

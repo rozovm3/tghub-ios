@@ -939,7 +939,7 @@ struct TGHubSyncApplier {
                     selfDestruct: currentFacts.selfDestruct || facts.selfDestruct,
                     keptByMe: currentFacts.keptByMe || facts.keptByMe,
                     mediaInfo: currentFacts.mediaInfo ?? (tghubSyncIsPlaceholder(current.media) ? facts.mediaInfo : nil),
-                    isDeletionTimeUnknown: isDeletionNew ? currentFacts.burnt || facts.burnt : currentFacts.isDeletionTimeUnknown
+                    isExpired: currentFacts.isExpired
                 )
                 self.history.updateFacts(copyId: copyId, transaction: self.transaction, { _ in updated })
                 if isDeletionNew {
@@ -959,10 +959,6 @@ struct TGHubSyncApplier {
             }
             if copy.content.media == nil {
                 facts = facts.with(mediaInfo: currentFacts.mediaInfo)
-            }
-            if facts.isDeletionTimeUnknown && currentFacts.isDeleted && !currentFacts.isDeletionTimeUnknown {
-                // This device has seen the deletion itself.
-                facts = facts.with(deletionTimeOf: currentFacts)
             }
             let updated = tghubSyncStoreMessage(copy, copyId: copyId, isForum: chat.isForum, media: media, facts: facts)
             self.transaction.updateMessage(copyId, update: { _ in

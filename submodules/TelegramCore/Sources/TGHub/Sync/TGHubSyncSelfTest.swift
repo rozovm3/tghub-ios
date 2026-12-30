@@ -772,18 +772,15 @@ private final class TGHubSyncSelfTest {
 
     /// The time in "Deletion noticed".
     private func checkDeletionNoticed() {
-        let noticed: (Bool, Bool, Bool, Bool, Int32?) -> Int32? = { burnt, isDeleted, isUnknown, isSecretChat, earlier in
-            let facts = TGHubDeletedMessageAttribute(deletedAt: 500, originalNamespace: Namespaces.Message.Cloud, burnt: burnt, isDeleted: isDeleted, isDeletionTimeUnknown: isUnknown)
-            return tghubDeletionTime(facts, isSecretChat: isSecretChat, earlier: earlier)
+        let noticed: (Bool, Bool, Bool, Bool, Int32?) -> Int32? = { burnt, isDeleted, selfDestruct, isExpired, earlier in
+            let facts = TGHubDeletedMessageAttribute(deletedAt: 500, originalNamespace: Namespaces.Message.Cloud, burnt: burnt, isDeleted: isDeleted, selfDestruct: selfDestruct, isExpired: isExpired)
+            return tghubDeletionTime(facts, earlier: earlier)
         }
-        self.check("deletion noticed here", noticed(false, true, false, false, nil) == 500 && noticed(false, true, false, true, nil) == 500)
+        self.check("deletion noticed here", noticed(false, true, false, false, nil) == 500)
         self.check("deletion noticed first elsewhere", noticed(false, true, false, false, 400) == 400 && noticed(false, true, false, false, 600) == 500)
-        self.check("timer that ran out is no deletion", noticed(true, false, false, false, nil) == nil && noticed(true, true, false, true, nil) == nil)
-        self.check("deletion after the timer", noticed(true, true, false, false, nil) == 500 && noticed(true, true, false, false, 400) == 500)
-        self.check("deletion after the timer seen elsewhere", noticed(true, true, true, false, nil) == nil)
-        // Burnt on this device and then deleted.
-        let burnt = TGHubDeletedMessageAttribute(deletedAt: 300, originalNamespace: Namespaces.Message.Cloud, burnt: true, isDeleted: false)
-        self.check("deletion after the timer seen here", tghubDeletionTime(burnt.adding(burnt: false, viewed: false, isDeleted: true, at: 500), isSecretChat: false, earlier: 300) == 500)
+        self.check("no deletion time of self-destructing media", noticed(true, false, true, false, nil) == nil && noticed(true, true, true, false, 400) == nil && noticed(true, true, false, false, nil) == nil && noticed(false, true, true, false, nil) == nil)
+        self.check("timer that ran out is no deletion", noticed(false, true, false, true, nil) == nil)
+        self.check("timer that ran out", tghubIsExpired(countdownBeginTime: 100, timeout: 60, at: 160) && tghubIsExpired(countdownBeginTime: 100, timeout: 60, at: 159) && !tghubIsExpired(countdownBeginTime: 100, timeout: 60, at: 158) && !tghubIsExpired(countdownBeginTime: 0, timeout: 60, at: 160) && !tghubIsExpired(countdownBeginTime: 100, timeout: Int32.max, at: 160))
     }
 
     /// Which overwrites of a message of mine leave a previous version.

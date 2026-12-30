@@ -614,8 +614,7 @@ func tghubSyncFacts(_ copy: TGHubSyncCopy, now: Int32) -> TGHubDeletedMessageAtt
         noForwards: copy.flags.contains(.noForwards),
         selfDestruct: copy.flags.contains(.selfDestruct),
         keptByMe: copy.flags.contains(.keptByMe),
-        mediaInfo: copy.content.media?.tghubSyncEncoded(),
-        isDeletionTimeUnknown: copy.flags.contains(.burned) && copy.flags.contains(.deleted)
+        mediaInfo: copy.content.media?.tghubSyncEncoded()
     )
 }
 

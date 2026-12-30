@@ -1749,19 +1749,64 @@ func tghubRecordReadMark(transaction: Transaction, key: TGHubReadMarkKey, id: In
     transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
 }
 
-/// Which unread topics are muted, of those the rows of these forums count. Telegram's count of a forum stays the same when one
-/// is muted, but what a hidden or added topic does to the totals changes.
-private func tghubMutedUnreadTopics(postbox: Postbox, peerIds: Set<PeerId>) -> Signal<Set<TGHubReadMarkKey>, NoError> {
+/// The chat list group each of these chats is in, none for one that is in no list, such as a group that was left: what is
+/// hidden or added there counts in the totals of its group alone, and leaving or archiving a chat changes no count.
+private func tghubChatListGroups(postbox: Postbox, peerIds: Set<PeerId>) -> Signal<[PeerId: PeerGroupId], NoError> {
+    var viewKeys: [PeerId: PostboxViewKey] = [:]
+    for peerId in peerIds {
+        viewKeys[peerId] = .chatListIndex(id: peerId)
+    }
+    if viewKeys.isEmpty {
+        return .single([:])
+    }
+    return postbox.combinedView(keys: Array(viewKeys.values))
+    |> map { views -> [PeerId: PeerGroupId] in
+        var groups: [PeerId: PeerGroupId] = [:]
+        for (peerId, viewKey) in viewKeys {
+            if let view = views.views[viewKey] as? ChatListIndexView, view.chatListIndex != nil, let groupId = view.inclusion.groupId {
+                groups[peerId] = groupId
+            }
+        }
+        return groups
+    }
+    |> distinctUntilChanged
+}
+
+/// Which topics are muted, of those the rows of these forums count as unread. Telegram's count of a forum stays the same when
+/// one is muted, but what a hidden or added topic does to the totals changes. `chatPeerIds`: the chats with a mark of their
+/// own. The bots with topics among them have that mark in each topic, so there also topics Telegram counts nothing in.
+private func tghubMutedTopics(postbox: Postbox, forumPeerIds: Set<PeerId>, chatPeerIds: Set<PeerId>) -> Signal<Set<TGHubReadMarkKey>, NoError> {
+    return postbox.transaction { transaction -> Set<PeerId> in
+        return chatPeerIds.filter { peerId -> Bool in
+            guard peerId.namespace == Namespaces.Peer.CloudUser, let peer = transaction.getPeer(peerId) else {
+                return false
+            }
+            return tghubIsBotWithTopics(peer)
+        }
+    }
+    |> mapToSignal { botPeerIds -> Signal<Set<TGHubReadMarkKey>, NoError> in
+        return tghubMutedTopics(postbox: postbox, peerIds: forumPeerIds.union(botPeerIds), botPeerIds: botPeerIds)
+    }
+}
+
+private func tghubMutedTopics(postbox: Postbox, peerIds: Set<PeerId>, botPeerIds: Set<PeerId>) -> Signal<Set<TGHubReadMarkKey>, NoError> {
     if peerIds.isEmpty {
         return .single(Set())
     }
-    return postbox.combinedView(keys: [.unreadCounts(items: peerIds.map { UnreadMessageCountsItem.peer(id: $0, handleThreads: true) })])
+    var items: [UnreadMessageCountsItem] = []
+    for peerId in peerIds {
+        items.append(.peer(id: peerId, handleThreads: true))
+        if botPeerIds.contains(peerId) {
+            items.append(.peer(id: peerId, handleThreads: false))
+        }
+    }
+    return postbox.combinedView(keys: [.unreadCounts(items: items)])
     |> mapToSignal { _ -> Signal<Set<TGHubReadMarkKey>, NoError> in
         return postbox.transaction { transaction -> Set<TGHubReadMarkKey> in
             var topics = Set<TGHubReadMarkKey>()
             for peerId in peerIds {
                 for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: 20) {
-                    if item.info.summary.totalUnreadCount > 0 {
+                    if item.info.summary.totalUnreadCount > 0 || botPeerIds.contains(peerId) {
                         topics.insert(TGHubReadMarkKey(peerId: peerId, threadId: item.threadId))
                     }
                 }
@@ -1897,7 +1942,8 @@ public final class TGHubReadMarksContext {
             }
             // Recounted whenever one of these chats' read state or count, one of these topics' or threads' read state
             // or newest message, their unseen mentions and reactions, their notification settings or the global ones
-            // change, one of their unread topics is muted, and after messages of a topic have been deleted (`recount`).
+            // change, one of their unread topics is muted, one of them leaves its chat list group, and after messages of a topic
+            // have been deleted (`recount`).
             var unreadCountItems: [UnreadMessageCountsItem] = []
             // Both counts of each: a bot with topics has marks of either kind.
             for peerId in Set(peerIds).union(threadPeerIds) {
@@ -1916,8 +1962,13 @@ public final class TGHubReadMarksContext {
                     keys.append(.messageHistoryThreadHoles(peerId: key.peerId, threadId: threadId, namespace: Namespaces.Message.Cloud))
                 }
             }
-            return combineLatest(postbox.combinedView(keys: keys), recounts, tghubMutedUnreadTopics(postbox: postbox, peerIds: threadPeerIds))
-            |> mapToSignal { _, _, _ -> Signal<TGHubHiddenReadState, NoError> in
+            return combineLatest(
+                postbox.combinedView(keys: keys),
+                recounts,
+                tghubMutedTopics(postbox: postbox, forumPeerIds: threadPeerIds, chatPeerIds: Set(peerIds)),
+                tghubChatListGroups(postbox: postbox, peerIds: Set(peerIds).union(threadPeerIds))
+            )
+            |> mapToSignal { _, _, _, _ -> Signal<TGHubHiddenReadState, NoError> in
                 return postbox.transaction { transaction -> TGHubHiddenReadState in
                     var copies: [TGHubReadMarkKey: [TGHubUnseenCopy]] = [:]
                     if !input.copies.isEmpty {

@@ -729,6 +729,18 @@ private final class TGHubSyncSelfTest {
         self.check("badges with copies", badges[chat]?.0 == 2 && badges[other]?.0 == 2 && badges[other]?.1 == true && badges[forum]?.0 == 2)
         let totals = hidden.totalUnreadState(ChatListTotalUnreadState(absoluteCounters: [tags: ChatListTotalUnreadCounters(messageCount: 10, chatCount: 3)], filteredCounters: [:]), groupId: .root)
         self.check("all chats with copies", totals.absoluteCounters[tags]?.messageCount == 11 && totals.absoluteCounters[tags]?.chatCount == 4)
+        // The icon: a new message in a muted topic of a bot shows in its row alone, one in a group that was left (in no chat list)
+        // nowhere. An archived chat counts in the archive.
+        let iconState: (PeerGroupId?, Bool) -> TGHubHiddenReadState = { groupId, isTopicMuted in
+            return TGHubHiddenReadState(peers: [
+                forum: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 0, hiddenCount: 0, groupId: groupId, summaryTags: tags, isRemovedFromTotalUnreadCount: false, hiddenTopicCount: 0, addedTopicCount: 1, isRowMuted: isTopicMuted, messageDelta: isTopicMuted ? 0 : 1, chatDelta: isTopicMuted ? 0 : 1)
+            ])
+        }
+        let icon: (TGHubHiddenReadState, PeerGroupId) -> Int32 = { state, groupId in
+            return state.totalUnreadState(ChatListTotalUnreadState(absoluteCounters: [:], filteredCounters: [tags: ChatListTotalUnreadCounters(messageCount: 10, chatCount: 3)]), groupId: groupId).filteredCounters[tags]?.messageCount ?? 0
+        }
+        self.check("icon with a new message in a topic", icon(iconState(.root, false), .root) == 11 && icon(iconState(.root, true), .root) == 10 && iconState(.root, true).unreadCount(peerId: forum, count: Int32(0)) == 1)
+        self.check("icon with a group that was left", icon(iconState(nil, false), .root) == 10 && icon(iconState(Namespaces.PeerGroup.archive, false), .root) == 10 && icon(iconState(Namespaces.PeerGroup.archive, false), Namespaces.PeerGroup.archive) == 11)
 
         // The read states as shown.
         let state: (Int32, Int32) -> CombinedPeerReadState = { read, count in

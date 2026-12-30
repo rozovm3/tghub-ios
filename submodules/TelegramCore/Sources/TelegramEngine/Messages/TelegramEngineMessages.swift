@@ -1297,7 +1297,10 @@ public extension TelegramEngine {
             let account = self.account
             return self.account.postbox.transaction { transaction -> Void in
                 for (groupId, filterPredicate) in items {
-                    // TGHub: the kept copies of deleted messages are seen as well.
+                    // TGHub: a forum unread by our own count alone, then the kept copies of deleted messages, are read as well.
+                    for peerId in account.tghubGhostMode.readMarks.uncountedPeerIds(transaction: transaction, groupId: groupId._asGroup(), filterPredicate: filterPredicate) {
+                        _internal_togglePeerUnreadMarkInteractively(transaction: transaction, network: account.network, viewTracker: account.viewTracker, peerId: peerId, setToValue: false)
+                    }
                     tghubMarkAllCopiesSeen(transaction: transaction, groupId: groupId._asGroup(), filterPredicate: filterPredicate)
                     _internal_markAllChatsAsReadInteractively(transaction: transaction, network: self.account.network, viewTracker: account.viewTracker, groupId: groupId._asGroup(), filterPredicate: filterPredicate)
                 }
@@ -1332,11 +1335,10 @@ public extension TelegramEngine {
         public func togglePeersUnreadMarkInteractively(peerIds: [EnginePeer.Id], setToValue: Bool?) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 for peerId in peerIds {
-                    // TGHub: "Mark as read" where only kept copies of deleted messages are unread.
-                    if setToValue != true && self.account.tghubGhostMode.readMarks.markCopiesRead(transaction: transaction, peerId: peerId, threadId: nil) {
-                        continue
-                    }
-                    _internal_togglePeerUnreadMarkInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, setToValue: setToValue)
+                    // TGHub: "Mark as read" of what only we have as unread.
+                    self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: nil, setToValue: setToValue, { setToValue in
+                        _internal_togglePeerUnreadMarkInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, setToValue: setToValue)
+                    })
                 }
             }
             |> ignoreValues
@@ -1344,20 +1346,18 @@ public extension TelegramEngine {
         
         public func togglePeerUnreadMarkInteractively(peerId: EnginePeer.Id, threadId: Int64, setToValue: Bool?) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
-                if setToValue != true && self.account.tghubGhostMode.readMarks.markCopiesRead(transaction: transaction, peerId: peerId, threadId: threadId) {
-                    return
-                }
-                _internal_toggleForumThreadUnreadMarkInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId, setToValue: setToValue)
+                self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: threadId, setToValue: setToValue, { setToValue in
+                    _internal_toggleForumThreadUnreadMarkInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId, setToValue: setToValue)
+                })
             }
             |> ignoreValues
         }
         
         public func markForumThreadAsRead(peerId: EnginePeer.Id, threadId: Int64) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
-                if self.account.tghubGhostMode.readMarks.markCopiesRead(transaction: transaction, peerId: peerId, threadId: threadId) {
-                    return
-                }
-                _internal_markForumThreadAsReadInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId)
+                self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: threadId, setToValue: false, { _ in
+                    _internal_markForumThreadAsReadInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId)
+                })
             }
             |> ignoreValues
         }
@@ -1365,10 +1365,9 @@ public extension TelegramEngine {
         public func markForumThreadsAsRead(peerId: EnginePeer.Id, threadIds: [Int64]) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 for threadId in threadIds {
-                    if self.account.tghubGhostMode.readMarks.markCopiesRead(transaction: transaction, peerId: peerId, threadId: threadId) {
-                        continue
-                    }
-                    _internal_markForumThreadAsReadInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId)
+                    self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: threadId, setToValue: false, { _ in
+                        _internal_markForumThreadAsReadInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId)
+                    })
                 }
             }
             |> ignoreValues

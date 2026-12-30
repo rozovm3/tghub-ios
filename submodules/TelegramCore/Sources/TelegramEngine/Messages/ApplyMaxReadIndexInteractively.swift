@@ -230,7 +230,9 @@ func _internal_toggleForumThreadUnreadMarkInteractively(transaction: Transaction
         return
     }
     
-    let setToValue = setToValue ?? !(data.incomingUnreadCount != 0 || data.isMarkedUnread)
+    // TGHub: also unread by our own count alone.
+    let tghubIsUnread = tghubHasUncountedUnread(transaction: transaction, peerId: peerId, threadId: threadId)
+    let setToValue = setToValue ?? !(data.incomingUnreadCount != 0 || data.isMarkedUnread || tghubIsUnread)
     
     if setToValue {
         data.isMarkedUnread = true
@@ -245,7 +247,7 @@ func _internal_toggleForumThreadUnreadMarkInteractively(transaction: Transaction
             }
         }
     } else {
-        if data.incomingUnreadCount != 0 || data.isMarkedUnread {
+        if data.incomingUnreadCount != 0 || data.isMarkedUnread || tghubIsUnread {
             data.incomingUnreadCount = 0
             data.isMarkedUnread = false
             data.maxIncomingReadId = max(messageIndex.id.id, data.maxIncomingReadId)
@@ -276,7 +278,8 @@ func _internal_markForumThreadAsReadInteractively(transaction: Transaction, netw
     guard let messageIndex = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])) else {
         return
     }
-    if data.incomingUnreadCount != 0 {
+    // TGHub: also unread by our own count alone.
+    if data.incomingUnreadCount != 0 || tghubHasUncountedUnread(transaction: transaction, peerId: peerId, threadId: threadId) {
         data.incomingUnreadCount = 0
         data.isMarkedUnread = false
         data.maxIncomingReadId = max(messageIndex.id.id, data.maxIncomingReadId)
@@ -313,7 +316,8 @@ func _internal_togglePeerUnreadMarkInteractively(transaction: Transaction, netwo
             guard let messageIndex = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: item.threadId, namespaces: Set([Namespaces.Message.Cloud])) else {
                 continue
             }
-            if data.incomingUnreadCount != 0 {
+            // TGHub: also unread by our own count alone.
+            if data.incomingUnreadCount != 0 || tghubHasUncountedUnread(transaction: transaction, peerId: peerId, threadId: item.threadId) {
                 data.incomingUnreadCount = 0
                 data.isMarkedUnread = false
                 data.maxIncomingReadId = max(messageIndex.id.id, data.maxIncomingReadId)

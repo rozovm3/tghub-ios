@@ -50,6 +50,11 @@ public func chatListSelectionOptions(context: AccountContext, peerIds: Set<Engin
                     break
                 }
             }
+            // TGHub: also what only we have as unread.
+            if !hasUnread {
+                let tghubHiddenRead = context.account.tghubGhostMode.readMarks.currentHiddenRead
+                hasUnread = peerIds.contains(where: { tghubHiddenRead.isUnread(peerId: $0, isUnread: false) })
+            }
             return ChatListSelectionOptions(read: .selective(enabled: hasUnread), delete: true)
         }
         |> distinctUntilChanged
@@ -85,6 +90,11 @@ public func forumSelectionOptions(context: AccountContext, peerId: EnginePeer.Id
                 hasUnread = true
                 break
             }
+        }
+        // TGHub: also what only we have as unread.
+        if !hasUnread {
+            let tghubHiddenRead = context.account.tghubGhostMode.readMarks.currentHiddenRead
+            hasUnread = threadIds.contains(where: { tghubHiddenRead.unreadCount(peerId: peerId, threadId: $0, count: 0) != 0 })
         }
         return ChatListSelectionOptions(read: .selective(enabled: hasUnread), delete: canDelete)
     }

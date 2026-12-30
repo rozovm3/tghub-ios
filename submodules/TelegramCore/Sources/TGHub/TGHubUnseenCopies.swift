@@ -355,20 +355,25 @@ func tghubMarkCopiesSeen(transaction: Transaction, peerId: PeerId, threadId: Int
     })
 }
 
+/// Whether a chat that shows as unread is in a chat list group (within a folder).
+func tghubIsListed(transaction: Transaction, peer: Peer, groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?) -> Bool {
+    if transaction.getPeerChatListIndex(peer.id)?.0 != groupId {
+        return false
+    }
+    guard let filterPredicate, !filterPredicate.pinnedPeerIds.contains(peer.id) else {
+        return true
+    }
+    // A secret chat has the settings of its user.
+    let settingsPeerId = peer.notificationSettingsPeerId ?? peer.id
+    let isRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: transaction.getGlobalNotificationSettings(), peer: peer, peerSettings: transaction.getPeerNotificationSettings(id: settingsPeerId))
+    return filterPredicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: true, isContact: transaction.isPeerContact(peerId: settingsPeerId), messageCounterResult: nil)
+}
+
 /// `tghubMarkCopiesSeen` for every chat of a chat list group (within a folder): "Read all".
 func tghubMarkAllCopiesSeen(transaction: Transaction, groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?) {
-    let globalSettings = transaction.getGlobalNotificationSettings()
     for peerId in Set(tghubStoredUnseenCopies(transaction: transaction).copies.map { $0.peerId }) {
-        guard let peer = transaction.getPeer(peerId), transaction.getPeerChatListIndex(peerId)?.0 == groupId else {
+        guard let peer = transaction.getPeer(peerId), tghubIsListed(transaction: transaction, peer: peer, groupId: groupId, filterPredicate: filterPredicate) else {
             continue
-        }
-        if let filterPredicate, !filterPredicate.pinnedPeerIds.contains(peerId) {
-            // A secret chat has the settings of its user.
-            let settingsPeerId = peer.notificationSettingsPeerId ?? peerId
-            let isRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalSettings, peer: peer, peerSettings: transaction.getPeerNotificationSettings(id: settingsPeerId))
-            if !filterPredicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: true, isContact: transaction.isPeerContact(peerId: settingsPeerId), messageCounterResult: nil) {
-                continue
-            }
         }
         tghubMarkCopiesSeen(transaction: transaction, peerId: peerId, threadId: nil)
     }

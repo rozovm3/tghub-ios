@@ -40,6 +40,7 @@ private final class TGHubSyncSelfTest {
         self.checkHiddenBadges()
         self.checkUnseenCopies()
         self.checkReadHere()
+        self.checkDeletionNoticed()
         self.checkAccountOrder()
         self.checkLinks()
         self.checkMoving()
@@ -767,6 +768,22 @@ private final class TGHubSyncSelfTest {
         self.check("seen in a channel left", id(30, Int32.max - 1, Int32.max - 1, true) == 30)
         self.check("nothing to be seen", id(nil, 0, 0, true) == nil)
         self.check("seen without messages", tghubIsSeenWithoutMessages(mark: 35, known: 35) && !tghubIsSeenWithoutMessages(mark: 34, known: 35) && !tghubIsSeenWithoutMessages(mark: 35, known: 0))
+    }
+
+    /// The time in "Deletion noticed".
+    private func checkDeletionNoticed() {
+        let noticed: (Bool, Bool, Bool, Bool, Int32?) -> Int32? = { burnt, isDeleted, isUnknown, isSecretChat, earlier in
+            let facts = TGHubDeletedMessageAttribute(deletedAt: 500, originalNamespace: Namespaces.Message.Cloud, burnt: burnt, isDeleted: isDeleted, isDeletionTimeUnknown: isUnknown)
+            return tghubDeletionTime(facts, isSecretChat: isSecretChat, earlier: earlier)
+        }
+        self.check("deletion noticed here", noticed(false, true, false, false, nil) == 500 && noticed(false, true, false, true, nil) == 500)
+        self.check("deletion noticed first elsewhere", noticed(false, true, false, false, 400) == 400 && noticed(false, true, false, false, 600) == 500)
+        self.check("timer that ran out is no deletion", noticed(true, false, false, false, nil) == nil && noticed(true, true, false, true, nil) == nil)
+        self.check("deletion after the timer", noticed(true, true, false, false, nil) == 500 && noticed(true, true, false, false, 400) == 500)
+        self.check("deletion after the timer seen elsewhere", noticed(true, true, true, false, nil) == nil)
+        // Burnt on this device and then deleted.
+        let burnt = TGHubDeletedMessageAttribute(deletedAt: 300, originalNamespace: Namespaces.Message.Cloud, burnt: true, isDeleted: false)
+        self.check("deletion after the timer seen here", tghubDeletionTime(burnt.adding(burnt: false, viewed: false, isDeleted: true, at: 500), isSecretChat: false, earlier: 300) == 500)
     }
 
     /// Which overwrites of a message of mine leave a previous version.

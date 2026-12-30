@@ -65,7 +65,7 @@ private func detailsDateText(_ timestamp: Int32, presentationData: PresentationD
     return presentationData.strings.Time_MediumDate(dateText, timeText).string
 }
 
-private func messageDetailsEntries(message: EngineMessage, accountPeerId: EnginePeer.Id, presentationData: PresentationData) -> [TGHubMessageDetailsEntry] {
+private func messageDetailsEntries(message: EngineMessage, deletionNoticed: Int32?, accountPeerId: EnginePeer.Id, presentationData: PresentationData) -> [TGHubMessageDetailsEntry] {
     let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
     let rawMessage = message._asMessage()
     let botApi = TGHubInterface.current.peerIdFormat == .botApi
@@ -105,6 +105,7 @@ private func messageDetailsEntries(message: EngineMessage, accountPeerId: Engine
         }
     }
     addDate(strings.detailsEdited, editDate)
+    addDate(strings.detailsDeletionNoticed, deletionNoticed)
     addDate(strings.detailsForwarded, rawMessage.forwardInfo?.date)
 
     let chatPeerId: EnginePeer.Id?
@@ -166,11 +167,11 @@ public func tghubMessageDetailsController(context: AccountContext, message: Engi
         presentImpl?(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: false, action: { _ in return false }))
     })
     let accountPeerId = context.account.peerId
-    let signal = context.sharedContext.presentationData
+    let signal = combineLatest(context.sharedContext.presentationData, context.account.tghubDeletionNoticed(messageId: message.id))
     |> deliverOnMainQueue
-    |> map { presentationData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, deletionNoticed -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
-        let entries = messageDetailsEntries(message: message, accountPeerId: accountPeerId, presentationData: presentationData)
+        let entries = messageDetailsEntries(message: message, deletionNoticed: deletionNoticed, accountPeerId: accountPeerId, presentationData: presentationData)
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(strings.menuDetails), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, animateChanges: false)
         return (controllerState, (listState, arguments))

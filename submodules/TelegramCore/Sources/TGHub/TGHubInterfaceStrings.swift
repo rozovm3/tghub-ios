@@ -84,6 +84,8 @@ public extension TGHubStrings {
     var detailsMessageId: String { return self.pick("ID сообщения", "Message ID") }
     var detailsSent: String { return self.pick("Отправлено", "Sent") }
     var detailsEdited: String { return self.pick("Изменено", "Edited") }
+    /// Not when it was deleted: Telegram does not tell that.
+    var detailsDeletionNoticed: String { return self.pick("Удаление замечено", "Deletion noticed") }
     var detailsForwarded: String { return self.pick("Переслано, исходная дата", "Forwarded, original date") }
     var detailsSenderId: String { return self.pick("ID отправителя", "Sender ID") }
     var detailsChatId: String { return self.pick("ID чата", "Chat ID") }

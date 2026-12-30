@@ -938,7 +938,8 @@ struct TGHubSyncApplier {
                     noForwards: current.tghubIsProtectedCopy || (facts.noForwards ?? false),
                     selfDestruct: currentFacts.selfDestruct || facts.selfDestruct,
                     keptByMe: currentFacts.keptByMe || facts.keptByMe,
-                    mediaInfo: currentFacts.mediaInfo ?? (tghubSyncIsPlaceholder(current.media) ? facts.mediaInfo : nil)
+                    mediaInfo: currentFacts.mediaInfo ?? (tghubSyncIsPlaceholder(current.media) ? facts.mediaInfo : nil),
+                    isDeletionTimeUnknown: isDeletionNew ? currentFacts.burnt || facts.burnt : currentFacts.isDeletionTimeUnknown
                 )
                 self.history.updateFacts(copyId: copyId, transaction: self.transaction, { _ in updated })
                 if isDeletionNew {

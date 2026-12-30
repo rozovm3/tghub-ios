@@ -135,6 +135,18 @@ extension PostboxImpl {
 /// `Namespaces.Message.TGHubDeleted` of TelegramCore: the kept copies of deleted messages.
 let tghubKeptMessagesNamespace: MessageId.Namespace = 0x5447
 
+/// What stands for it in the keys of the chat list's table, which have one byte for a namespace. Upstream's are 0...10, and
+/// 126 and 127 in bounds.
+private let tghubKeptMessagesKeyValue: Int8 = 0x54
+
+func tghubChatListKeyValue(_ namespace: MessageId.Namespace) -> Int8 {
+    return namespace == tghubKeptMessagesNamespace ? tghubKeptMessagesKeyValue : Int8(namespace)
+}
+
+func tghubChatListNamespace(fromKeyValue value: Int8) -> MessageId.Namespace {
+    return value == tghubKeptMessagesKeyValue ? tghubKeptMessagesNamespace : Int32(value)
+}
+
 /// Up to where the user's own "Clear history" or "Delete chat" took the kept copies out of the chat list.
 private struct TGHubKeptMessagesFloors: Codable {
     /// Stands for the whole chat in place of a thread id.

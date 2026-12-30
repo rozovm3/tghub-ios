@@ -69,7 +69,7 @@ private func extractKey(_ key: ValueBoxKey) -> (groupId: PeerGroupId, pinningInd
         index: MessageIndex(
             id: MessageId(
                 peerId: PeerId(key.getInt64(4 + 2 + 4 + 1 + 4)),
-                namespace: Int32(key.getInt8(4 + 2 + 4)),
+                namespace: tghubChatListNamespace(fromKeyValue: key.getInt8(4 + 2 + 4)), // TGHub: kept copies
                 id: key.getInt32(4 + 2 + 4 + 1)
             ),
             timestamp: key.getInt32(4 + 2)
@@ -146,7 +146,7 @@ final class ChatListTable: Table {
         key.setInt32(0, value: groupId.rawValue)
         key.setUInt16(4, value: keyValueForChatListPinningIndex(index.pinningIndex))
         key.setInt32(4 + 2, value: index.messageIndex.timestamp)
-        key.setInt8(4 + 2 + 4, value: Int8(index.messageIndex.id.namespace))
+        key.setInt8(4 + 2 + 4, value: tghubChatListKeyValue(index.messageIndex.id.namespace)) // TGHub: kept copies
         key.setInt32(4 + 2 + 4 + 1, value: index.messageIndex.id.id)
         key.setInt64(4 + 2 + 4 + 1 + 4, value: index.messageIndex.id.peerId.toInt64())
         key.setInt8(4 + 2 + 4 + 1 + 4 + 8, value: type.rawValue)

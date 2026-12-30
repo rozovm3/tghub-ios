@@ -962,7 +962,7 @@ private func tghubThreadStoredUnreadCount(transaction: Transaction, peerId: Peer
 
 /// Whether `tghubThreadStoredUnreadCount` finds any, for many topics at once: it reads no more than it needs, which mostly is
 /// the newest message.
-private func tghubThreadHasStoredUnread(transaction: Transaction, peerId: PeerId, threadId: Int64, after edge: Int32) -> Bool {
+func tghubThreadHasStoredUnread(transaction: Transaction, peerId: PeerId, threadId: Int64, after edge: Int32) -> Bool {
     guard let top = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])), top.id.id > edge else {
         return false
     }

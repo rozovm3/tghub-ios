@@ -313,7 +313,7 @@ final class ChatListV2ScreenComponent: Component {
                                 action: value.isEnabled ? {
                                     action(option)
                                 } : nil
-                            )] + tghubToolbarItems(readHere: tghubReadHere, action: {
+                            )].tghubAdding(readHere: tghubReadHere, action: {
                                 action(.tghubReadHere)
                             }),
                             background: .panel

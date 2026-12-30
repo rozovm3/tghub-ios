@@ -46,11 +46,15 @@ extension TGHubReadMarksContext {
         var marks: [(key: TGHubReadMarkKey, id: Int32)] = []
         if readsByTopic || isBotWithTopics {
             let stored = tghubStoredReadMarks(transaction: transaction)
+            let groupReadId = tghubReadEdge(transaction: transaction, key: TGHubReadMarkKey(peerId: peerId, threadId: nil)) ?? 0
             for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: TGHubReadMarksContext.maxReadHereTopics) {
                 let key = TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)
-                // One with a mark may have messages that Telegram's count lacks.
-                guard item.info.summary.totalUnreadCount > 0 || stored.marks[key] != nil else {
-                    continue
+                // Telegram's count may lack messages of one with a mark, and of one that was never read.
+                if item.info.summary.totalUnreadCount <= 0 && stored.marks[key] == nil {
+                    let edge = max(groupReadId, item.info.data.get(MessageHistoryThreadData.self)?.maxIncomingReadId ?? 0)
+                    if !tghubThreadHasStoredUnread(transaction: transaction, peerId: peerId, threadId: item.threadId, after: edge) {
+                        continue
+                    }
                 }
                 if let id = self.readHereTopicId(transaction: transaction, peerId: peerId, threadId: item.threadId) {
                     marks.append((key: key, id: id))
@@ -91,16 +95,24 @@ extension TGHubReadMarksContext {
         })
     }
 
-    /// Marks a chat or one of its topics as seen up to the newest message known now, with the kept copies of deleted messages.
-    /// Nothing where reads are not held back. The result: up to which message the chat's notifications go.
-    fileprivate func readHere(transaction: Transaction, peerId: PeerId, threadId: Int64?) -> MessageId? {
-        guard peerId != self.accountPeerId, tghubHoldsReads(transaction: transaction, peerId: peerId), let peer = transaction.getPeer(peerId) else {
-            return nil
+    /// Marks chats (`threadId`: one of their topics) as seen up to the newest message known now, with the kept copies of deleted
+    /// messages. Nothing where reads are not held back. The result: up to which messages the notifications of chats go.
+    fileprivate func readHere(transaction: Transaction, _ chats: [(peerId: PeerId, threadId: Int64?)]) -> [MessageId] {
+        var marks: [(key: TGHubReadMarkKey, id: Int32)] = []
+        var lastIds: [MessageId] = []
+        for (peerId, threadId) in chats {
+            guard peerId != self.accountPeerId, tghubHoldsReads(transaction: transaction, peerId: peerId), let peer = transaction.getPeer(peerId) else {
+                continue
+            }
+            let (chatMarks, lastId) = self.readHereMarks(transaction: transaction, peer: peer, threadId: threadId)
+            marks.append(contentsOf: chatMarks)
+            if let lastId {
+                lastIds.append(lastId)
+            }
+            tghubMarkCopiesSeen(transaction: transaction, peerId: peerId, threadId: threadId)
         }
-        let (marks, last) = self.readHereMarks(transaction: transaction, peer: peer, threadId: threadId)
-        tghubMarkCopiesSeen(transaction: transaction, peerId: peerId, threadId: threadId)
         tghubRecordReadMarks(transaction: transaction, marks)
-        return last
+        return lastIds
     }
 }
 
@@ -128,7 +140,7 @@ public extension Account {
         let readMarks: TGHubReadMarksContext = self.tghubGhostMode.readMarks
         let stateManager: AccountStateManager = self.stateManager
         return self.postbox.transaction { transaction -> [MessageId] in
-            return peerIds.compactMap { readMarks.readHere(transaction: transaction, peerId: $0, threadId: nil) }
+            return readMarks.readHere(transaction: transaction, peerIds.map { (peerId: $0, threadId: nil) })
         }
         |> afterNext { ids in
             // As with a read that was held back; the notifications of topics go by their marks.
@@ -143,9 +155,7 @@ public extension Account {
     func tghubReadHere(peerId: PeerId, threadIds: [Int64]) -> Signal<Never, NoError> {
         let readMarks: TGHubReadMarksContext = self.tghubGhostMode.readMarks
         return self.postbox.transaction { transaction -> Void in
-            for threadId in threadIds {
-                let _ = readMarks.readHere(transaction: transaction, peerId: peerId, threadId: threadId)
-            }
+            let _ = readMarks.readHere(transaction: transaction, threadIds.map { (peerId: peerId, threadId: $0) })
         }
         |> ignoreValues
     }

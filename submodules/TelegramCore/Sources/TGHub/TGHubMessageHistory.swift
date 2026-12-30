@@ -331,6 +331,11 @@ public final class TGHubDeletedMessageAttribute: MessageAttribute {
         return TGHubDeletedMessageAttribute(deletedAt: self.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: self.isForeign, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe, mediaInfo: mediaInfo, isDeletionTimeUnknown: self.isDeletionTimeUnknown)
     }
 
+    /// The same copy with the time of the deletion as `other` knows it.
+    func with(deletionTimeOf other: TGHubDeletedMessageAttribute) -> TGHubDeletedMessageAttribute {
+        return TGHubDeletedMessageAttribute(deletedAt: other.deletedAt, originalNamespace: self.originalNamespace, burnt: self.burnt, viewed: self.viewed, isDeleted: self.isDeleted, isForeign: self.isForeign, noForwards: self.noForwards, selfDestruct: self.selfDestruct, keptByMe: self.keptByMe, mediaInfo: self.mediaInfo, isDeletionTimeUnknown: other.isDeletionTimeUnknown)
+    }
+
     func isSame(as other: TGHubDeletedMessageAttribute) -> Bool {
         return self.deletedAt == other.deletedAt && self.originalNamespace == other.originalNamespace && self.burnt == other.burnt && self.viewed == other.viewed && self.isDeleted == other.isDeleted && self.isForeign == other.isForeign && self.noForwards == other.noForwards && self.selfDestruct == other.selfDestruct && self.keptByMe == other.keptByMe && self.mediaInfo == other.mediaInfo && self.isDeletionTimeUnknown == other.isDeletionTimeUnknown
     }

@@ -960,6 +960,10 @@ struct TGHubSyncApplier {
             if copy.content.media == nil {
                 facts = facts.with(mediaInfo: currentFacts.mediaInfo)
             }
+            if facts.isDeletionTimeUnknown && currentFacts.isDeleted && !currentFacts.isDeletionTimeUnknown {
+                // This device has seen the deletion itself.
+                facts = facts.with(deletionTimeOf: currentFacts)
+            }
             let updated = tghubSyncStoreMessage(copy, copyId: copyId, isForum: chat.isForum, media: media, facts: facts)
             self.transaction.updateMessage(copyId, update: { _ in
                 return .update(updated)

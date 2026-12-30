@@ -438,7 +438,13 @@ def build():
     root = work()
     repo = root / "Telegram-iOS"
     require(PLACEHOLDER_API_HASH not in prepared_variables(repo), "prepared for the self-test, not for an app")
-    run(bazel_arguments(root, repo), cwd=repo)
+    arguments = bazel_arguments(root, repo)
+    try:
+        run(arguments, cwd=repo)
+    except subprocess.CalledProcessError:
+        # Now and then a step of Telegram's tools fails by chance. What is built stays; a real error fails again.
+        summary("- The build failed once; what was missing is built again.")
+        run(arguments, cwd=repo)
 
 
 # ---------------------------------------------------------------- selftest

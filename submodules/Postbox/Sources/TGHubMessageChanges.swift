@@ -147,6 +147,12 @@ func tghubChatListNamespace(fromKeyValue value: Int8) -> MessageId.Namespace {
     return value == tghubKeptMessagesKeyValue ? tghubKeptMessagesNamespace : Int32(value)
 }
 
+/// The namespace of a message the storage box notes for a file. It keeps one byte, 255 for all above: of those only the kept
+/// copies are there (upstream's are 0...10). So files noted before this are found too.
+public func tghubStoredMessageNamespace(_ value: UInt8) -> MessageId.Namespace {
+    return value == UInt8.max ? tghubKeptMessagesNamespace : Int32(value)
+}
+
 /// The namespace a message is ordered by within its second (`MessageIndex.<`): of a kept copy, that of the messages the
 /// server gives their ids (in a secret chat, 3, of the received ones). Without this it would come after all others of the
 /// second, or, as a history view parts them at its anchor by their ids alone, in another place with each anchor. The copies

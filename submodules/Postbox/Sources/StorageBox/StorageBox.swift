@@ -911,9 +911,10 @@ public final class StorageBox {
                                 let messageNamespace: UInt8 = subKey.getUInt8(16 + 8)
                                 let messageId = subKey.getInt32(16 + 8 + 1)
                                 
+                                // TGHub: a file only a kept copy has is listed with it (`tghubStoredMessageNamespace`).
                                 if messageId != 0 {
-                                    allStats.total.contentTypes[contentType]?.messages[MessageId(peerId: PeerId(peerId), namespace: Int32(messageNamespace), id: messageId), default: 0] += info.size
-                                    allStats.peers[PeerId(peerId)]?.contentTypes[contentType]?.messages[MessageId(peerId: PeerId(peerId), namespace: Int32(messageNamespace), id: messageId), default: 0] += info.size
+                                    allStats.total.contentTypes[contentType]?.messages[MessageId(peerId: PeerId(peerId), namespace: tghubStoredMessageNamespace(messageNamespace), id: messageId), default: 0] += info.size
+                                    allStats.peers[PeerId(peerId)]?.contentTypes[contentType]?.messages[MessageId(peerId: PeerId(peerId), namespace: tghubStoredMessageNamespace(messageNamespace), id: messageId), default: 0] += info.size
                                 }
                                 
                                 return true

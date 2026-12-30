@@ -25,6 +25,16 @@ final class StorageBoxPeerStatsTests: XCTestCase {
         super.tearDown()
     }
 
+    /// TGHub: the kept copy of a deleted message is found by the byte its file is noted with.
+    func testAFileOfAKeptCopyIsListedWithIt() {
+        let peerId = self.peer(1)
+        self.storageBox.add(reference: StorageBox.Reference(peerId: peerId.toInt64(), messageNamespace: UInt8(clamping: tghubKeptMessagesNamespace), messageId: 7), to: self.itemId("photo"), contentType: self.contentType)
+        self.storageBox.update(id: self.itemId("photo"), size: 100)
+
+        let copyId = MessageId(peerId: peerId, namespace: tghubKeptMessagesNamespace, id: 7)
+        XCTAssertEqual(self.allStats().peers[peerId]?.contentTypes[self.contentType]?.messages[copyId], 100)
+    }
+
     // MARK: - Helpers
 
     private func peer(_ id: Int64) -> PeerId {

@@ -29,8 +29,10 @@ extension ChatListV2Screen {
             self.context.engine.data.get(
                 TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
             ),
-            filterPeersAreMuted
-        ).startStandalone(next: { [weak self] filters, premiumLimits, filterPeersAreMuted in
+            filterPeersAreMuted,
+            // TGHub: what only shows as read is for "Read All" too.
+            tghubFolderHasHiddenUnread(context: context, filterId: id)
+        ).startStandalone(next: { [weak self] filters, premiumLimits, filterPeersAreMuted, tghubHasHiddenUnread in
             guard let self else {
                 return
             }
@@ -171,7 +173,7 @@ extension ChatListV2Screen {
                     if let filterEntries = self.shared.folders?.tabEntries {
                         for filterEntry in filterEntries {
                             if case let .filter(filterId, _, unread) = filterEntry, filterId == id {
-                                if unread.value > 0 {
+                                if unread.value > 0 || tghubHasHiddenUnread {
                                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_ReadAll, textColor: .primary, icon: { theme in
                                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadAll"), color: theme.contextMenu.primaryColor)
                                     }, action: { [weak self] c, f in

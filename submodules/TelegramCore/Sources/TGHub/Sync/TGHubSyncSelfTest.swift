@@ -758,7 +758,7 @@ private final class TGHubSyncSelfTest {
     /// Up to where "Read only for me" goes.
     private func checkReadHere() {
         let id: (Int32?, Int32, Int32, Bool) -> Int32? = { top, known, read, hasGap in
-            return tghubReadHereId(top: top, known: known, read: read, hasGap: { _ in hasGap })
+            return tghubReadHereId(top: top, known: known, read: read, edge: 40, hasGap: { _ in hasGap })
         }
         self.check("seen to the newest message", id(30, 30, 10, false) == 30 && id(30, 0, 10, false) == 30)
         // Telegram has told of 35: some up to it may be missing here, or it is one that was deleted.
@@ -766,6 +766,8 @@ private final class TGHubSyncSelfTest {
         self.check("seen to the newest message left", id(30, 35, 10, false) == 30)
         self.check("seen where nothing unread is stored", id(10, 35, 10, false) == 35 && id(nil, 35, 0, false) == 35)
         self.check("seen in a channel left", id(30, Int32.max - 1, Int32.max - 1, true) == 30)
+        // 45 came after the tap.
+        self.check("seen to what was known at the tap", id(30, 45, 10, true) == 40 && id(40, 45, 10, true) == 40)
         self.check("nothing to be seen", id(nil, 0, 0, true) == nil)
         self.check("seen without messages", tghubIsSeenWithoutMessages(mark: 35, known: 35) && !tghubIsSeenWithoutMessages(mark: 34, known: 35) && !tghubIsSeenWithoutMessages(mark: 35, known: 0))
     }

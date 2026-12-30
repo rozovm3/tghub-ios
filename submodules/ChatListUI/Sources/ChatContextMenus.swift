@@ -125,14 +125,17 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                     return .single([])
                 }
                 
-                return context.engine.data.get(
+                let menuData = context.engine.data.get(
                     TelegramEngine.EngineData.Item.Peer.IsContact(id: peer.id),
                     TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: peer.id),
                     TelegramEngine.EngineData.Item.NotificationSettings.Global(),
                     // TGHub: of the chat itself. `peer` of a secret chat is its user, whose own chat may be read when this is not.
                     TelegramEngine.EngineData.Item.Messages.PeerReadCounters(id: peerId)
                 )
-                |> map { [weak chatListController] isContact, notificationSettings, globalNotificationSettings, readCounters -> [ContextMenuItem] in
+                // TGHub: with what "Read only for me" would mark.
+                return combineLatest(menuData, context.account.tghubReadHereTargets(peerIds: [peerId]))
+                |> map { [weak chatListController] menuData, tghubReadHereTargets -> [ContextMenuItem] in
+                    let (isContact, notificationSettings, globalNotificationSettings, readCounters) = menuData
                     if promoInfo != nil {
                         return []
                     }
@@ -378,9 +381,9 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                                     let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: false).startStandalone()
                                     f(.default)
                                 })))
-                                if context.account.tghubCanReadHere(peerId: peerId, readCounters: readCounters) {
+                                if !tghubReadHereTargets.isEmpty, context.account.tghubCanReadHere(peerId: peerId, readCounters: readCounters) {
                                     items.append(tghubReadHereMenuItem(strings: strings, action: {
-                                        let _ = context.account.tghubReadHere(peerIds: [peerId]).startStandalone()
+                                        let _ = context.account.tghubReadHere(tghubReadHereTargets).startStandalone()
                                     }))
                                 }
                             } else if !isForum {
@@ -625,13 +628,16 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
     let strings = presentationData.strings
 
-    return context.engine.data.get(
+    let menuData = context.engine.data.get(
         TelegramEngine.EngineData.Item.Peer.Peer(id: peerId),
         TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: peerId),
         TelegramEngine.EngineData.Item.Peer.ThreadData(id: peerId, threadId: threadId),
         TelegramEngine.EngineData.Item.NotificationSettings.Global()
     )
-    |> mapToSignal { [chatListController] peer, peerNotificationSettings, threadData, globalNotificationSettings -> Signal<[ContextMenuItem], NoError> in
+    // TGHub: with what "Read only for me" would mark.
+    return combineLatest(menuData, context.account.tghubReadHereTargets(peerId: peerId, threadIds: [threadId]))
+    |> mapToSignal { [chatListController] menuData, tghubReadHereTargets -> Signal<[ContextMenuItem], NoError> in
+        let (peer, peerNotificationSettings, threadData, globalNotificationSettings) = menuData
         guard let peer else {
             return .single([])
         }
@@ -705,9 +711,9 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
                 let _ = context.engine.messages.markForumThreadAsRead(peerId: peerId, threadId: threadId).startStandalone()
                 f(.default)
             })))
-            if context.account.tghubCanReadHere(peerId: peerId, threadId: threadId, data: threadData) {
+            if !tghubReadHereTargets.isEmpty, context.account.tghubCanReadHere(peerId: peerId, threadId: threadId, data: threadData) {
                 items.append(tghubReadHereMenuItem(strings: strings, action: {
-                    let _ = context.account.tghubReadHere(peerId: peerId, threadIds: [threadId]).startStandalone()
+                    let _ = context.account.tghubReadHere(tghubReadHereTargets).startStandalone()
                 }))
             }
         }
@@ -1054,8 +1060,9 @@ public func savedMessagesPeerMenuItems(context: AccountContext, threadId: Int64,
 }
 
 /// The long-press menu of a row of a sub-chat list (`chatListSubChatActions`): every item acts on `parentPeerId`'s
-/// thread with `peerId`, never on `peerId`'s own chat. `tghubThreadData`: that thread's, for "Read only for me".
-public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, actions: [ChatListSubChatAction], tghubThreadData: MessageHistoryThreadData?, chatListController: ChatListMenuHost) -> [ContextMenuItem] {
+/// thread with `peerId`, never on `peerId`'s own chat. `tghubThreadData`: that thread's, and
+/// `tghubReadHereTargets`, for "Read only for me".
+public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, actions: [ChatListSubChatAction], tghubThreadData: MessageHistoryThreadData?, tghubReadHereTargets: [TGHubReadHereTarget], chatListController: ChatListMenuHost) -> [ContextMenuItem] {
     let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
     let threadId = peerId.toInt64()
 
@@ -1099,9 +1106,9 @@ public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: Engi
         }
     }
     // TGHub: beside "Mark as Read".
-    if let index = actions.firstIndex(of: .markAsRead), let tghubThreadData, context.account.tghubCanReadHere(peerId: parentPeerId, threadId: threadId, data: tghubThreadData) {
+    if let index = actions.firstIndex(of: .markAsRead), let tghubThreadData, !tghubReadHereTargets.isEmpty, context.account.tghubCanReadHere(peerId: parentPeerId, threadId: threadId, data: tghubThreadData) {
         items.insert(tghubReadHereMenuItem(strings: strings, action: {
-            let _ = context.account.tghubReadHere(peerId: parentPeerId, threadIds: [threadId]).startStandalone()
+            let _ = context.account.tghubReadHere(tghubReadHereTargets).startStandalone()
         }), at: index + 1)
     }
     return items

@@ -33,11 +33,14 @@ public struct Toolbar: Equatable {
     public let middleAction: ToolbarAction?
     /// TGHub: "Read only for me", an icon in the group of the left action ("Read"); its title is read by VoiceOver.
     public let tghubReadHereAction: ToolbarAction?
+    /// TGHub: what it marks, for the screen that shows the toolbar.
+    public let tghubReadHereTargets: AnyHashable?
     
-    public init(leftAction: ToolbarAction?, rightAction: ToolbarAction?, middleAction: ToolbarAction?, tghubReadHereAction: ToolbarAction? = nil) {
+    public init(leftAction: ToolbarAction?, rightAction: ToolbarAction?, middleAction: ToolbarAction?, tghubReadHereAction: ToolbarAction? = nil, tghubReadHereTargets: AnyHashable? = nil) {
         self.leftAction = leftAction
         self.rightAction = rightAction
         self.middleAction = middleAction
         self.tghubReadHereAction = tghubReadHereAction
+        self.tghubReadHereTargets = tghubReadHereTargets
     }
 }

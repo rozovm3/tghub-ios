@@ -1103,11 +1103,22 @@ private func tghubHiddenThreadReadCount(transaction: Transaction, peerId: PeerId
 
 /// The newest stored message of a topic up to `edge`, however many came after it. The message `edge` itself may be of another
 /// topic, or not stored.
-private func tghubLastThreadMessage(transaction: Transaction, peerId: PeerId, threadId: Int64, upTo edge: Int32) -> Message? {
+func tghubLastThreadMessage(transaction: Transaction, peerId: PeerId, threadId: Int64, upTo edge: Int32) -> Message? {
     guard edge >= 1, let lastId = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... edge, limit: 1, fromUpperBound: true).first, let last = transaction.getMessage(lastId)?.index else {
         return nil
     }
     return transaction.getMessagesWithThreadId(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, from: last, includeFrom: true, to: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 1).first
+}
+
+/// The newest stored message of a chat, or of one of its topics, up to `edge`.
+func tghubLastStoredMessage(transaction: Transaction, peerId: PeerId, threadId: Int64?, upTo edge: Int32) -> Message? {
+    if let threadId {
+        return tghubLastThreadMessage(transaction: transaction, peerId: peerId, threadId: threadId, upTo: edge)
+    }
+    guard edge >= 1 else {
+        return nil
+    }
+    return transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... edge, limit: 1, fromUpperBound: true).first.flatMap { transaction.getMessage($0) }
 }
 
 /// After which message a topic opens whose count hides nothing: after what was seen, if it has unread messages that Telegram's
@@ -2111,7 +2122,7 @@ public final class TGHubReadMarksContext {
                 if self.lastShownCopies.swap(value) == value {
                     return
                 }
-            case .end:
+            case .end, .upTo:
                 let _ = self.lastShownCopies.swap(nil)
             }
         }

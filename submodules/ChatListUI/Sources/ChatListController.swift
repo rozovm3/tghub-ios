@@ -833,8 +833,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             self.context.engine.data.get(
                 TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
             ),
-            filterPeersAreMuted
-        ).startStandalone(next: { [weak self] filters, premiumLimits, filterPeersAreMuted in
+            filterPeersAreMuted,
+            // TGHub: what only shows as read is for "Read All" too.
+            tghubFolderHasHiddenUnread(context: context, filterId: id)
+        ).startStandalone(next: { [weak self] filters, premiumLimits, filterPeersAreMuted, tghubHasHiddenUnread in
             guard let self else {
                 return
             }
@@ -975,7 +977,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     if let filterEntries = self.tabContainerData?.0 {
                         for filterEntry in filterEntries {
                             if case let .filter(filterId, _, unread) = filterEntry, filterId == id {
-                                if unread.value > 0 {
+                                if unread.value > 0 || tghubHasHiddenUnread {
                                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_ReadAll, textColor: .primary, icon: { theme in
                                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadAll"), color: theme.contextMenu.primaryColor)
                                     }, action: { [weak self] c, f in
@@ -1761,7 +1763,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 switch item.index {
                 case let .chatList(index):
                     let deletion = chatListRowDeletion(location: item.chatListLocation, accountPeerId: strongSelf.context.account.peerId)
-                    if case let .savedMessagesChats(parentPeerId) = item.chatListLocation, let subChatActions = chatListSubChatActions(deletion: deletion, isAllThreadsRow: peerData.isSideListAllThreadsItem, isPinned: index.pinningIndex != nil, isUnread: peerData.combinedReadState?.isUnread ?? false) {
+                    // TGHub: one only shown as read is unread for Telegram: its menu says "Mark as Read", as its swipe does.
+                    if case let .savedMessagesChats(parentPeerId) = item.chatListLocation, let subChatActions = chatListSubChatActions(deletion: deletion, isAllThreadsRow: peerData.isSideListAllThreadsItem, isPinned: index.pinningIndex != nil, isUnread: (peerData.combinedReadState?.isUnread ?? false) || strongSelf.context.account.tghubGhostMode.readMarks.currentHiddenRead.isFullyHidden(peerId: parentPeerId, threadId: peer.peerId.toInt64())) {
                         // A row here is the parent's sub-chat with the peer: its preview and its menu, not the peer's own chat's.
                         if subChatActions.menu.isEmpty {
                             gesture?.cancel()
@@ -4971,7 +4974,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             })
         } else if case .tghubReadHere = action {
             // TGHub: the selected ones as seen, only here.
-            let _ = (tghubReadHere(context: self.context, location: self.chatListDisplayNode.effectiveContainerNode.location, peerIds: peerIds, threadIds: threadIds)
+            let _ = (tghubReadHere(context: self.context, toolbar: self.effectiveContext?.toolbar, peerIds: peerIds, threadIds: threadIds)
             |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
                 self?.donePressed()
             })
@@ -5803,13 +5806,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         
         let context = self.context
         // TGHub: with the thread, for "Read only for me".
-        let items = combineLatest(actions, context.engine.data.get(TelegramEngine.EngineData.Item.Peer.ThreadData(id: parentPeerId, threadId: threadId)))
+        let items = combineLatest(actions, context.engine.data.get(TelegramEngine.EngineData.Item.Peer.ThreadData(id: parentPeerId, threadId: threadId)), context.account.tghubReadHereTargets(peerId: parentPeerId, threadIds: [threadId]))
         |> deliverOnMainQueue
-        |> map { [weak self] actions, tghubThreadData -> ContextController.Items in
+        |> map { [weak self] actions, tghubThreadData, tghubReadHereTargets -> ContextController.Items in
             guard let self else {
                 return ContextController.Items(content: .list([]))
             }
-            return ContextController.Items(content: .list(chatListSubChatMenuItems(context: context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, tghubThreadData: tghubThreadData, chatListController: self)))
+            return ContextController.Items(content: .list(chatListSubChatMenuItems(context: context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, tghubThreadData: tghubThreadData, tghubReadHereTargets: tghubReadHereTargets, chatListController: self)))
         }
         let contextController = makeContextController(context: self.context, presentationData: self.presentationData, source: source, items: items, gesture: gesture)
         self.presentInGlobalOverlay(contextController)
@@ -7582,7 +7585,7 @@ private final class ChatListLocationContext {
                             }
                         }
                     }
-                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings))
+                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings), tghubReadHereTargets: AnyHashable(options.tghubReadHere))
                 } else if case .forum = strongSelf.location {
                     let leftAction: ToolbarAction
                     switch options.read {
@@ -7591,7 +7594,7 @@ private final class ChatListLocationContext {
                     case let .selective(enabled):
                         leftAction = ToolbarAction(title: presentationData.strings.ChatList_Read, isEnabled: enabled)
                     }
-                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: nil, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings))
+                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: nil, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings), tghubReadHereTargets: AnyHashable(options.tghubReadHere))
                 } else {
                     let middleAction = ToolbarAction(title: presentationData.strings.ChatList_UnarchiveAction, isEnabled: !peerIds.isEmpty)
                     let leftAction: ToolbarAction
@@ -7601,7 +7604,7 @@ private final class ChatListLocationContext {
                     case let .selective(enabled):
                         leftAction = ToolbarAction(title: presentationData.strings.ChatList_Read, isEnabled: enabled)
                     }
-                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: middleAction, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings))
+                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: middleAction, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings), tghubReadHereTargets: AnyHashable(options.tghubReadHere))
                 }
             } else if let peerView = peerView, let channel = peerView.peers[peerView.peerId] as? TelegramChannel {
                 switch channel.participationStatus {

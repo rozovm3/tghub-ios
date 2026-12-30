@@ -386,7 +386,7 @@ final class ChatListV2HeaderModel {
                             }
                         }
                     }
-                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings))
+                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: displayArchive ? ToolbarAction(title: presentationData.strings.ChatList_ArchiveAction, isEnabled: archiveEnabled) : nil, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings), tghubReadHereTargets: AnyHashable(options.tghubReadHere))
                 } else if case .forum = location {
                     let leftAction: ToolbarAction
                     switch options.read {
@@ -395,7 +395,7 @@ final class ChatListV2HeaderModel {
                     case let .selective(enabled):
                         leftAction = ToolbarAction(title: presentationData.strings.ChatList_Read, isEnabled: enabled)
                     }
-                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: nil, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings))
+                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: nil, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings), tghubReadHereTargets: AnyHashable(options.tghubReadHere))
                 } else {
                     let middleAction = ToolbarAction(title: presentationData.strings.ChatList_UnarchiveAction, isEnabled: !peerIds.isEmpty)
                     let leftAction: ToolbarAction
@@ -405,7 +405,7 @@ final class ChatListV2HeaderModel {
                     case let .selective(enabled):
                         leftAction = ToolbarAction(title: presentationData.strings.ChatList_Read, isEnabled: enabled)
                     }
-                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: middleAction, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings))
+                    toolbar = Toolbar(leftAction: leftAction, rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete, color: .custom(presentationData.theme.actionSheet.destructiveActionTextColor)), middleAction: middleAction, tghubReadHereAction: tghubReadHereToolbarAction(options: options, strings: presentationData.strings), tghubReadHereTargets: AnyHashable(options.tghubReadHere))
                 }
             }
             var transition: ContainedViewLayoutTransition = .immediate

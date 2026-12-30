@@ -54,6 +54,8 @@ public enum TGHubShownCopies {
     /// those before `first`, the oldest message the list has. `first` is nil where nothing is before it. Any other copy has
     /// just been saved, and its row is still to come.
     case end(loaded: Set<MessageId>, first: MessageIndex?)
+    /// "Read only for me": those up to a `position`.
+    case upTo(Int32)
 
     func contains(_ copy: TGHubUnseenCopy) -> Bool {
         switch self {
@@ -64,6 +66,8 @@ public enum TGHubShownCopies {
                 return true
             }
             return loaded.contains(copy.copyId)
+        case let .upTo(position):
+            return copy.position <= position
         }
     }
 }

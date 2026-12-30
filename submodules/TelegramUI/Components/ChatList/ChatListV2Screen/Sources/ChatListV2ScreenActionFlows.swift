@@ -128,7 +128,7 @@ extension ChatListV2Screen {
             })
         } else if case .tghubReadHere = action {
             // TGHub: the selected ones as seen, only here.
-            let _ = (tghubReadHere(context: self.context, location: self.chatListDisplayNode.effectiveContainerNode.location, peerIds: peerIds, threadIds: threadIds)
+            let _ = (tghubReadHere(context: self.context, toolbar: self.effectiveHeaderModel?.toolbar, peerIds: peerIds, threadIds: threadIds)
             |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
                 self?.donePressed()
             })
@@ -960,13 +960,13 @@ extension ChatListV2Screen {
         
         let context = self.context
         // TGHub: with the thread, for "Read only for me".
-        let items = combineLatest(actions, context.engine.data.get(TelegramEngine.EngineData.Item.Peer.ThreadData(id: parentPeerId, threadId: threadId)))
+        let items = combineLatest(actions, context.engine.data.get(TelegramEngine.EngineData.Item.Peer.ThreadData(id: parentPeerId, threadId: threadId)), context.account.tghubReadHereTargets(peerId: parentPeerId, threadIds: [threadId]))
         |> deliverOnMainQueue
-        |> map { [weak self] actions, tghubThreadData -> ContextController.Items in
+        |> map { [weak self] actions, tghubThreadData, tghubReadHereTargets -> ContextController.Items in
             guard let self else {
                 return ContextController.Items(content: .list([]))
             }
-            return ContextController.Items(content: .list(chatListSubChatMenuItems(context: context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, tghubThreadData: tghubThreadData, chatListController: self)))
+            return ContextController.Items(content: .list(chatListSubChatMenuItems(context: context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, tghubThreadData: tghubThreadData, tghubReadHereTargets: tghubReadHereTargets, chatListController: self)))
         }
         let contextController = makeContextController(context: self.context, presentationData: self.presentationData, source: source, items: items, gesture: gesture)
         self.presentInGlobalOverlay(contextController)

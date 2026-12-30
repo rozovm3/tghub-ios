@@ -624,6 +624,33 @@ public func chatListMarkAllChatsRead(context: AccountContext, groupId: EngineCha
     return context.engine.messages.markAllChatsAsReadInteractively(items: markItems)
 }
 
+/// TGHub: whether a folder has chats that only show as read: Telegram has them as unread, and "Read All" is to read them there.
+public func tghubFolderHasHiddenUnread(context: AccountContext, filterId: Int32?) -> Signal<Bool, NoError> {
+    let hiddenRead = context.account.tghubGhostMode.readMarks.currentHiddenRead
+    guard let filterId, hiddenRead.peers.values.contains(where: { $0.isFullyHidden }) else {
+        return .single(false)
+    }
+    return context.engine.peers.currentChatListFilters()
+    |> take(1)
+    |> mapToSignal { filters -> Signal<Bool, NoError> in
+        guard let filter = filters.first(where: { $0.id == filterId }), case let .filter(_, _, _, data) = filter else {
+            return .single(false)
+        }
+        let filterPredicate: ChatListFilterPredicate = chatListFilterPredicate(filter: data, accountPeerId: context.account.peerId)
+        // As `chatListMarkAllChatsRead`.
+        var groupIds: [EngineChatList.Group] = [.root]
+        for groupId in filterPredicate.includeAdditionalPeerGroupIds {
+            groupIds.append(EngineChatList.Group(groupId))
+        }
+        return combineLatest(groupIds.map { context.engine.messages.unreadChatListPeerIds(groupId: $0, filterPredicate: filterPredicate) })
+        |> map { lists -> Bool in
+            return lists.contains(where: { peerIds in
+                return peerIds.contains(where: { hiddenRead.isFullyHidden(peerId: $0) })
+            })
+        }
+    }
+}
+
 /// Whether every chat of a folder is muted, and the chats (`ChatListControllerImpl.tabContextGesture`'s Mute All /
 /// Unmute All); nil for a folder that is gone.
 public func chatListFolderPeersMuteState(context: AccountContext, filterId: Int32?) -> Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> {

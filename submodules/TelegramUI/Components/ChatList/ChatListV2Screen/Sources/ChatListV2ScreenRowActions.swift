@@ -311,7 +311,8 @@ extension ChatListV2Screen {
                 switch item.index {
                 case let .chatList(index):
                     let deletion = chatListRowDeletion(location: item.chatListLocation, accountPeerId: strongSelf.context.account.peerId)
-                    if case let .savedMessagesChats(parentPeerId) = item.chatListLocation, let subChatActions = chatListSubChatActions(deletion: deletion, isAllThreadsRow: peerData.isSideListAllThreadsItem, isPinned: index.pinningIndex != nil, isUnread: peerData.combinedReadState?.isUnread ?? false) {
+                    // TGHub: one only shown as read is unread for Telegram: its menu says "Mark as Read", as its swipe does.
+                    if case let .savedMessagesChats(parentPeerId) = item.chatListLocation, let subChatActions = chatListSubChatActions(deletion: deletion, isAllThreadsRow: peerData.isSideListAllThreadsItem, isPinned: index.pinningIndex != nil, isUnread: (peerData.combinedReadState?.isUnread ?? false) || strongSelf.context.account.tghubGhostMode.readMarks.currentHiddenRead.isFullyHidden(peerId: parentPeerId, threadId: peer.peerId.toInt64())) {
                         // A row here is the parent's sub-chat with the peer: its preview and its menu, not the peer's own chat's.
                         if subChatActions.menu.isEmpty {
                             gesture?.cancel()

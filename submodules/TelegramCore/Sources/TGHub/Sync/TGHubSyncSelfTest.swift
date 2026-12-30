@@ -533,9 +533,6 @@ private final class TGHubSyncSelfTest {
         // "Read" of such a topic, by a menu or by the swipe, never marks it as unread.
         self.check("switch of the unread mark", tghubUnreadMarkValue(nil, hasUncountedUnread: true) == false && tghubUnreadMarkValue(nil, hasUncountedUnread: false) == nil)
         self.check("choice of the unread mark", tghubUnreadMarkValue(false, hasUncountedUnread: true) == false && tghubUnreadMarkValue(true, hasUncountedUnread: false) == true)
-        // It opens at the last message seen, or at the oldest one there is.
-        self.check("where a seen topic opens", tghubTopicOpeningMessage([30, 25, 18, 10], edge: 20) == 2 && tghubTopicOpeningMessage([30, 25, 20], edge: 20) == 2)
-        self.check("where a topic opens without the message seen", tghubTopicOpeningMessage([30, 25], edge: 20) == 1 && tghubTopicOpeningMessage([], edge: 20) == nil)
 
         // More was seen than was read for Telegram, and there is a gap after it: not at the read position. A mark that was reached
         // changes nothing.
@@ -563,7 +560,15 @@ private final class TGHubSyncSelfTest {
         let mutedRow = mutedForum(true).readCounters(peerId: forum, EnginePeerReadCounters(state: state(1, 0), isMuted: false))
         self.check("row of a forum with a muted topic", mutedRow.count == 1 && mutedRow.isMuted)
         let telegramRow = EnginePeerReadCounters(state: state(1, 1), isMuted: true)
-        self.check("row of a forum with an unmuted topic", !mutedForum(false).readCounters(peerId: forum, telegramRow).isMuted && mutedForum(nil).readCounters(peerId: forum, telegramRow).isMuted)
+        let rowIsMuted: (Bool?) -> Bool = { isRowMuted in
+            let hidden = mutedForum(isRowMuted)
+            return hidden.readCounters(entry: hidden.peers[forum], telegramRow).isMuted
+        }
+        self.check("row of a forum with an unmuted topic", !rowIsMuted(false) && rowIsMuted(true) && rowIsMuted(nil))
+        // Muted by its own settings, as the screen of a community tells it: an unmuted topic changes nothing.
+        self.check("muted forum with an unmuted topic", mutedForum(false).readCounters(peerId: forum, telegramRow).isMuted && mutedForum(false).readCounters(peerId: forum, telegramRow).count == 2)
+        let unmutedChat = EnginePeerReadCounters(state: state(1, 1), isMuted: false)
+        self.check("forum that is not muted", !mutedForum(false).readCounters(peerId: forum, unmutedChat).isMuted && !mutedForum(nil).readCounters(peerId: forum, unmutedChat).isMuted)
         self.check("nothing besides Telegram's count", !topicState(seen).hasAddedUnread(peerId: forum) && !topicState(seen).hasAddedUnread(groupId: .root) && topicState(seen).addedUnreadPeerIds.isEmpty)
 
         // A group that counts messages goes out when all its unread topics were seen.

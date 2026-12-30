@@ -490,12 +490,16 @@ public struct TGHubHiddenReadState: Equatable {
         return mark >= maxMessageId
     }
 
-    /// A chat's read counters as the UI shows them.
+    /// A chat's read counters as the UI shows them, where `isMuted` is that of the chat's own settings: then it stays, whatever
+    /// is unread in its topics.
     public func readCounters(peerId: PeerId, _ readCounters: EnginePeerReadCounters) -> EnginePeerReadCounters {
-        return self.readCounters(entry: self.peers[peerId], readCounters)
+        var result = self.readCounters(entry: self.peers[peerId], readCounters)
+        result.isMuted = result.isMuted || readCounters.isMuted
+        return result
     }
 
-    private func readCounters(entry: TGHubHiddenReadPeer?, _ readCounters: EnginePeerReadCounters) -> EnginePeerReadCounters {
+    /// Of a row of the chat list: there `isMuted` is only that of a forum's topics.
+    func readCounters(entry: TGHubHiddenReadPeer?, _ readCounters: EnginePeerReadCounters) -> EnginePeerReadCounters {
         guard let entry, let state = readCounters._asReadCounters(), let updatedState = entry.apply(state) else {
             return readCounters
         }
@@ -1054,10 +1058,13 @@ private func tghubHiddenThreadReadCount(transaction: Transaction, peerId: PeerId
     return TGHubHiddenReadCount(maxIncomingReadId: data.maxIncomingReadId, serverCount: serverCount, hiddenCount: hiddenCount, state: state)
 }
 
-/// Which of a topic's messages (their ids, newest first) its history opens at: the newest one up to `edge`, or the oldest one if
-/// none of that is stored.
-func tghubTopicOpeningMessage(_ ids: [Int32], edge: Int32) -> Int? {
-    return ids.firstIndex(where: { $0 <= edge }) ?? ids.indices.last
+/// The newest stored message of a topic up to `edge`, however many came after it. The message `edge` itself may be of another
+/// topic, or not stored.
+private func tghubLastThreadMessage(transaction: Transaction, peerId: PeerId, threadId: Int64, upTo edge: Int32) -> Message? {
+    guard edge >= 1, let lastId = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... edge, limit: 1, fromUpperBound: true).first, let last = transaction.getMessage(lastId)?.index else {
+        return nil
+    }
+    return transaction.getMessagesWithThreadId(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, from: last, includeFrom: true, to: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 1).first
 }
 
 /// After which message a topic opens whose count hides nothing: after what was seen, if it has unread messages that Telegram's
@@ -1079,17 +1086,19 @@ private func tghubSeenTopicAnchor(transaction: Transaction, peerId: PeerId, thre
     guard let edge = tghubSeenTopicEdge(uncounted: unread.uncounted, uncountedEdge: unread.edge, count: data.incomingUnreadCount, readId: data.maxIncomingReadId, mark: mark) else {
         return nil
     }
-    // With more than 300 unread messages it opens at the oldest of these.
-    let messages = tghubThreadMessages(transaction: transaction, peerId: peerId, threadId: threadId, limit: 300)
-    guard let position = tghubTopicOpeningMessage(messages.map { $0.id.id }, edge: edge) else {
-        return nil
-    }
-    if unread.uncounted == 0 && data.maxIncomingReadId > 1 && messages[position].id.id > edge {
+    let message: Message
+    if let last = tghubLastThreadMessage(transaction: transaction, peerId: peerId, threadId: threadId, upTo: edge) {
+        message = last
+    } else if unread.uncounted == 0 && data.maxIncomingReadId > 1 {
         // Nothing up to the mark is stored: Telegram's own place is before what is missing.
+        return nil
+    } else if let oldest = tghubThreadMessages(transaction: transaction, peerId: peerId, threadId: threadId, limit: 300).last {
+        message = oldest
+    } else {
         return nil
     }
     let state = CombinedPeerReadState(states: [(Namespaces.Message.Cloud, .idBased(maxIncomingReadId: edge, maxOutgoingReadId: data.maxOutgoingReadId, maxKnownId: max(data.maxKnownMessageId, edge), count: max(0, data.incomingUnreadCount) + unread.uncounted, markedUnread: false))])
-    return TGHubHiddenReadHistoryAnchor(index: .message(messages[position].index), readStates: .peer([peerId: state]))
+    return TGHubHiddenReadHistoryAnchor(index: .message(message.index), readStates: .peer([peerId: state]))
 }
 
 /// Whether the chat or topic shows an unread message that lies before this unseen copy. In doubt (a gap in the stored

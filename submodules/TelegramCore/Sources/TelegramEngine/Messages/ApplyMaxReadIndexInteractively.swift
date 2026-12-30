@@ -226,7 +226,8 @@ func _internal_toggleForumThreadUnreadMarkInteractively(transaction: Transaction
     guard var data = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) else {
         return
     }
-    guard let messageIndex = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])) else {
+    // TGHub: also when the last message is not stored.
+    guard let messageIndex = tghubTopicReadIndex(transaction: transaction, peerId: peerId, threadId: threadId, data: data) else {
         return
     }
     
@@ -275,7 +276,8 @@ func _internal_markForumThreadAsReadInteractively(transaction: Transaction, netw
     guard var data = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) else {
         return
     }
-    guard let messageIndex = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])) else {
+    // TGHub: also when the last message is not stored.
+    guard let messageIndex = tghubTopicReadIndex(transaction: transaction, peerId: peerId, threadId: threadId, data: data) else {
         return
     }
     // TGHub: also unread by our own count alone.
@@ -313,7 +315,8 @@ func _internal_togglePeerUnreadMarkInteractively(transaction: Transaction, netwo
             guard var data = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: item.threadId)?.data.get(MessageHistoryThreadData.self) else {
                 continue
             }
-            guard let messageIndex = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: item.threadId, namespaces: Set([Namespaces.Message.Cloud])) else {
+            // TGHub: also when the last message is not stored.
+            guard let messageIndex = tghubTopicReadIndex(transaction: transaction, peerId: peerId, threadId: item.threadId, data: data) else {
                 continue
             }
             // TGHub: also unread by our own count alone.

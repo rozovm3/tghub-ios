@@ -217,6 +217,36 @@ private func tghubChatListNodeViewUpdateHidingRead(account: Account, update: Cha
     }
 }
 
+/// TGHub Ghost Mode v1.1: a list without read chats, again whenever other chats are unread by our own count alone. Such a
+/// later list is a plain update of the one there is.
+private func tghubChatListViewFollowingUnread(account: Account, _ view: @escaping (Set<EnginePeer.Id>) -> Signal<ChatListNodeViewUpdate, NoError>) -> Signal<ChatListNodeViewUpdate, NoError> {
+    var hasUpdate = false
+    return account.tghubGhostMode.readMarks.hiddenRead
+    |> map { hiddenRead -> Set<EnginePeer.Id> in
+        return hiddenRead.unreadOnlyHerePeerIds
+    }
+    |> distinctUntilChanged
+    |> mapToSignal { unreadPeerIds -> Signal<ChatListNodeViewUpdate, NoError> in
+        var isFirst = true
+        return view(unreadPeerIds)
+        |> map { update -> ChatListNodeViewUpdate in
+            let isLaterList = isFirst && hasUpdate
+            isFirst = false
+            hasUpdate = true
+            return isLaterList ? ChatListNodeViewUpdate(list: update.list, type: .Generic, scrollPosition: nil) : update
+        }
+    }
+}
+
+/// TGHub Ghost Mode v1.1: `base` with these chats taken as unread, whatever Telegram's read state of them is.
+func tghubChatListFilterPredicate(base: ChatListFilterPredicate, unreadPeerIds: Set<EnginePeer.Id>) -> ChatListFilterPredicate {
+    var result = base
+    result.include = { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
+        return base.include(peer, isMuted, isUnread || unreadPeerIds.contains(peer.id), isContact, messageTagSummaryResult)
+    }
+    return result
+}
+
 /// The chat list's temporary "Show Unread" mode: the chats of `base` (every chat of the group when nil) that have
 /// something unread, a mention included. A folder's own `excludeRead` cannot express it: a folder's included and pinned
 /// chats bypass its rules (`ChatListFilterPredicate.includes`), so the mode moves them into the `include` closure,
@@ -242,7 +272,7 @@ func chatListUnreadOnlyFilterPredicate(base: ChatListFilterPredicate?) -> ChatLi
     })
 }
 
-public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false, navigationCount: Int = 80) -> Signal<ChatListNodeViewUpdate, NoError> {
+public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false, navigationCount: Int = 80, tghubUnreadPeerIds: Set<EnginePeer.Id>? = nil) -> Signal<ChatListNodeViewUpdate, NoError> {
     let accountPeerId = account.peerId
 
     switch chatListLocation {
@@ -255,6 +285,19 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
         }
         if unreadOnly {
             filterPredicate = chatListUnreadOnlyFilterPredicate(base: filterPredicate)
+        }
+        // TGHub: also what is unread by our own count alone.
+        var tghubExcludesRead = unreadOnly
+        if let filter = location.filter, case let .filter(_, _, _, data) = filter, data.excludeRead {
+            tghubExcludesRead = true
+        }
+        if tghubExcludesRead, let base = filterPredicate {
+            guard let tghubUnreadPeerIds else {
+                return tghubChatListViewFollowingUnread(account: account, { unreadPeerIds in
+                    return chatListViewForLocation(chatListLocation: chatListLocation, location: location, account: account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: unreadOnly, navigationCount: navigationCount, tghubUnreadPeerIds: unreadPeerIds)
+                })
+            }
+            filterPredicate = tghubChatListFilterPredicate(base: base, unreadPeerIds: tghubUnreadPeerIds)
         }
         
         switch location {

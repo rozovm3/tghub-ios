@@ -147,6 +147,33 @@ func tghubChatListNamespace(fromKeyValue value: Int8) -> MessageId.Namespace {
     return value == tghubKeptMessagesKeyValue ? tghubKeptMessagesNamespace : Int32(value)
 }
 
+/// The namespace a message is ordered by within its second (`MessageIndex.<`): of a kept copy, that of the messages the
+/// server gives their ids (in a secret chat, 3, of the received ones). Without this it would come after all others of the
+/// second, or, as a history view parts them at its anchor by their ids alone, in another place with each anchor. The copies
+/// of one chat stay in the order of their table, by date and id.
+func tghubOrderNamespace(_ namespace: MessageId.Namespace, peerId: PeerId) -> MessageId.Namespace {
+    if namespace != tghubKeptMessagesNamespace {
+        return namespace
+    }
+    return peerId.namespace._internalGetInt32Value() == 3 ? 2 : 0
+}
+
+/// The order of the keys of the chat list's table, which goes by the namespace as it is.
+func tghubIsChatListKey(_ lhs: MessageIndex, before rhs: MessageIndex) -> Bool {
+    if lhs.timestamp != rhs.timestamp {
+        return lhs.timestamp < rhs.timestamp
+    }
+    if lhs.id.namespace != rhs.id.namespace {
+        let lhsValue = lhs.id.namespace == tghubKeptMessagesNamespace ? Int32(tghubKeptMessagesKeyValue) : lhs.id.namespace
+        let rhsValue = rhs.id.namespace == tghubKeptMessagesNamespace ? Int32(tghubKeptMessagesKeyValue) : rhs.id.namespace
+        return lhsValue < rhsValue
+    }
+    if lhs.id.id != rhs.id.id {
+        return lhs.id.id < rhs.id.id
+    }
+    return lhs.id.peerId.toInt64() < rhs.id.peerId.toInt64()
+}
+
 /// Up to where the user's own "Clear history" or "Delete chat" took the kept copies out of the chat list.
 private struct TGHubKeptMessagesFloors: Codable {
     /// Stands for the whole chat in place of a thread id.

@@ -48,6 +48,31 @@ final class TGHubKeptMessagesTests: XCTestCase {
         return nil
     }
 
+    private func ids(_ view: MessageHistoryView?) -> [Int32] {
+        return view?.entries.map { $0.message.id.id } ?? []
+    }
+
+    private func observeHistory(anchor: HistoryViewInputAnchor) -> PostboxFixture.Recorder<MessageHistoryView> {
+        return self.fixture.observe(self.fixture.postbox.aroundMessageHistoryViewForLocation(.peer(peerId: self.chatId, threadId: nil), anchor: anchor, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: [], count: 20, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [], tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .all, orderStatistics: []) |> map { $0.0 })
+    }
+
+    /// The copies of a second stand where the messages were: in a chat that is open while they come, and wherever it is
+    /// opened after.
+    func testCopiesOfOneSecondStandWhereTheMessagesWere() {
+        let open = self.observeHistory(anchor: .upperBound)
+        let _ = open.waitForValues(count: 1)
+        for id in [7, 6] as [Int32] {
+            self.deleteKeepingCopy(id)
+            self.fixture.queue.sync {
+            }
+            XCTAssertEqual(self.ids(open.values.last), [5, 6, 7, 8])
+            for anchorId in 5 ... 8 as ClosedRange<Int32> {
+                let anchor = MessageIndex(id: MessageId(peerId: self.chatId, namespace: PostboxFixture.messageNamespace, id: anchorId), timestamp: 1000)
+                XCTAssertEqual(self.ids(self.observeHistory(anchor: .index(anchor)).waitForValues(count: 1).last), [5, 6, 7, 8], "opened at \(anchorId)")
+            }
+        }
+    }
+
     /// The copy of the last message stays in the chat's row, also after the next launch, until a newer message comes.
     func testTheRowShowsTheCopyOfTheLastMessage() {
         self.deleteKeepingCopy(8)

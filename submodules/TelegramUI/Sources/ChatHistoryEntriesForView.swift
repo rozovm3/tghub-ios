@@ -345,8 +345,8 @@ func chatHistoryEntriesForView(
         }
     }
     
-    // TGHub: the kept copies of an album's deleted messages stay where they were among the rest of the album. The history
-    // view puts them after its other messages of the same second.
+    // TGHub: the kept copies of an album's deleted messages stay where they were among the rest of the album. In a secret chat
+    // the history view puts those of the user's own messages after its other messages of the same second.
     for i in 0 ..< entries.count {
         if case let .MessageGroupEntry(groupStableId, messages, presentationData) = entries[i], messages.contains(where: { $0.0.id.namespace == Namespaces.Message.TGHubDeleted }), messages.contains(where: { $0.0.id.namespace != Namespaces.Message.TGHubDeleted }) {
             let sorted = messages.sorted(by: { lhs, rhs in

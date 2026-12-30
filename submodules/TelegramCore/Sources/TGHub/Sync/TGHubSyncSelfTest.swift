@@ -961,6 +961,19 @@ private final class TGHubSyncSelfTest {
         let secret = MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: 77)
         self.check("the id of a copy", tghubCloudId(ofCopy: tghubCopyId(sent)) == 77)
         self.check("the id of a secret copy", tghubCloudId(ofCopy: tghubCopyId(secret)) == nil && tghubCloudId(ofCopy: sent) == nil)
+
+        // The messages of one second stand by their ids, deleted or not, in whichever order the copies came.
+        let index: (Int32, Bool, Int32) -> MessageIndex = { id, isCopy, timestamp in
+            let live = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id)
+            return MessageIndex(id: isCopy ? tghubCopyId(live) : live, timestamp: timestamp)
+        }
+        let ids: ([MessageIndex]) -> [Int32] = { $0.sorted().map { $0.id.id } }
+        self.check("copies of one second", ids([index(7, true, 100), index(5, false, 100), index(8, false, 100), index(6, true, 100)]) == [5, 6, 7, 8] && ids([index(6, true, 100), index(8, true, 100), index(7, false, 100), index(5, true, 100)]) == [5, 6, 7, 8])
+        self.check("copies of other seconds", ids([index(9, true, 100), index(7, false, 101), index(8, true, 99)]) == [8, 9, 7])
+        self.check("a message and its copy", index(6, false, 100) < index(6, true, 100) && !(index(6, true, 100) < index(6, false, 100)) && index(6, true, 100) < index(7, false, 100))
+        let secretPeerId = PeerId(namespace: Namespaces.Peer.SecretChat, id: PeerId.Id._internalFromInt64Value(1))
+        let received: (Int32) -> MessageIndex = { MessageIndex(id: MessageId(peerId: secretPeerId, namespace: Namespaces.Message.SecretIncoming, id: $0), timestamp: 100) }
+        self.check("a secret copy of one second", received(5) < MessageIndex(id: tghubCopyId(received(6).id), timestamp: 100) && MessageIndex(id: tghubCopyId(received(6).id), timestamp: 100) < received(7))
     }
 
     /// An engine of nobody, with nothing saved: it must do nothing by itself and refuse what it cannot do.

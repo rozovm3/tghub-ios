@@ -252,16 +252,21 @@ public final class Transaction {
         }
         let peerId = index.id.peerId
         var result: MessageIndex?
+        let ownNamespace = tghubOrderNamespace(index.id.namespace, peerId: peerId)
         for namespace in namespaces {
             let from: MessageIndex
-            if namespace == index.id.namespace {
-                from = index
-            } else if namespace < index.id.namespace {
+            // Of a message and a kept copy with the same id the message comes first.
+            var includeFrom = false
+            let orderNamespace = tghubOrderNamespace(namespace, peerId: peerId)
+            if orderNamespace == ownNamespace {
+                from = MessageIndex(id: MessageId(peerId: peerId, namespace: namespace, id: index.id.id), timestamp: index.timestamp)
+                includeFrom = namespace < index.id.namespace
+            } else if orderNamespace < ownNamespace {
                 from = MessageIndex.upperBound(peerId: peerId, timestamp: index.timestamp, namespace: namespace)
             } else {
                 from = MessageIndex.upperBound(peerId: peerId, timestamp: max(0, index.timestamp - 1), namespace: namespace)
             }
-            let messages = postbox.messageHistoryTable.fetch(peerId: peerId, namespace: namespace, tag: nil, customTag: nil, threadId: threadId, from: from, includeFrom: false, to: MessageIndex.lowerBound(peerId: peerId, namespace: namespace), ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), limit: 1)
+            let messages = postbox.messageHistoryTable.fetch(peerId: peerId, namespace: namespace, tag: nil, customTag: nil, threadId: threadId, from: from, includeFrom: includeFrom, to: MessageIndex.lowerBound(peerId: peerId, namespace: namespace), ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), limit: 1)
             if let found = messages.first?.index, found < index, result.map({ $0 < found }) ?? true {
                 result = found
             }

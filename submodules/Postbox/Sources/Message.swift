@@ -238,14 +238,21 @@ public struct MessageIndex: Codable, Comparable, Hashable {
             return lhs.timestamp < rhs.timestamp
         }
         
-        if lhs.id.namespace != rhs.id.namespace {
-            return lhs.id.namespace < rhs.id.namespace
+        // TGHub: the kept copy of a deleted message stands among the others of its second by its id, where the message was.
+        let lhsNamespace = tghubOrderNamespace(lhs.id.namespace, peerId: lhs.id.peerId)
+        let rhsNamespace = tghubOrderNamespace(rhs.id.namespace, peerId: rhs.id.peerId)
+        if lhsNamespace != rhsNamespace {
+            return lhsNamespace < rhsNamespace
         }
         
         if lhs.id.id != rhs.id.id {
             return lhs.id.id < rhs.id.id
         }
         
+        if lhs.id.namespace != rhs.id.namespace {
+            return lhs.id.namespace < rhs.id.namespace
+        }
+
         return lhs.id.peerId.toInt64() < rhs.id.peerId.toInt64()
     }
 }
@@ -271,7 +278,7 @@ public struct ChatListIndex: Comparable, Hashable {
         } else if rhs.pinningIndex != nil {
             return true
         }
-        return lhs.messageIndex < rhs.messageIndex
+        return tghubIsChatListKey(lhs.messageIndex, before: rhs.messageIndex) // TGHub: kept copies
     }
     
     public static var absoluteUpperBound: ChatListIndex {

@@ -557,6 +557,16 @@ private final class TGHubSyncSelfTest {
         // known before its count is hidden.
         self.check("messages Telegram has told of", tghubCountedThreadRange(mark: 26, top: 26, known: 30) == 27 ... 30 && tghubCountedThreadRange(mark: 26, top: 31, known: 30) == 27 ... 31)
         self.check("nothing after the mark", tghubCountedThreadRange(mark: 26, top: 26, known: 26) == nil && tghubCountedThreadRange(mark: 26, top: 20, known: 0) == nil)
+        // Seen up to 20, read up to 25 elsewhere, and Telegram has told of 26, which is not stored: the mark stays for it, also
+        // when the next list of topics counts nothing.
+        let mayMiss: (Int32, Bool, Bool, Int32) -> Bool = { known, hasGap, isKnownOwn, count in
+            return tghubMayMissUnread(edge: 25, known: known, hasGap: hasGap, isKnownOwn: isKnownOwn, count: count)
+        }
+        self.check("reached mark with a message that is still to come", mayMiss(26, true, false, 1) && mayMiss(26, true, false, 0))
+        // It was read, or deleted, or it is my own and nothing is counted before it.
+        self.check("reached mark with nothing to come", !mayMiss(25, true, false, 1) && !mayMiss(26, false, false, 1) && !mayMiss(26, true, true, 0) && mayMiss(30, true, true, 4))
+        // A chat without topics: seen up to 20, 30 was stored after a gap and deleted. The gap up to 30 is what counts.
+        self.check("gap in a chat whose newest message was deleted", tghubCountedThreadRange(mark: 20, top: 20, known: 30) == 21 ... 30)
         self.check("where Read reads a topic to", tghubTopicReadId(top: 26, known: 30) == 30 && tghubTopicReadId(top: 31, known: 30) == 31 && tghubTopicReadId(top: nil, known: 30) == 30 && tghubTopicReadId(top: nil, known: 0) == nil)
         let hasMark: (Int32) -> Int32? = { readId in
             return TGHubHiddenReadPeer(mark: max(20, readId), maxIncomingReadId: 0, serverCount: 0, hiddenCount: 0, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 1, uncountedCount: 1).apply(state(readId, 0))?.count

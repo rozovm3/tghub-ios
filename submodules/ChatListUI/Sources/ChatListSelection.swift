@@ -28,10 +28,14 @@ public func chatListSelectionOptions(context: AccountContext, peerIds: Set<Engin
             }
             |> distinctUntilChanged
         } else {
-            return context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.TotalReadCounters())
-            |> map { readCounters -> ChatListSelectionOptions in
+            // TGHub: also what only we have as unread.
+            return combineLatest(
+                context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.TotalReadCounters()),
+                context.account.tghubGhostMode.readMarks.hiddenRead
+            )
+            |> map { readCounters, tghubHiddenRead -> ChatListSelectionOptions in
                 var hasUnread = false
-                if readCounters.count(for: .raw, in: .chats, with: .all) != 0 {
+                if readCounters.count(for: .raw, in: .chats, with: .all) != 0 || tghubHiddenRead.hasAddedUnread(groupId: .root) {
                     hasUnread = true
                 }
                 return ChatListSelectionOptions(read: .all(enabled: hasUnread), delete: false)
@@ -53,7 +57,7 @@ public func chatListSelectionOptions(context: AccountContext, peerIds: Set<Engin
             // TGHub: also what only we have as unread.
             if !hasUnread {
                 let tghubHiddenRead = context.account.tghubGhostMode.readMarks.currentHiddenRead
-                hasUnread = peerIds.contains(where: { tghubHiddenRead.isUnread(peerId: $0, isUnread: false) })
+                hasUnread = peerIds.contains(where: { tghubHiddenRead.isUnread(peerId: $0, isUnread: false) || tghubHiddenRead.hasAddedUnread(peerId: $0) })
             }
             return ChatListSelectionOptions(read: .selective(enabled: hasUnread), delete: true)
         }

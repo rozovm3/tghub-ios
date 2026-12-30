@@ -199,6 +199,8 @@ public struct TGHubHiddenReadPeer: Equatable {
     let uncountedCount: Int32
     /// A forum's: how many topics its row counts besides, for such copies or messages alone.
     let addedTopicCount: Int32
+    /// A forum's: whether only muted topics are unread as its row shows it. Nil for a chat, and when no topic is unread.
+    let isRowMuted: Bool?
     /// Only such copies make it unread as the UI shows it: "Mark as read" has nothing to tell Telegram.
     let isUnreadOnlyByCopies: Bool
     /// What the chat's part in its group's totals changes by: unread messages (a forum counts as one), unread chats.
@@ -206,7 +208,7 @@ public struct TGHubHiddenReadPeer: Equatable {
     let chatDelta: Int32
 
     /// Without the deltas they follow from what is hidden.
-    init(mark: Int32, maxIncomingReadId: Int32, serverCount: Int32, hiddenCount: Int32, groupId: PeerGroupId?, summaryTags: PeerSummaryCounterTags, isRemovedFromTotalUnreadCount: Bool, visibleUnreadCount: Int32? = nil, mentionCount: Int32 = 0, hiddenMentionCount: Int32 = 0, reactionCount: Int32 = 0, hiddenReactionCount: Int32 = 0, hiddenTopicCount: Int32? = nil, hiddenMessageCount: Int32 = 0, copyCount: Int32 = 0, uncountedCount: Int32 = 0, addedTopicCount: Int32 = 0, isUnreadOnlyByCopies: Bool = false, messageDelta: Int32? = nil, chatDelta: Int32? = nil) {
+    init(mark: Int32, maxIncomingReadId: Int32, serverCount: Int32, hiddenCount: Int32, groupId: PeerGroupId?, summaryTags: PeerSummaryCounterTags, isRemovedFromTotalUnreadCount: Bool, visibleUnreadCount: Int32? = nil, mentionCount: Int32 = 0, hiddenMentionCount: Int32 = 0, reactionCount: Int32 = 0, hiddenReactionCount: Int32 = 0, hiddenTopicCount: Int32? = nil, hiddenMessageCount: Int32 = 0, copyCount: Int32 = 0, uncountedCount: Int32 = 0, addedTopicCount: Int32 = 0, isRowMuted: Bool? = nil, isUnreadOnlyByCopies: Bool = false, messageDelta: Int32? = nil, chatDelta: Int32? = nil) {
         self.mark = mark
         self.maxIncomingReadId = maxIncomingReadId
         self.serverCount = serverCount
@@ -224,6 +226,7 @@ public struct TGHubHiddenReadPeer: Equatable {
         self.copyCount = copyCount
         self.uncountedCount = uncountedCount
         self.addedTopicCount = addedTopicCount
+        self.isRowMuted = isRowMuted
         self.isUnreadOnlyByCopies = isUnreadOnlyByCopies
         self.messageDelta = messageDelta ?? -hiddenCount
         self.chatDelta = chatDelta ?? (serverCount > 0 && hiddenCount >= serverCount ? -1 : 0)
@@ -385,6 +388,22 @@ public struct TGHubHiddenReadState: Equatable {
         return peer.isUnreadByCopies || (isUnread && !peer.isFullyHidden)
     }
 
+    /// Whether the chat's row counts something as unread that Telegram's count of it lacks: "Read" has something to do. Also
+    /// where only muted topics have it, which `isUnread` leaves out, as Telegram does in its totals.
+    public func hasAddedUnread(peerId: PeerId) -> Bool {
+        return (self.peers[peerId]?.addedRowCount ?? 0) > 0
+    }
+
+    /// `hasAddedUnread` of any chat in a chat list group.
+    public func hasAddedUnread(groupId: PeerGroupId) -> Bool {
+        return self.peers.values.contains(where: { $0.groupId == groupId && $0.addedRowCount > 0 })
+    }
+
+    /// The chats of `hasAddedUnread`.
+    var addedUnreadPeerIds: [PeerId] {
+        return self.peers.filter({ $0.value.addedRowCount > 0 }).map { $0.key }
+    }
+
     /// Whether only unseen copies of deleted messages make the chat or topic unread as the UI shows it.
     func isUnreadOnlyByCopies(peerId: PeerId, threadId: Int64?) -> Bool {
         return self.entry(peerId: peerId, threadId: threadId)?.isUnreadOnlyByCopies ?? false
@@ -480,7 +499,7 @@ public struct TGHubHiddenReadState: Equatable {
         guard let entry, let state = readCounters._asReadCounters(), let updatedState = entry.apply(state) else {
             return readCounters
         }
-        return EnginePeerReadCounters(state: updatedState, isMuted: readCounters.isMuted)
+        return EnginePeerReadCounters(state: updatedState, isMuted: entry.isRowMuted ?? readCounters.isMuted)
     }
 
     /// A chat list group's totals (folder tabs, the Chats tab, the app icon) without what is hidden and with what is added.
@@ -894,6 +913,46 @@ private func tghubThreadStoredUnreadCount(transaction: Transaction, peerId: Peer
     return count
 }
 
+/// Whether `tghubThreadStoredUnreadCount` finds any, for many topics at once: it reads no more than it needs, which mostly is
+/// the newest message.
+private func tghubThreadHasStoredUnread(transaction: Transaction, peerId: PeerId, threadId: Int64, after edge: Int32) -> Bool {
+    guard let top = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])), top.id.id > edge else {
+        return false
+    }
+    let end = MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud)
+    var from = MessageIndex.upperBound(peerId: peerId, namespace: Namespaces.Message.Cloud)
+    var includeFrom = true
+    var limit = 1
+    var count = 0
+    while count < 300 {
+        let messages = transaction.getMessagesWithThreadId(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, from: from, includeFrom: includeFrom, to: end, limit: limit)
+        if let result = tghubHasUnread(messages.map { (id: $0.id.id, isIncoming: !$0.flags.intersection(.IsIncomingMask).isEmpty) }, after: edge) {
+            return result
+        }
+        guard let last = messages.last else {
+            return false
+        }
+        count += messages.count
+        from = last.index
+        includeFrom = false
+        limit = 20
+    }
+    return false
+}
+
+/// Whether one of these messages (newest first) is incoming and after `edge`. Nil when older ones may be.
+func tghubHasUnread(_ messages: [(id: Int32, isIncoming: Bool)], after edge: Int32) -> Bool? {
+    for message in messages {
+        if message.id <= edge {
+            return false
+        }
+        if message.isIncoming {
+            return true
+        }
+    }
+    return nil
+}
+
 /// How many messages after the mark a topic's stored count lacks. Telegram counts a new message of a topic here only where the
 /// topic or its group has been read (`StateReplay+Messages`): in one never read the count stands still, as long as reads are
 /// held back, and would hide what came since, also when it is read or its count comes from the server later. `unread`: the
@@ -1001,23 +1060,32 @@ func tghubTopicOpeningMessage(_ ids: [Int32], edge: Int32) -> Int? {
     return ids.firstIndex(where: { $0 <= edge }) ?? ids.indices.last
 }
 
-/// Where a topic opens whose count hides nothing: after what was seen, if it has unread messages that Telegram's count lacks, or
-/// was never read for Telegram, which would open it at its first message.
+/// After which message a topic opens whose count hides nothing: after what was seen, if it has unread messages that Telegram's
+/// count lacks (`uncountedEdge`), or more was seen than was read for Telegram, which would open it there or at its first
+/// message. Nil when Telegram's place is right.
+func tghubSeenTopicEdge(uncounted: Int32, uncountedEdge: Int32, count: Int32, readId: Int32, mark: Int32) -> Int32? {
+    if uncounted > 0 {
+        return uncountedEdge
+    }
+    return count > 0 && mark > max(1, readId) ? mark : nil
+}
+
+/// Where such a topic opens.
 private func tghubSeenTopicAnchor(transaction: Transaction, peerId: PeerId, threadId: Int64, mark: Int32) -> TGHubHiddenReadHistoryAnchor? {
     guard let data = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) else {
         return nil
     }
     let unread = tghubTopicUnread(transaction: transaction, peerId: peerId, threadId: threadId, data: data, heldMark: mark)
-    let edge: Int32
-    if unread.uncounted > 0 {
-        edge = unread.edge
-    } else if data.incomingUnreadCount > 0 && data.maxIncomingReadId <= 1 && mark > 1 {
-        edge = mark
-    } else {
+    guard let edge = tghubSeenTopicEdge(uncounted: unread.uncounted, uncountedEdge: unread.edge, count: data.incomingUnreadCount, readId: data.maxIncomingReadId, mark: mark) else {
         return nil
     }
+    // With more than 300 unread messages it opens at the oldest of these.
     let messages = tghubThreadMessages(transaction: transaction, peerId: peerId, threadId: threadId, limit: 300)
     guard let position = tghubTopicOpeningMessage(messages.map { $0.id.id }, edge: edge) else {
+        return nil
+    }
+    if unread.uncounted == 0 && data.maxIncomingReadId > 1 && messages[position].id.id > edge {
+        // Nothing up to the mark is stored: Telegram's own place is before what is missing.
         return nil
     }
     let state = CombinedPeerReadState(states: [(Namespaces.Message.Cloud, .idBased(maxIncomingReadId: edge, maxOutgoingReadId: data.maxOutgoingReadId, maxKnownId: max(data.maxKnownMessageId, edge), count: max(0, data.incomingUnreadCount) + unread.uncounted, markedUnread: false))])
@@ -1320,17 +1388,21 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
                     let topic = threads[key]
                     if item.info.summary.totalUnreadCount > 0 || (topic?.uncountedCount ?? 0) > 0 {
                         topics.append(topic)
-                        continue
-                    }
-                    // A new message in a topic that was never read, and that has no mark either, is only in the group's count.
-                    let edge = max(readId, marks.marks[key] ?? 0, item.info.data.get(MessageHistoryThreadData.self)?.maxIncomingReadId ?? 0)
-                    if tghubThreadStoredUnreadCount(transaction: transaction, peerId: peerId, threadId: item.threadId, after: edge) > 0 {
-                        topics.append(nil)
                     }
                 }
                 // 1: there are no more topics.
                 let isComplete = index.count < limit && transaction.getPeerThreadCombinedState(peerId: peerId)?.validIndexBoundary?.messageId == 1
-                if tghubAreTopicsSeen(topics, isComplete: isComplete, count: stateCount) && !tghubHasUnknownTopic(transaction: transaction, peerId: peerId, after: readId, topics: Set(index.map { $0.threadId })) {
+                // A new message in a topic that was never read, and that has no mark either, is only in the group's count.
+                let hasUnmarkedUnread: () -> Bool = {
+                    return index.contains(where: { item in
+                        if item.info.summary.totalUnreadCount > 0 || (marks.marks[TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)] ?? 0) > 0 {
+                            return false
+                        }
+                        let edge = max(readId, item.info.data.get(MessageHistoryThreadData.self)?.maxIncomingReadId ?? 0)
+                        return tghubThreadHasStoredUnread(transaction: transaction, peerId: peerId, threadId: item.threadId, after: edge)
+                    })
+                }
+                if tghubAreTopicsSeen(topics, isComplete: isComplete, count: stateCount) && !hasUnmarkedUnread() && !tghubHasUnknownTopic(transaction: transaction, peerId: peerId, after: readId, topics: Set(index.map { $0.threadId })) {
                     hiddenCount = stateCount
                 }
             }
@@ -1368,6 +1440,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
         var addedTopicCount: Int32 = 0
         var copyCount: Int32 = 0
         var hasOtherUnread = false
+        var hasVisibleTopic = false
         for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: 20) {
             let topic = threads[TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)]
             copyCount += topic?.copyCount ?? 0
@@ -1388,6 +1461,9 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
                 if (topic?.uncountedCount ?? 0) > 0 {
                     hasOtherUnread = true
                 }
+            }
+            if isVisible {
+                hasVisibleTopic = true
             }
             if item.info.summary.mutedUntil == nil {
                 if isUnread {
@@ -1431,6 +1507,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
             hiddenMessageCount: hiddenMessageCount,
             copyCount: copyCount,
             addedTopicCount: addedTopicCount,
+            isRowMuted: hasVisibleTopic ? visibleTopicCount == 0 : nil,
             isUnreadOnlyByCopies: copyCount > 0 && !hasOtherUnread,
             messageDelta: (visibleTopicCount > 0 ? 1 : 0) - (unreadTopicCount > 0 ? 1 : 0),
             chatDelta: (visibleTopicCount > 0 ? 1 : 0) - (unreadTopicCount > 0 ? 1 : 0)
@@ -1533,29 +1610,51 @@ public func tghubVisibleTotalUnreadState(postbox: Postbox, transaction: Transact
     return tghubHiddenRead(postbox: postbox, transaction: transaction).totalUnreadState(state, groupId: groupId)
 }
 
+/// Whether a topic's mark stays that Telegram's own read has reached: while messages are counted from it (`uncounted`), or it
+/// hides what a wrong count has too much at the read position. `visible`: the unread messages there are, if known.
+func tghubKeepsReachedTopicMark(isAtReadPosition: Bool, visible: Int32?, uncounted: Int32, count: Int32) -> Bool {
+    if uncounted > 0 {
+        return true
+    }
+    guard isAtReadPosition, count > 0, let visible else {
+        return false
+    }
+    return visible < count
+}
+
 /// Raises a mark inside a transaction and drops the marks the server's own read has reached. A topic's stays at the read
 /// position while Telegram's count has more than what is there (`tghubHiddenThreadReadCount`): reading it will not put
-/// the count right while reads are held back.
+/// the count right while reads are held back. So does one below it while the topic has unread messages that Telegram's count
+/// lacks: they are counted from the mark.
 func tghubRecordReadMark(transaction: Transaction, key: TGHubReadMarkKey, id: Int32) {
     var marks = transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
     if let current = marks.marks[key], current >= id {
         return
     }
     marks.set(key, id: id)
+    let allMarks = marks
     marks.remove(where: { key, mark in
         if let threadId = key.threadId {
-            if let data = transaction.getMessageHistoryThreadInfo(peerId: key.peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) {
-                if data.maxIncomingReadId == mark && data.incomingUnreadCount > 0, let visibleCount = tghubThreadVisibleUnreadCount(transaction: transaction, peerId: key.peerId, threadId: threadId, mark: mark) {
-                    return visibleCount >= data.incomingUnreadCount
-                }
-                return data.maxIncomingReadId >= mark
+            guard let data = transaction.getMessageHistoryThreadInfo(peerId: key.peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self), data.maxIncomingReadId >= mark else {
+                return false
             }
-            return false
+            let unread = tghubTopicUnread(transaction: transaction, peerId: key.peerId, threadId: threadId, data: data, heldMark: mark)
+            return !tghubKeepsReachedTopicMark(isAtReadPosition: data.maxIncomingReadId == mark, visible: unread.visible, uncounted: unread.uncounted, count: data.incomingUnreadCount)
         } else {
             if let combinedState = transaction.getCombinedPeerReadState(key.peerId), let cloudState = combinedState.states.first(where: { $0.0 == Namespaces.Message.Cloud }), case let .idBased(maxIncomingReadId, _, _, _, _) = cloudState.1 {
                 if maxIncomingReadId >= mark, let peer = transaction.getPeer(key.peerId), tghubIsBotWithTopics(peer) {
-                    // Reading the whole chat on another device leaves the counts of its topics: the mark still hides them.
-                    return !transaction.getMessageHistoryThreadIndex(peerId: key.peerId, limit: 100).contains(where: { $0.info.summary.totalUnreadCount > 0 })
+                    // Reading the whole chat on another device leaves the counts of its topics: the mark still hides them, and
+                    // what these counts lack is counted from it.
+                    let topicMarks = tghubMarksWithTopics(transaction: transaction, marks: allMarks, peerId: key.peerId)
+                    return !transaction.getMessageHistoryThreadIndex(peerId: key.peerId, limit: 100).contains(where: { item in
+                        if item.info.summary.totalUnreadCount > 0 {
+                            return true
+                        }
+                        guard let data = item.info.data.get(MessageHistoryThreadData.self) else {
+                            return false
+                        }
+                        return tghubTopicUnread(transaction: transaction, peerId: key.peerId, threadId: item.threadId, data: data, heldMark: topicMarks.mark(peerId: key.peerId, threadId: item.threadId) ?? 0).uncounted > 0
+                    })
                 }
                 return maxIncomingReadId >= mark
             }
@@ -1852,6 +1951,16 @@ public final class TGHubReadMarksContext {
         return transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: 20).contains(where: { item in
             return tghubHasUncountedUnread(transaction: transaction, peerId: peerId, threadId: item.threadId)
         })
+    }
+
+    /// The chats of a list that show something as unread which Telegram has as read, for whether "Read all" has something to do.
+    func addedUnreadPeerIds(transaction: Transaction, groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?) -> [PeerId] {
+        return self.currentHiddenRead.addedUnreadPeerIds.filter { peerId -> Bool in
+            guard let peer = transaction.getPeer(peerId) else {
+                return false
+            }
+            return tghubIsListed(transaction: transaction, peer: peer, groupId: groupId, filterPredicate: filterPredicate)
+        }
     }
 
     /// "Read all": the chats among those with marks that are unread by our own count, which Telegram's list of unread chats may

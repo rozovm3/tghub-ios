@@ -537,6 +537,35 @@ private final class TGHubSyncSelfTest {
         self.check("where a seen topic opens", tghubTopicOpeningMessage([30, 25, 18, 10], edge: 20) == 2 && tghubTopicOpeningMessage([30, 25, 20], edge: 20) == 2)
         self.check("where a topic opens without the message seen", tghubTopicOpeningMessage([30, 25], edge: 20) == 1 && tghubTopicOpeningMessage([], edge: 20) == nil)
 
+        // More was seen than was read for Telegram, and there is a gap after it: not at the read position. A mark that was reached
+        // changes nothing.
+        self.check("where a topic seen beyond its read position opens", tghubSeenTopicEdge(uncounted: 0, uncountedEdge: 20, count: 3, readId: 10, mark: 20) == 20 && tghubSeenTopicEdge(uncounted: 0, uncountedEdge: 20, count: 3, readId: 0, mark: 20) == 20 && tghubSeenTopicEdge(uncounted: 1, uncountedEdge: 25, count: 0, readId: 25, mark: 20) == 25)
+        self.check("where Telegram opens a topic", tghubSeenTopicEdge(uncounted: 0, uncountedEdge: 20, count: 0, readId: 10, mark: 20) == nil && tghubSeenTopicEdge(uncounted: 0, uncountedEdge: 25, count: 3, readId: 25, mark: 20) == nil && tghubSeenTopicEdge(uncounted: 0, uncountedEdge: 1, count: 3, readId: 0, mark: 1) == nil)
+        // Read up to 25 on another device, seen up to 20 here, 26 is not in Telegram's count: the mark stays for it.
+        self.check("reached mark with messages that are not counted", tghubKeepsReachedTopicMark(isAtReadPosition: false, visible: 1, uncounted: 1, count: 0) && tghubKeepsReachedTopicMark(isAtReadPosition: false, visible: nil, uncounted: 1, count: 0) && tghubKeepsReachedTopicMark(isAtReadPosition: true, visible: 2, uncounted: 1, count: 1))
+        self.check("reached mark with a wrong count", tghubKeepsReachedTopicMark(isAtReadPosition: true, visible: 0, uncounted: 0, count: 2) && !tghubKeepsReachedTopicMark(isAtReadPosition: false, visible: 0, uncounted: 0, count: 2))
+        self.check("reached mark that is done", !tghubKeepsReachedTopicMark(isAtReadPosition: true, visible: 0, uncounted: 0, count: 0) && !tghubKeepsReachedTopicMark(isAtReadPosition: true, visible: 2, uncounted: 0, count: 2) && !tghubKeepsReachedTopicMark(isAtReadPosition: true, visible: nil, uncounted: 0, count: 2))
+        let hasMark: (Int32) -> Int32? = { readId in
+            return TGHubHiddenReadPeer(mark: max(20, readId), maxIncomingReadId: 0, serverCount: 0, hiddenCount: 0, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 1, uncountedCount: 1).apply(state(readId, 0))?.count
+        }
+        self.check("row of a topic read beyond the mark", hasMark(25) == 1)
+        // My own messages do not count, and the look at them goes on until something is found.
+        self.check("unread message after an own one", tghubHasUnread([(id: 30, isIncoming: false), (id: 25, isIncoming: true)], after: 20) == true && tghubHasUnread([(id: 30, isIncoming: true)], after: 20) == true)
+        self.check("no unread message", tghubHasUnread([(id: 30, isIncoming: false), (id: 20, isIncoming: true)], after: 20) == false && tghubHasUnread([(id: 30, isIncoming: false)], after: 20) == nil && tghubHasUnread([], after: 20) == nil)
+
+        // The only unread topic is muted, and Telegram does not count it: the row shows it, muted, and "Read" has something to do.
+        let mutedForum: (Bool?) -> TGHubHiddenReadState = { isRowMuted in
+            return TGHubHiddenReadState(peers: [
+                forum: TGHubHiddenReadPeer(mark: 20, maxIncomingReadId: 0, serverCount: 0, hiddenCount: 0, groupId: .root, summaryTags: tags, isRemovedFromTotalUnreadCount: false, hiddenTopicCount: 0, addedTopicCount: 1, isRowMuted: isRowMuted, messageDelta: 0, chatDelta: 0)
+            ])
+        }
+        self.check("forum with a muted topic that is not counted", mutedForum(true).hasAddedUnread(peerId: forum) && mutedForum(true).hasAddedUnread(groupId: .root) && mutedForum(true).addedUnreadPeerIds == [forum] && !mutedForum(true).isUnread(peerId: forum, isUnread: false))
+        let mutedRow = mutedForum(true).readCounters(peerId: forum, EnginePeerReadCounters(state: state(1, 0), isMuted: false))
+        self.check("row of a forum with a muted topic", mutedRow.count == 1 && mutedRow.isMuted)
+        let telegramRow = EnginePeerReadCounters(state: state(1, 1), isMuted: true)
+        self.check("row of a forum with an unmuted topic", !mutedForum(false).readCounters(peerId: forum, telegramRow).isMuted && mutedForum(nil).readCounters(peerId: forum, telegramRow).isMuted)
+        self.check("nothing besides Telegram's count", !topicState(seen).hasAddedUnread(peerId: forum) && !topicState(seen).hasAddedUnread(groupId: .root) && topicState(seen).addedUnreadPeerIds.isEmpty)
+
         // A group that counts messages goes out when all its unread topics were seen.
         let otherSeen = TGHubHiddenReadPeer(mark: 30, maxIncomingReadId: 10, serverCount: 2, hiddenCount: 2, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false, visibleUnreadCount: 0)
         self.check("all topics seen", tghubAreTopicsSeen([seen, otherSeen], isComplete: true, count: 9))

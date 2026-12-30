@@ -1288,8 +1288,12 @@ public extension TelegramEngine {
         }
         
         public func unreadChatListPeerIds(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?) -> Signal<[EnginePeer.Id], NoError> {
+            let tghubReadMarks = self.account.tghubGhostMode.readMarks
             return self.account.postbox.transaction { transaction -> [EnginePeer.Id] in
-                return transaction.getUnreadChatListPeerIds(groupId: groupId._asGroup(), filterPredicate: filterPredicate, additionalFilter: nil, stopOnFirstMatch: false)
+                let peerIds = transaction.getUnreadChatListPeerIds(groupId: groupId._asGroup(), filterPredicate: filterPredicate, additionalFilter: nil, stopOnFirstMatch: false)
+                // TGHub: also what only we have as unread.
+                let knownPeerIds = Set(peerIds)
+                return peerIds + tghubReadMarks.addedUnreadPeerIds(transaction: transaction, groupId: groupId._asGroup(), filterPredicate: filterPredicate).filter { !knownPeerIds.contains($0) }
             }
         }
         

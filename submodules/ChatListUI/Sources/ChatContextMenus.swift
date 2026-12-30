@@ -202,7 +202,8 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                         var isUnread = false
                         // TGHub: also with only kept copies of deleted messages unread. What Ghost Mode shows as read stays
                         // unread here: this is the way to read it for Telegram, and "Mark as unread" would do just that.
-                        if readCounters.isUnread || context.account.tghubGhostMode.readMarks.currentHiddenRead.isUnread(peerId: peerId, isUnread: false) {
+                        let tghubHiddenRead = context.account.tghubGhostMode.readMarks.currentHiddenRead
+                        if readCounters.isUnread || tghubHiddenRead.isUnread(peerId: peerId, isUnread: false) || tghubHiddenRead.hasAddedUnread(peerId: peerId) {
                             isUnread = true
                         }
                         

@@ -1986,19 +1986,30 @@ struct TGHubSyncApplier {
                 root = value
             }
             let row = TGHubSyncApplier.seenRow(peer: peer, root: root)
-            if let last = self.rows.get(row).flatMap({ try? TGHubSyncSeen.tghubSyncDecoded($0) }), last.last.id == UInt32(id) {
+            let last = self.rows.get(row).flatMap({ try? TGHubSyncSeen.tghubSyncDecoded($0) })
+            if let last, last.last.id == UInt32(id) {
                 continue
             }
             let messageId = MessageId(peerId: key.peerId, namespace: Namespaces.Message.Cloud, id: id)
-            let live = self.transaction.getMessage(messageId)
+            var live = self.transaction.getMessage(messageId)
+            var marked = live ?? self.transaction.getMessage(tghubCopyId(messageId))
+            if marked == nil && held?.marks[key] != nil {
+                // The date is part of the mark, and without the message or its copy here it is not known: the newest one here
+                // before it goes instead ("Read only for me" marks up to the newest message Telegram has told of). The mark
+                // itself follows if its message comes.
+                live = tghubLastStoredMessage(transaction: self.transaction, peerId: key.peerId, threadId: key.threadId, upTo: id)
+                marked = live
+            }
             if live != nil && held?.marks[key] == nil {
                 continue
             }
-            // The date is part of the mark: without the message or its copy here it is not known.
-            guard let message = live ?? self.transaction.getMessage(tghubCopyId(messageId)), message.timestamp > 0 else {
+            guard let message = marked, message.timestamp > 0, let messageNumber = UInt32(exactly: message.id.id) else {
                 continue
             }
-            let seen = TGHubSyncSeen(peer: peer, root: root, last: TGHubSyncMessageId(date: UInt32(message.timestamp), id: UInt32(id)))
+            if messageNumber < UInt32(id), let last, last.last.id >= messageNumber {
+                continue
+            }
+            let seen = TGHubSyncSeen(peer: peer, root: root, last: TGHubSyncMessageId(date: UInt32(message.timestamp), id: messageNumber))
             self.rows.set(row, seen.tghubSyncEncoded())
             result.append(.command(.record(TGHubSyncMerged(.seen(seen)))))
         }

@@ -97,17 +97,22 @@ func tghubThreadId(_ message: EnqueueMessage) -> Int64? {
     }
 }
 
+/// Whether "Read on interaction" reads this chat now.
+func tghubReadsAfterAction(account: Account, peerId: PeerId) -> Bool {
+    guard let ghostMode = account.tghubGhostMode else {
+        return false
+    }
+    let settings = ghostMode.current
+    // A chat set to "never read" is read only by "Read" (docs/spec/chat-exceptions.md).
+    return settings.dontReadMessages && settings.readAfterAction && !settings.useScheduledMessages && ghostMode.chatExceptions.current.exception(peerId).read == .default && ghostMode.hidesAutomaticRead(peerId: peerId)
+}
+
 /// "Read on interaction": while reads are held back, a message or a reaction sent to a chat reads it up to its
 /// newest message, as AyuGram does; in a forum only the topic it went to (`threadId`), as the other platforms do. Off
 /// while "Use scheduled messages" is on (the settings screen turns one off when the other is turned on; both may still
 /// be on from an older version).
 func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: PeerId, threadId: Int64? = nil) {
-    guard let ghostMode = account.tghubGhostMode else {
-        return
-    }
-    let settings = ghostMode.current
-    // A chat set to "never read" is read only by "Read" (docs/spec/chat-exceptions.md).
-    guard settings.dontReadMessages, settings.readAfterAction, !settings.useScheduledMessages, ghostMode.chatExceptions.current.exception(peerId).read == .default, ghostMode.hidesAutomaticRead(peerId: peerId) else {
+    guard tghubReadsAfterAction(account: account, peerId: peerId) else {
         return
     }
     if let threadId, let peer = transaction.getPeer(peerId), peer.isForumOrMonoForum {

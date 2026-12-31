@@ -34,12 +34,16 @@ public extension Account {
 }
 
 public extension TelegramEngine.Messages {
-    /// The read that goes with a reply from a notification. Held back like any other automatic read: "Read on interaction"
-    /// reads the chat when the reply is sent, if it is on.
+    /// The read that goes with a reply from a notification: held back where automatic reads are. With "Read on interaction"
+    /// the reply reads the chat up to its newest message here; the one replied to may not have come yet, so it is read as well,
+    /// but not in a chat with topics, where this read would reach the other topics.
     func tghubReadBeforeReply(messageId: EngineMessage.Id) -> Signal<Never, NoError> {
         let account = self.account
         return account.postbox.transaction { transaction -> Bool in
-            return tghubHoldsReads(transaction: transaction, peerId: messageId.peerId)
+            guard tghubHoldsReads(transaction: transaction, peerId: messageId.peerId) else {
+                return false
+            }
+            return !tghubReadsAfterAction(account: account, peerId: messageId.peerId) || (transaction.getPeer(messageId.peerId)?.isForumOrMonoForum ?? true)
         }
         |> mapToSignal { isHeld -> Signal<Bool, NoError> in
             if isHeld {

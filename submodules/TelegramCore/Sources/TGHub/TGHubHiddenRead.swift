@@ -957,7 +957,7 @@ private func tghubCloudReadState(_ state: CombinedPeerReadState?) -> (readId: In
     return (readId: 0, known: 0)
 }
 
-/// `tghubHasVisibleUnread` for "All" of a chat that is read by topic.
+/// `tghubHasVisibleUnread` for "All" of a chat that is read by topic, or of a bot with topics.
 private func tghubGroupHasVisibleUnread(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, before copy: TGHubUnseenCopy) -> Bool {
     guard let state = transaction.getCombinedPeerReadState(peerId), state.count > 0 else {
         return false
@@ -2475,17 +2475,17 @@ public final class TGHubReadMarksContext {
         }
         let key = TGHubReadMarkKey(peerId: peerId, threadId: threadId)
         let counted = tghubCountedCopies(transaction: transaction, copies: stored, marks: tghubStoredReadMarks(transaction: transaction))
-        let isGroupByTopic = threadId == nil && (transaction.getPeer(peerId).flatMap { tghubReadsByTopic(transaction: transaction, peer: $0) } ?? false)
+        let isAllOfTopics = threadId == nil && (transaction.getPeer(peerId).flatMap { tghubReadsByTopic(transaction: transaction, peer: $0) || tghubIsBotWithTopics($0) } ?? false)
         var copies: [TGHubUnseenCopy] = counted[key] ?? []
-        if isGroupByTopic {
-            // "All" of a group has the copies of all its topics.
+        if isAllOfTopics {
+            // "All" has the copies of all topics, of a group and of a bot.
             copies = Array(counted.values.joined()).sorted(by: { $0.index < $1.index })
         }
         guard let first = copies.first else {
             return nil
         }
         let held = tghubCurrentHeldReadMarks(transaction: transaction)
-        if isGroupByTopic {
+        if isAllOfTopics {
             if tghubGroupHasVisibleUnread(transaction: transaction, peerId: peerId, marks: held ?? TGHubReadMarks(), before: first) {
                 return nil
             }

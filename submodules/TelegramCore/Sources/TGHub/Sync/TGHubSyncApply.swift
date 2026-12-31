@@ -1876,8 +1876,8 @@ struct TGHubSyncApplier {
     }
 
     /// Writes the marks that have come, all at once: after the last event of an answer. Where there is no room for all, those
-    /// that were here stay: some of them nobody else may know yet, while the others are still on the server. Of those that have
-    /// come the ones of the oldest messages go.
+    /// of this device that nobody else knows yet stay: they would be lost. The others are on the server and on the other
+    /// devices, whoever set them; of these the ones of the oldest messages go.
     mutating func writeReadMarks() {
         if self.receivedMarks.isEmpty {
             return
@@ -1887,7 +1887,8 @@ struct TGHubSyncApplier {
         self.loadedMarks = nil
         var marks = tghubStoredReadMarks(transaction: self.transaction)
         let previous = marks
-        var added: [TGHubReadMarkKey] = []
+        /// Marks of topics that came as one mark for all of them, by the date of that one.
+        var raisedDates: [TGHubReadMarkKey: UInt32] = [:]
         for (key, value) in received {
             guard let id = value.id else {
                 continue
@@ -1897,13 +1898,13 @@ struct TGHubSyncApplier {
                 // Seen there with all topics in one list: a channel's direct messages.
                 raised = tghubTopicMarksOfAll(transaction: self.transaction, marks: marks, peerId: key.peerId, seen: id, limit: 100)
             }
-            raised.append((key: key, id: id))
             for (key, id) in raised {
                 if marks.marks[key] == nil {
-                    added.append(key)
+                    raisedDates[key] = value.date
                 }
                 marks.set(key, id: id)
             }
+            marks.set(key, id: id)
         }
         let gone = Set(received.filter({ $0.value.id == nil }).map { $0.key })
         if !gone.isEmpty {
@@ -1911,14 +1912,39 @@ struct TGHubSyncApplier {
         }
         if marks.keys.count > TGHubReadMarks.maxCount {
             tghubRemoveReachedMarks(transaction: self.transaction, &marks)
-            let dropped = marks.limit(to: TGHubReadMarks.maxCount, dropping: added)
+            var known: [(key: TGHubReadMarkKey, date: UInt32)] = []
+            for key in marks.keys {
+                if let date = raisedDates[key] ?? self.commonMarkDate(key, id: marks.marks[key]) {
+                    known.append((key: key, date: date))
+                }
+            }
+            let dropped = marks.limit(to: TGHubReadMarks.maxCount, dropping: known.sorted(by: { $0.date < $1.date }).map { $0.key })
             if !dropped.isEmpty {
-                Logger.shared.log("TGHubSync", "No room for \(dropped.count) read marks of other devices")
+                Logger.shared.log("TGHubSync", "No room for \(dropped.count) read marks that other devices have too")
             }
         }
         if marks != previous {
             self.transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
         }
+    }
+
+    /// The date of the message of a mark the other devices have as well. Nil for one that is only here, or still waits to be
+    /// passed on.
+    private mutating func commonMarkDate(_ key: TGHubReadMarkKey, id: Int32?) -> UInt32? {
+        guard let id, let peer = tghubSyncPeer(key.peerId) else {
+            return nil
+        }
+        var root: UInt32?
+        if let threadId = key.threadId {
+            guard let value = UInt32(exactly: threadId) else {
+                return nil
+            }
+            root = value
+        }
+        guard let data = self.rows.get(TGHubSyncApplier.seenRow(peer: peer, root: root)), let last = (try? TGHubSyncSeen.tghubSyncDecoded(data))?.last, Int32(exactly: last.id) == id, self.waitingMark(key) == nil else {
+            return nil
+        }
+        return last.date
     }
 
     /// The last mark this device and the others have had in common. One that is still in the outbox is there already.

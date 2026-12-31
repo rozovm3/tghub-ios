@@ -1139,6 +1139,7 @@ final class TGHubSyncHost {
                     rows.set(key, saved)
                 }
             }
+            applier.writeReadMarks()
             for key in call.outboxKeys {
                 rows.remove(key)
             }

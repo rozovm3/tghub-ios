@@ -1819,17 +1819,13 @@ private func tghubTopicHasUnread(transaction: Transaction, peerId: PeerId, threa
     return tghubMayMissUnread(edge: edge, known: known, hasGap: hasGap, isKnownOwn: isKnownOwn, count: data.incomingUnreadCount)
 }
 
-/// Raises a mark inside a transaction and drops the marks the server's own read has reached. A topic's stays while Telegram's
+/// Raises marks inside a transaction and drops the marks the server's own read has reached. A topic's stays while Telegram's
 /// count has more than what is there after the read position (`tghubHiddenThreadReadCount`): reading it will not put the
 /// count right while reads are held back. So does one that was reached while the topic has unread messages, or may have
 /// one that is not stored yet: those that Telegram's count lacks, now or later, are counted from the mark. It goes when they
 /// have been read.
-func tghubRecordReadMark(transaction: Transaction, key: TGHubReadMarkKey, id: Int32) {
-    tghubRecordReadMarks(transaction: transaction, [(key: key, id: id)])
-}
-
-/// `tghubRecordReadMark` of several at once: the other marks are looked through only once. `keepsOthers`: where there is no
-/// room for all, the marks that were there stay, and the first of these go. The result: those that went.
+/// Of several at once: the other marks are looked through only once. `keepsOthers`: where there is no room for all, the marks
+/// that were there stay, and the first of these go. The result: those that went.
 @discardableResult
 func tghubRecordReadMarks(transaction: Transaction, _ raised: [(key: TGHubReadMarkKey, id: Int32)], keepsOthers: Bool = false) -> Set<TGHubReadMarkKey> {
     var marks = transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
@@ -1849,6 +1845,18 @@ func tghubRecordReadMarks(transaction: Transaction, _ raised: [(key: TGHubReadMa
     if !isRaised {
         return Set()
     }
+    tghubRemoveReachedMarks(transaction: transaction, &marks)
+    var dropped = Set<TGHubReadMarkKey>()
+    if keepsOthers {
+        dropped = marks.limit(to: TGHubReadMarks.maxCount, dropping: added)
+    }
+    marks.limit(to: TGHubReadMarks.maxCount)
+    transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
+    return dropped
+}
+
+/// Takes out the marks Telegram's own read has reached (`tghubRecordReadMarks`).
+func tghubRemoveReachedMarks(transaction: Transaction, _ marks: inout TGHubReadMarks) {
     let allMarks = marks
     marks.remove(where: { key, mark in
         if let threadId = key.threadId {
@@ -1887,13 +1895,6 @@ func tghubRecordReadMarks(transaction: Transaction, _ raised: [(key: TGHubReadMa
             return false
         }
     })
-    var dropped = Set<TGHubReadMarkKey>()
-    if keepsOthers {
-        dropped = marks.limit(to: TGHubReadMarks.maxCount, dropping: added)
-    }
-    marks.limit(to: TGHubReadMarks.maxCount)
-    transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
-    return dropped
 }
 
 /// The chat list group each of these chats is in, none for one that is in no list, such as a group that was left: what is

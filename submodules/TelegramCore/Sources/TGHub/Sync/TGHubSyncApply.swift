@@ -313,6 +313,10 @@ struct TGHubSyncApplier {
     private(set) var ghostChanged = false
     /// The highest read marks in the outbox, once they are needed.
     private var waitingMarks: [TGHubReadMarkKey: Int32]?
+    /// The stored read marks, once they are needed.
+    private var loadedMarks: TGHubReadMarks?
+    /// The read marks that have come, until `writeReadMarks`: nil for one that goes. `date`: of the message.
+    private var receivedMarks: [TGHubReadMarkKey: (id: Int32?, date: UInt32)] = [:]
 
     init(history: TGHubMessageHistoryContext, transaction: Transaction, rows: TGHubSyncRows, downloadsMedia: Bool, isRepeating: Bool) {
         self.history = history
@@ -1579,13 +1583,7 @@ struct TGHubSyncApplier {
             let mark = self.mark(key, peer: peer, root: root, received: 0)
             self.rows.remove(TGHubSyncApplier.seenRow(peer: peer, root: root))
             self.rows.remove(TGHubSyncApplier.seenRow(TGHubSyncRow.seenCopies, peer: peer, root: root))
-            self.updateReadMarks { marks in
-                if let mark {
-                    marks.set(key, id: mark)
-                } else {
-                    marks.remove(where: { current, _ in current == key })
-                }
-            }
+            self.receivedMarks[key] = (id: mark, date: 0)
         case let .setting(key):
             // Ghost Mode's defaults are its least private ones: they are not taken from elsewhere.
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.common, key))
@@ -1877,11 +1875,50 @@ struct TGHubSyncApplier {
         return TGHubReadMarkKey(peerId: peerId, threadId: root.flatMap { Int64($0) })
     }
 
-    private func updateReadMarks(_ f: (inout TGHubReadMarks) -> Void) {
-        var marks = self.transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
-        f(&marks)
-        marks.limit(to: TGHubReadMarks.maxCount)
-        self.transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
+    /// Writes the marks that have come, all at once: after the last event of an answer. Where there is no room for all, those
+    /// that were here stay: some of them nobody else may know yet, while the others are still on the server. Of those that have
+    /// come the ones of the oldest messages go.
+    mutating func writeReadMarks() {
+        if self.receivedMarks.isEmpty {
+            return
+        }
+        let received = self.receivedMarks.sorted(by: { $0.value.date < $1.value.date })
+        self.receivedMarks = [:]
+        self.loadedMarks = nil
+        var marks = tghubStoredReadMarks(transaction: self.transaction)
+        let previous = marks
+        var added: [TGHubReadMarkKey] = []
+        for (key, value) in received {
+            guard let id = value.id else {
+                continue
+            }
+            var raised: [(key: TGHubReadMarkKey, id: Int32)] = []
+            if key.threadId == nil, key.peerId.namespace == Namespaces.Peer.CloudChannel, let peer = self.transaction.getPeer(key.peerId), tghubReadsByTopic(transaction: self.transaction, peer: peer) {
+                // Seen there with all topics in one list: a channel's direct messages.
+                raised = tghubTopicMarksOfAll(transaction: self.transaction, marks: marks, peerId: key.peerId, seen: id, limit: 100)
+            }
+            raised.append((key: key, id: id))
+            for (key, id) in raised {
+                if marks.marks[key] == nil {
+                    added.append(key)
+                }
+                marks.set(key, id: id)
+            }
+        }
+        let gone = Set(received.filter({ $0.value.id == nil }).map { $0.key })
+        if !gone.isEmpty {
+            marks.remove(where: { key, _ in gone.contains(key) })
+        }
+        if marks.keys.count > TGHubReadMarks.maxCount {
+            tghubRemoveReachedMarks(transaction: self.transaction, &marks)
+            let dropped = marks.limit(to: TGHubReadMarks.maxCount, dropping: added)
+            if !dropped.isEmpty {
+                Logger.shared.log("TGHubSync", "No room for \(dropped.count) read marks of other devices")
+            }
+        }
+        if marks != previous {
+            self.transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
+        }
     }
 
     /// The last mark this device and the others have had in common. One that is still in the outbox is there already.
@@ -1891,10 +1928,27 @@ struct TGHubSyncApplier {
 
     /// `tghubSyncMark` for a chat or topic.
     private mutating func mark(_ key: TGHubReadMarkKey, peer: TGHubSyncPeer, root: UInt32?, received: Int32) -> Int32? {
-        let own = tghubStoredReadMarks(transaction: self.transaction).marks[key]
+        let own: Int32?
+        if let received = self.receivedMarks[key] {
+            own = received.id
+        } else {
+            own = self.storedMarks.marks[key]
+        }
         // Only one that would go down needs what waits.
         let waiting = (own ?? 0) > received ? self.waitingMark(key) : nil
         return tghubSyncMark(own: own, told: self.toldMark(peer: peer, root: root), received: received, waiting: waiting)
+    }
+
+    /// The marks of this device before those that have come are written.
+    private var storedMarks: TGHubReadMarks {
+        mutating get {
+            if let marks = self.loadedMarks {
+                return marks
+            }
+            let marks = tghubStoredReadMarks(transaction: self.transaction)
+            self.loadedMarks = marks
+            return marks
+        }
     }
 
     private mutating func waitingMark(_ key: TGHubReadMarkKey) -> Int32? {
@@ -1931,9 +1985,7 @@ struct TGHubSyncApplier {
         }
         let mark = self.mark(key, peer: seen.peer, root: seen.root, received: id) ?? id
         self.rows.set(TGHubSyncApplier.seenRow(peer: seen.peer, root: seen.root), seen.tghubSyncEncoded())
-        self.updateReadMarks { marks in
-            marks.set(key, id: mark)
-        }
+        self.receivedMarks[key] = (id: mark, date: seen.last.date)
     }
 
     /// What was seen in "All" of a bot with topics gets the marks of these topics, which the other devices understand. The mark
@@ -1956,11 +2008,7 @@ struct TGHubSyncApplier {
         if found.isEmpty {
             return
         }
-        self.updateReadMarks { marks in
-            for (key, id) in found {
-                marks.set(key, id: id)
-            }
-        }
+        tghubRecordReadMarks(transaction: self.transaction, found)
     }
 
     /// The marks set here since the last time, for the other devices: all where Ghost Mode holds the reads back, elsewhere

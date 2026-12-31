@@ -1791,6 +1791,16 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                             strongSelf.controllerInteraction?.dismissController()
                         }
                     })))
+                    // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
+                    items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: strongSelf.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
+                    }, action: { _, f in
+                        f(.default)
+                        if let strongSelf = self {
+                            let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: messages.map { $0.id }).start()
+                            strongSelf.controllerInteraction?.dismissController()
+                        }
+                    })))
                 }
                 if actions.options.contains(.deleteLocally) {
                     var localOptionText = strongSelf.strings.Conversation_DeleteMessagesForMe

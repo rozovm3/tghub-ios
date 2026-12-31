@@ -1688,6 +1688,12 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
                                                 let _ = context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: .forEveryone).startStandalone()
                                             })
                                         })))
+                                        // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
+                                        items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
+                                            c?.dismiss(completion: {
+                                                let _ = context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: messageIds).startStandalone()
+                                            })
+                                        })))
                                     }
                                     
                                     if actions.options.contains(.deleteLocally) {

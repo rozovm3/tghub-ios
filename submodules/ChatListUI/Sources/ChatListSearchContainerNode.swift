@@ -1501,6 +1501,19 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                                     }
                                 }
                             }))
+                            // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
+                            alertActions.append(AlertScreen.Action(title: TGHubStrings(languageCode: strongSelf.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: {
+                                if let strongSelf = self {
+                                    let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+
+                                    strongSelf.updateState { state in
+                                        return state.withUpdatedSelectedMessageIds(nil)
+                                    }
+                                    if let (layout, navigationBarHeight) = strongSelf.validLayout {
+                                        strongSelf.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: .animated(duration: 0.3, curve: .easeInOut))
+                                    }
+                                }
+                            }))
                         }
                         if actions.options.contains(.deleteLocally) {
                             let localOptionText = strongSelf.presentationData.strings.Conversation_DeleteMessagesForMe

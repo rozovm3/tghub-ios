@@ -1122,8 +1122,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             })
             
             // TGHub: an account whose data a newer version has written is not opened. No button: nothing can be done here.
-            let _ = (tghubNewerDataFound
-            |> filter { $0 }
+            // Only once the app is on screen: a window shown after a start in the background would be lost.
+            let _ = (combineLatest(tghubNewerDataFound, self.isActivePromise.get())
+            |> filter { isFound, isActive in
+                return isFound && isActive
+            }
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] _ in
                 let strings = TGHubStrings(languageCode: initialPresentationDataAndSettings.presentationData.strings.baseLanguageCode)

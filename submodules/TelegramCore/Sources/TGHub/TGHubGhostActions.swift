@@ -30,8 +30,9 @@ private func tghubMediaBytes(_ message: EnqueueMessage) -> Int64? {
 }
 
 /// Applies "Send without sound" and "Use scheduled messages" to messages about to be stored for sending.
-/// Called inside `enqueueMessages`' transaction, for its ordinary messages only (not a bot's ephemeral ones).
-func tghubTransformOutgoingMessages(transaction: Transaction, account: Account, peerId: PeerId, messages: [(Bool, EnqueueMessage)]) -> [(Bool, EnqueueMessage)] {
+/// Called inside the transaction of `enqueueMessages`, for its ordinary messages only (not a bot's ephemeral ones), and of
+/// `resendMessages` (`isResent`).
+func tghubTransformOutgoingMessages(transaction: Transaction, account: Account, peerId: PeerId, messages: [(Bool, EnqueueMessage)], isResent: Bool = false) -> [(Bool, EnqueueMessage)] {
     guard let ghostMode = account.tghubGhostMode else {
         return messages
     }
@@ -41,11 +42,9 @@ func tghubTransformOutgoingMessages(transaction: Transaction, account: Account, 
     if peerId.namespace == Namespaces.Peer.SecretChat || peerId == account.peerId {
         schedule = false
     }
-    for (_, message) in messages {
-        // Already scheduled, a quick reply, a paid message: left as the user made them.
-        if message.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute || $0 is OutgoingQuickReplyMessageAttribute || $0 is PaidStarsMessageAttribute }) {
-            schedule = false
-        }
+    // A quick reply, a paid message: left as the user made them.
+    if messages.contains(where: { $0.1.attributes.contains(where: { $0 is OutgoingQuickReplyMessageAttribute || $0 is PaidStarsMessageAttribute }) }) {
+        schedule = false
     }
     if !silent && !schedule {
         return messages
@@ -72,6 +71,14 @@ func tghubTransformOutgoingMessages(transaction: Transaction, account: Account, 
                 }
             }
             if let scheduleTime {
+                // Already scheduled: left as the user made it. Only one sent again after its time has passed gets a new
+                // time: with the old one the server would send it at once, and that makes the account online.
+                if let index = attributes.firstIndex(where: { $0 is OutgoingScheduleInfoMessageAttribute }), let current = attributes[index] as? OutgoingScheduleInfoMessageAttribute {
+                    if !isResent || current.scheduleTime >= scheduleTime || current.repeatPeriod != nil {
+                        return attributes
+                    }
+                    attributes.remove(at: index)
+                }
                 attributes.append(OutgoingScheduleInfoMessageAttribute(scheduleTime: scheduleTime, repeatPeriod: nil))
             }
             return attributes
@@ -123,6 +130,26 @@ func tghubReadAfterAction(transaction: Transaction, account: Account, peerId: Pe
     _internal_applyMaxReadIndexInteractively(transaction: transaction, stateManager: account.stateManager, index: index)
 }
 
+/// The topic or comment thread an action on a stored message belongs to. A reply in an ordinary group also has a thread
+/// id; only a forum's topic and a discussion group's comment thread count as a place of its own.
+private func tghubPlaceThreadId(transaction: Transaction, peerId: PeerId, threadId: Int64?) -> Int64? {
+    guard let threadId, let peer = transaction.getPeer(peerId), !peer.isForumOrMonoForum else {
+        return threadId
+    }
+    if let channel = peer as? TelegramChannel, case .group = channel.info, let cachedData = transaction.getPeerCachedData(peerId: peerId) as? CachedChannelData, case .known(.some) = cachedData.linkedDiscussionPeerId {
+        return threadId
+    }
+    return nil
+}
+
+/// "Read on interaction" for messages sent again: every place they go to, as the first sending does. `messages` are the
+/// stored failed ones.
+func tghubReadAfterResend(transaction: Transaction, account: Account, peerId: PeerId, messages: [Message]) {
+    for threadId in Set(messages.map { tghubPlaceThreadId(transaction: transaction, peerId: peerId, threadId: $0.threadId) }) {
+        tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId, threadId: threadId)
+    }
+}
+
 /// After a sent reaction: "Read on interaction" and "Go offline automatically".
 func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
     guard let ghostMode = account.tghubGhostMode else {
@@ -132,18 +159,7 @@ func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
     let _ = account.postbox.transaction({ transaction -> Void in
         var done = Set<String>()
         for messageId in messageIds {
-            // A reply in an ordinary group also has a thread id; only a forum's topic and a discussion group's
-            // comment thread count as the place the reaction was made.
-            var threadId = transaction.getMessage(messageId)?.threadId
-            if threadId != nil, let peer = transaction.getPeer(messageId.peerId), !peer.isForumOrMonoForum {
-                var isDiscussionGroup = false
-                if let channel = peer as? TelegramChannel, case .group = channel.info, let cachedData = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedChannelData, case .known(.some) = cachedData.linkedDiscussionPeerId {
-                    isDiscussionGroup = true
-                }
-                if !isDiscussionGroup {
-                    threadId = nil
-                }
-            }
+            let threadId = tghubPlaceThreadId(transaction: transaction, peerId: messageId.peerId, threadId: transaction.getMessage(messageId)?.threadId)
             if done.insert("\(messageId.peerId.toInt64()):\(threadId ?? 0)").inserted {
                 tghubReadAfterAction(transaction: transaction, account: account, peerId: messageId.peerId, threadId: threadId)
             }

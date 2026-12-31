@@ -862,9 +862,11 @@ public func enqueueWelcomeMessages(account: Account, peerId: PeerId, messages: [
 }
 
 public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<Void, NoError> {
-    return account.postbox.transaction { transaction -> Void in
+    return account.postbox.transaction { transaction -> [PeerId] in
         var removeMessageIds: [MessageId] = []
+        var tghubResentPeerIds: [PeerId] = []
         for (peerId, ids) in messagesIdsGroupedByPeerId(messageIds) {
+            var tghubResentMessages: [Message] = []
             var sendPaidMessageStars: StarsAmount?
             let peer = transaction.getPeer(peerId)
             if let user = peer as? TelegramUser, user.flags.contains(.requireStars) {
@@ -882,6 +884,7 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
             for id in ids {
                 if let message = transaction.getMessage(id), !message.flags.contains(.Incoming) {
                     removeMessageIds.append(id)
+                    tghubResentMessages.append(message)
                     
                     var filteredAttributes: [MessageAttribute] = []
                     var replyToMessageId: EngineMessageReplySubject?
@@ -914,9 +917,22 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
                     }
                 }
             }
-            let _ = enqueueMessages(transaction: transaction, account: account, peerId: peerId, messages: messages.map { (false, $0) })
+            var resentMessages = messages.map { (false, $0) }
+            if !resentMessages.isEmpty {
+                // TGHub Ghost Mode: a message sent again is sent as the first time.
+                resentMessages = tghubTransformOutgoingMessages(transaction: transaction, account: account, peerId: peerId, messages: resentMessages, isResent: true)
+                tghubReadAfterResend(transaction: transaction, account: account, peerId: peerId, messages: tghubResentMessages)
+                tghubResentPeerIds.append(peerId)
+            }
+            let _ = enqueueMessages(transaction: transaction, account: account, peerId: peerId, messages: resentMessages)
         }
         _internal_deleteMessages(transaction: transaction, mediaBox: account.postbox.mediaBox, ids: removeMessageIds, deleteMedia: false)
+        return tghubResentPeerIds
+    }
+    |> map { peerIds -> Void in
+        for peerId in peerIds {
+            tghubAfterSend(account: account, peerId: peerId)
+        }
     }
 }
 

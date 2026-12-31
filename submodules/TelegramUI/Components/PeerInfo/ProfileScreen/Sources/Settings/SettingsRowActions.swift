@@ -8,6 +8,7 @@ import PresentationDataUtils
 import AccountContext
 import ContextUI
 import SettingsUI
+import ChatListUI
 import WebUI
 import AttachmentUI
 import UndoUI
@@ -234,8 +235,12 @@ extension SettingsScreen {
 /// Today's account menu items (`accountContextMenuItems`).
 private func settingsAccountMenuItems(context: AccountContext, changeOrder: @escaping () -> Void, logout: @escaping () -> Void) -> Signal<[ContextMenuItem], NoError> {
     let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
-    return context.engine.messages.unreadChatListPeerIds(groupId: .root, filterPredicate: nil)
-    |> map { unreadChatListPeerIds -> [ContextMenuItem] in
+    // TGHub: with what "Read All only for me" would mark.
+    return combineLatest(
+        context.engine.messages.unreadChatListPeerIds(groupId: .root, filterPredicate: nil),
+        tghubReadAllHereTargets(context: context, groupId: .root, filterId: nil)
+    )
+    |> map { unreadChatListPeerIds, tghubTargets -> [ContextMenuItem] in
         var items: [ContextMenuItem] = []
         if !unreadChatListPeerIds.isEmpty {
             items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_MarkAllAsRead, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
@@ -244,6 +249,9 @@ private func settingsAccountMenuItems(context: AccountContext, changeOrder: @esc
                     f(.default)
                 })
             })))
+        }
+        if let tghubItem = tghubReadAllHereMenuItem(context: context, strings: strings, targets: tghubTargets) {
+            items.append(tghubItem)
         }
         items.append(tghubAccountOrderContextMenuItem(strings: strings, open: changeOrder)) // TGHub
         items.append(.action(ContextMenuActionItem(text: strings.Settings_Context_Logout, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Logout"), color: theme.contextMenu.destructiveColor) }, action: { _, f in

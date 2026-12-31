@@ -1706,7 +1706,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
         var hiddenMessageCount: Int32 = 0
         let messageState = transaction.getCombinedPeerReadState(peerId)
         let cloud = tghubCloudReadState(messageState)
-        if let messageCount = messageState?.count, messageCount > 0, tghubReadsByTopic(transaction: transaction, peer: peer), let visible = tghubGroupVisibleUnreadCount(transaction: transaction, peerId: peerId, marks: marks, readId: cloud.readId, known: cloud.known) {
+        if let messageCount = messageState?.count, messageCount > 0, marks.keys.contains(where: { $0.peerId == peerId }), tghubReadsByTopic(transaction: transaction, peer: peer), let visible = tghubGroupVisibleUnreadCount(transaction: transaction, peerId: peerId, marks: marks, readId: cloud.readId, known: cloud.known) {
             // As "All" opens: by the marks of the topics too.
             hiddenMessageCount = messageCount - min(messageCount, visible)
         } else if let mark = marks.mark(peerId: peerId, threadId: nil) {

@@ -25,6 +25,8 @@ public enum TGHubSyncJoinProblem: Equatable {
 public enum TGHubSyncRevokeProblem {
     /// This device itself was connected less than a day ago.
     case tooYoung
+    /// What the device had written by the time to undo from is not known. It can still be disconnected.
+    case notKnown
     case failed
 }
 

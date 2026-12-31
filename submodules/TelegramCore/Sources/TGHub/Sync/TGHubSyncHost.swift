@@ -2423,6 +2423,8 @@ final class TGHubSyncHost {
             }
             if error == TGHubSyncEngineError.tooYoung {
                 completion(.tooYoung)
+            } else if error == TGHubSyncEngineError.notKnown {
+                completion(.notKnown)
             } else {
                 completion(.failed)
             }

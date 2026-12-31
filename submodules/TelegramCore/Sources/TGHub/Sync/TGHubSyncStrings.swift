@@ -165,6 +165,7 @@ public extension TGHubStrings {
     var syncUndoSoon: String { return self.pick("Отключить устройство можно в любое время. Отменить всё, что оно записало, получится только в течение 7 дней после кражи.", "You can disconnect the device at any time. Everything it wrote can be undone only within 7 days of the theft.") }
     var syncEndSession: String { return self.pick("Завершите и его сеанс Telegram: Настройки → Устройства.", "End its Telegram session too: Settings → Devices.") }
     var syncTooYoung: String { return self.pick("Это устройство подключено меньше суток и пока не может отключать другие.", "This device was connected less than a day ago and cannot disconnect others yet.") }
+    var syncUndoNotKnown: String { return self.pick("Неизвестно, что устройство записало к этому времени. Выберите более позднее время или отключите без отмены.", "It is not known what it had written by then. Choose a later time, or disconnect without undoing.") }
     var syncDevicePending: String { return self.pick("Отключается…", "Disconnecting…") }
     var syncDeviceUndoing: String { return self.pick("Записанное им отменяется…", "What it wrote is being undone…") }
     var syncCheckTerms: String { return self.pick("Проверьте сроки хранения: TGHub → \(self.messageHistory). После отмены могли вернуться прежние.", "Check how long messages are kept: TGHub → \(self.messageHistory). Undoing may have brought earlier terms back.") }

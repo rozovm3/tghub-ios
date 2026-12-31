@@ -21,6 +21,7 @@ enum TGHubSyncEngineError: Error, Equatable {
     static let tooManyAttempts = TGHubSyncEngineError.refused(Int32(TGSYNC_TOO_MANY_ATTEMPTS))
     static let damaged = TGHubSyncEngineError.refused(Int32(TGSYNC_DAMAGED))
     static let broken = TGHubSyncEngineError.refused(Int32(TGSYNC_BROKEN))
+    static let notKnown = TGHubSyncEngineError.refused(Int32(TGSYNC_NOT_KNOWN))
 }
 
 /// Whether the connection of this device is over after this error. Any other means that something could not be read or done

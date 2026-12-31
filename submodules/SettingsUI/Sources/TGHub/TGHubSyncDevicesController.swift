@@ -141,7 +141,7 @@ func tghubSyncDevicesController(context: AccountContext, sync: TGHubSyncContext)
         return !sessions.contains(where: { device.isSame(as: $0) })
     }
 
-    let revoke: (TGHubSyncDevice, Int32?) -> Void = { device, since in
+    func revoke(_ device: TGHubSyncDevice, _ since: Int32?) {
         let ended = hasEnded(device, sessions.with { $0 })
         let _ = (sync.revoke(device, sessionHasEnded: ended, since: since)
         |> deliverOnMainQueue).start(next: { problem in
@@ -162,6 +162,14 @@ func tghubSyncDevicesController(context: AccountContext, sync: TGHubSyncContext)
             switch problem {
             case .tooYoung:
                 present(tghubSyncAlert(context: context, text: strings.syncTooYoung))
+            case .notKnown:
+                if device.isConnected {
+                    present(tghubSyncQuestion(context: context, title: device.name, text: strings.syncUndoNotKnown, answer: strings.syncDisconnect, isDestructive: true, action: {
+                        revoke(device, nil)
+                    }))
+                } else {
+                    present(tghubSyncAlert(context: context, text: strings.syncUndoNotKnown))
+                }
             case .failed:
                 present(tghubSyncAlert(context: context, text: strings.syncRevokeFailed))
             }

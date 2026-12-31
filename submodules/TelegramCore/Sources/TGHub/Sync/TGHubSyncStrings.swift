@@ -92,12 +92,12 @@ public extension TGHubStrings {
     var syncDevices: String { return self.pick("Устройства", "Devices") }
     var syncUploadMedia: String { return self.pick("Отправлять медиа", "Upload Media") }
     var syncWifiOnly: String { return self.pick("Только по Wi-Fi", "Wi-Fi Only") }
-    var syncDownloadMedia: String { return self.pick("Загружать фото и голосовые сами", "Download Photos and Voice Messages Automatically") }
+    var syncDownloadMedia: String { return self.pick("Загружать фото и голосовые сами", "Auto-Download Photos and Voice") }
     var syncFileOnServer: String { return self.pick("На сервере Sync. Нажмите, чтобы загрузить", "On the Sync server. Tap to download") }
     var syncFileOnServerShort: String { return self.pick("На сервере Sync", "On the Sync server") }
     var syncUsed: String { return self.pick("Занято на сервере", "Used on the Server") }
     var syncServer: String { return self.pick("Сервер", "Server") }
-    var syncDisconnectThis: String { return self.pick("Отключить Sync на этом устройстве", "Disconnect This Device") }
+    var syncDisconnectThis: String { return self.pick("Отключить это устройство", "Disconnect This Device") }
     var syncDisconnectThisText: String { return self.pick("Всё сохранённое останется на этом устройстве. Остальные устройства продолжат работать.", "Everything saved stays on this device. Your other devices go on as before.") }
     var syncDisconnect: String { return self.pick("Отключить", "Disconnect") }
     func syncErasedElsewhere(_ count: Int) -> String { return self.pick("Записей, стёртых на других устройствах за последние 7 дней: \(count). Они удалятся", "Records erased on your other devices in the last 7 days: \(count). They will be deleted") }
@@ -115,7 +115,7 @@ public extension TGHubStrings {
     var syncCannotOpen: String { return self.pick("Sync сейчас не может прочитать свои данные на этом устройстве и попробует ещё раз сам. Всё сохранённое на месте.", "Sync cannot read its data on this device right now and will try again by itself. Everything saved is still here.") }
 
     // The proxy
-    var syncProxyMtproto: String { return self.pick("Для Telegram включён прокси MTProto. Sync через него работать не может и не подключается напрямую, чтобы не раскрыть ваш адрес. Выключите прокси или выберите SOCKS5.", "An MTProto proxy is on for Telegram. Sync cannot use it, and does not connect directly, so as not to reveal your address. Turn the proxy off or choose a SOCKS5 one.") }
+    var syncProxyMtproto: String { return self.pick("Sync не работает через MTProto-прокси. Выключите прокси или используйте SOCKS5.", "Sync does not work through an MTProto proxy. Turn it off or use SOCKS5.") }
     var syncProxySystem: String { return self.pick("Для Telegram включён прокси. Sync может работать через него только на iOS 17 и новее и не подключается напрямую, чтобы не раскрыть ваш адрес.", "A proxy is on for Telegram. Sync can use it only on iOS 17 or later, and does not connect directly, so as not to reveal your address.") }
 
     // A code for another device

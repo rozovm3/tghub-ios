@@ -13,6 +13,7 @@ Conversation.UnsupportedMediaPlaceholder
 Conversation.UpdateTelegram
 Gift.Transfer.UpdateRequired.Text
 Login.ErrorAppOutdated
+Login.PhoneGenericEmailSubject
 Passport.UpdateRequiredError
 PowerSavingScreen.OptionAutoplayEffectsText
 Share.AuthDescription

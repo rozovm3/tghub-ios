@@ -2180,7 +2180,7 @@ final class PostboxImpl {
     // TGHub: the message change observer (TGHubMessageChanges.swift).
     var tghubMessageChangeObserver: ((Transaction, [TGHubMessageChange]) -> Void)?
     var tghubMessageChangePrepare: ((TGHubMessageChange) -> TGHubMessageChange)?
-    var tghubMessageChangeMayBeEdit: (([MessageAttribute]) -> Bool)?
+    var tghubMessageChangeMayBeEdit: ((_ previous: () -> [MessageAttribute], _ attributes: [MessageAttribute]) -> Bool)?
     var tghubIgnoresMessageChanges = false
     var tghubMessageChangeNamespaces = Set<MessageId.Namespace>()
     var tghubPendingMessageChanges: [TGHubMessageChange] = []
@@ -6294,7 +6294,7 @@ public class Postbox {
     /// TGHub: hands every transaction's removed and overwritten messages in `namespaces` to `f`, inside the transaction,
     /// before it commits (TGHubMessageChanges.swift). `prepare` sees each one at once, while it is still stored, and
     /// must not use the transaction. nil removes the observer.
-    public func tghubSetMessageChangeObserver(namespaces: Set<MessageId.Namespace>, mayBeEdit: (([MessageAttribute]) -> Bool)? = nil, prepare: ((TGHubMessageChange) -> TGHubMessageChange)?, _ f: ((Transaction, [TGHubMessageChange]) -> Void)?) {
+    public func tghubSetMessageChangeObserver(namespaces: Set<MessageId.Namespace>, mayBeEdit: ((_ previous: () -> [MessageAttribute], _ attributes: [MessageAttribute]) -> Bool)? = nil, prepare: ((TGHubMessageChange) -> TGHubMessageChange)?, _ f: ((Transaction, [TGHubMessageChange]) -> Void)?) {
         self.impl.with { impl in
             impl.tghubSetMessageChangeObserver(namespaces: namespaces, mayBeEdit: mayBeEdit, prepare: prepare, f)
         }

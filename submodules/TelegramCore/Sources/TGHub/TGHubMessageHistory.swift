@@ -756,15 +756,16 @@ public final class TGHubMessageHistoryContext {
             let _ = openedIds.swap(opened)
         })
         // Local: my own secret chat messages (`tghubIsSentSecretChatMessage`); the rest of that namespace is left alone.
-        postbox.tghubSetMessageChangeObserver(namespaces: Set([Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming, Namespaces.Message.Local]), mayBeEdit: { attributes in
-            // Edited in the last day and shown as edited: may be an edit of the formatting alone, which keeps the text and
-            // media.
-            for attribute in attributes {
-                if let attribute = attribute as? EditedMessageAttribute {
-                    return !attribute.isHidden && attribute.date > Int32(Date().timeIntervalSince1970) - 24 * 60 * 60
-                }
+        postbox.tghubSetMessageChangeObserver(namespaces: Set([Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming, Namespaces.Message.Local]), mayBeEdit: { previous, attributes in
+            // Shown as edited, later than the stored message: may be an edit of the formatting alone, which keeps the text
+            // and media. However long ago it was made: the device may learn of it days later.
+            func edited(_ attributes: [MessageAttribute]) -> EditedMessageAttribute? {
+                return attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute
             }
-            return false
+            guard let attribute = edited(attributes), !attribute.isHidden else {
+                return false
+            }
+            return attribute.date > (edited(previous())?.date ?? 0)
         }, prepare: { [weak self] change in
             return self?.prepare(change) ?? change
         }, { [weak self] transaction, changes in

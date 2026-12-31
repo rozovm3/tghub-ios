@@ -213,7 +213,7 @@ final class ProfileMenuPresenter {
                 }
                 // TGHub: "Delete for everyone, keep for me" after "Delete for everyone", as in the chat
                 // (ChatControllerAdminBanUsers.swift).
-                if case let .deleteMessages(messages, true)? = item.action {
+                if case let .deleteMessages(messages, true)? = item.action, !tghubLiveMessageIds(messages.map(\.messageId)).isEmpty {
                     result.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { [weak self] c, _ in
                         c?.dismiss(completion: { [weak self] in
                             guard let self else {

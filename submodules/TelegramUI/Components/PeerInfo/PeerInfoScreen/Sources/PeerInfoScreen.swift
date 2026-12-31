@@ -959,14 +959,16 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                         })
                                     })))
                                     // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
-                                    items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
-                                        c?.dismiss(completion: {
-                                            if let strongSelf = self {
-                                                strongSelf.performNavigationButtonAction?(.selectionDone, nil, nil)
-                                                let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
-                                            }
-                                        })
-                                    })))
+                                    if !tghubLiveMessageIds(messageIds).isEmpty {
+                                        items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
+                                            c?.dismiss(completion: {
+                                                if let strongSelf = self {
+                                                    strongSelf.performNavigationButtonAction?(.selectionDone, nil, nil)
+                                                    let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                                                }
+                                            })
+                                        })))
+                                    }
                                 }
                                 
                                 if actions.options.contains(.deleteLocally) {
@@ -1091,14 +1093,16 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                                 })
                                             })))
                                             // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
-                                            items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: strongSelf.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
-                                                c?.dismiss(completion: {
-                                                    if let strongSelf = self {
-                                                        strongSelf.performNavigationButtonAction?(.selectionDone, nil, nil)
-                                                        let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
-                                                    }
-                                                })
-                                            })))
+                                            if !tghubLiveMessageIds(messageIds).isEmpty {
+                                                items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: strongSelf.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
+                                                    c?.dismiss(completion: {
+                                                        if let strongSelf = self {
+                                                            strongSelf.performNavigationButtonAction?(.selectionDone, nil, nil)
+                                                            let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                                                        }
+                                                    })
+                                                })))
+                                            }
                                         }
                                         
                                         if actions.options.contains(.deleteLocally) {

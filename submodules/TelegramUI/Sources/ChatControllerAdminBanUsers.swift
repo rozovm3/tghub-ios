@@ -605,13 +605,15 @@ extension ChatControllerImpl {
                 alertText = self.presentationData.strings.Chat_UnsendMyMessagesAlertTitle(personalPeerName ?? "").string
                 displayUnsendPersonalMessagesCheck = true
                 // TGHub: "Delete for everyone, keep for me" here too (TGHubMessageHistory.swift).
-                alertActions.append(AlertScreen.Action(title: TGHubStrings(languageCode: self.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
-                    let _ = self.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
-                }))
+                if !tghubLiveMessageIds(messageIds).isEmpty {
+                    alertActions.append(AlertScreen.Action(title: TGHubStrings(languageCode: self.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: { [weak self] in
+                        guard let self else {
+                            return
+                        }
+                        self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
+                        let _ = self.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                    }))
+                }
             } else if options.contains(.deleteGlobally) {
                 let globalTitle: String
                 if isChannel {
@@ -674,21 +676,23 @@ extension ChatControllerImpl {
                     }
                 }))
                 // TGHub: "Delete for everyone, keep for me" (TGHubMessageHistory.swift).
-                let tghubKeepTitle = TGHubStrings(languageCode: self.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe
-                let tghubKeep: () -> Void = { [weak self] in
-                    guard let self else {
-                        return
+                if !tghubLiveMessageIds(messageIds).isEmpty {
+                    let tghubKeepTitle = TGHubStrings(languageCode: self.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe
+                    let tghubKeep: () -> Void = { [weak self] in
+                        guard let self else {
+                            return
+                        }
+                        self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
+                        let _ = self.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
                     }
-                    self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
-                    let _ = self.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                    contextItems.append(.action(ContextMenuActionItem(text: tghubKeepTitle, textColor: .destructive, icon: { _ in nil }, action: { _, f in
+                        f(.dismissWithoutContent)
+                        tghubKeep()
+                    })))
+                    alertActions.append(AlertScreen.Action(title: tghubKeepTitle, type: .destructive, action: {
+                        tghubKeep()
+                    }))
                 }
-                contextItems.append(.action(ContextMenuActionItem(text: tghubKeepTitle, textColor: .destructive, icon: { _ in nil }, action: { _, f in
-                    f(.dismissWithoutContent)
-                    tghubKeep()
-                })))
-                alertActions.append(AlertScreen.Action(title: tghubKeepTitle, type: .destructive, action: {
-                    tghubKeep()
-                }))
             }
             if options.contains(.deleteLocally) {
                 var localOptionText = self.presentationData.strings.Conversation_DeleteMessagesForMe

@@ -616,6 +616,11 @@ func tghubCloudId(ofCopy id: MessageId) -> Int32? {
     return id.id
 }
 
+/// Those of these messages that are no kept copies: only they can go for everyone.
+public func tghubLiveMessageIds<Ids: Sequence>(_ ids: Ids) -> [MessageId] where Ids.Element == MessageId {
+    return ids.filter { $0.namespace != Namespaces.Message.TGHubDeleted }
+}
+
 /// The id a kept copy of this message gets.
 func tghubCopyId(_ id: MessageId) -> MessageId {
     if id.namespace == Namespaces.Message.Local {
@@ -1438,9 +1443,10 @@ public final class TGHubMessageHistoryContext {
 
 public extension TelegramEngine.Messages {
     /// TGHub: "Delete for everyone, keep for me": the messages go for everyone, and copies of them stay here with the
-    /// deleted mark (TGHubMessageHistoryContext.keepCopies).
+    /// deleted mark (TGHubMessageHistoryContext.keepCopies). Copies among them stay as they are.
     func tghubDeleteMessagesKeepingCopies(messageIds: [EngineMessage.Id]) -> Signal<Never, NoError> {
         let account = self.account
+        let messageIds = tghubLiveMessageIds(messageIds)
         return account.postbox.transaction { transaction -> Void in
             account.tghubMessageHistory.keepCopies(of: messageIds, transaction: transaction)
         }

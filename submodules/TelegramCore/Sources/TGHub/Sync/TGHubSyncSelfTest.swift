@@ -1048,6 +1048,7 @@ private final class TGHubSyncSelfTest {
         let secret = MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: 77)
         self.check("the id of a copy", tghubCloudId(ofCopy: tghubCopyId(sent)) == 77)
         self.check("the id of a secret copy", tghubCloudId(ofCopy: tghubCopyId(secret)) == nil && tghubCloudId(ofCopy: sent) == nil)
+        self.check("no copies among what goes for everyone", tghubLiveMessageIds([tghubCopyId(sent), sent, tghubCopyId(secret), secret]) == [sent, secret] && tghubLiveMessageIds([tghubCopyId(sent)]).isEmpty)
 
         // The messages of one second stand by their ids, deleted or not, in whichever order the copies came.
         let index: (Int32, Bool, Int32) -> MessageIndex = { id, isCopy, timestamp in

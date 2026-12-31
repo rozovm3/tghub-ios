@@ -162,7 +162,8 @@ public func tghubEditHistoryController(context: AccountContext, message: EngineM
                 let date = stringForMediumDate(timestamp: version.timestamp, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
                 entries.append(.header(index, strings.versionHeader(date)))
                 entries.append(.bubble(index, tghubShownVersion(version, strings: strings), presentationData))
-                if !version.text.isEmpty && !version._asMessage().isCopyProtected() {
+                // Of a protected copy that came with TGHub Sync too, as in its menu in the chat.
+                if !version.text.isEmpty && message._asMessage().tghubAllowsCopyingText {
                     entries.append(.copy(index, strings.copyVersion, version))
                 }
                 entries.append(.delete(index, strings.deleteVersion))

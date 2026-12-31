@@ -211,15 +211,19 @@ extension TGHubGhostModeContext {
     /// A paid reaction waits five seconds, in which the user may take it back, and is a request of its own: "Read on
     /// interaction" and "Go offline automatically" follow it once it is sent, not the tap. Upstream marks a sent one by
     /// putting `UpdateMessageReactionsAction` in place of its pending action; one taken back or refused has no such mark.
+    /// The marks that are there already are of the last run, which has followed them: a read now could reach newer messages.
     func observePaidReactions(account: Account) {
         let actionsKey = PostboxViewKey.pendingMessageActions(type: .sendStarsReaction)
-        let sentIds = Atomic<Set<MessageId>>(value: Set())
+        let sentIds = Atomic<Set<MessageId>?>(value: nil)
         self.paidReactionsDisposable = account.postbox.combinedView(keys: [actionsKey]).start(next: { [weak account] view in
             guard let account, let view = view.views[actionsKey] as? PendingMessageActionsView else {
                 return
             }
             let ids = Set(view.entries.filter({ $0.action is UpdateMessageReactionsAction }).map(\.id))
-            let added = ids.subtracting(sentIds.swap(ids))
+            guard let previous = sentIds.swap(ids) else {
+                return
+            }
+            let added = ids.subtracting(previous)
             if !added.isEmpty {
                 tghubAfterReaction(account: account, messageIds: Array(added))
             }

@@ -3504,6 +3504,10 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                 dateAndStatusNodeHidden = dateAndStatusNode.isHidden
                 dateAndStatusNode.isHidden = true
             }
+            // TGHub
+            let tghubSyncNotice = self?.tghubSyncNotice
+            let tghubSyncNoticeHidden = tghubSyncNotice?.isHidden ?? false
+            tghubSyncNotice?.isHidden = true
             
             var view: UIView?
             if let strongSelf = self, strongSelf.imageNode.captureProtected {
@@ -3535,6 +3539,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
             if let dateAndStatusNode = self?.dateAndStatusNode, let dateAndStatusNodeHidden = dateAndStatusNodeHidden {
                 dateAndStatusNode.isHidden = dateAndStatusNodeHidden
             }
+            tghubSyncNotice?.isHidden = tghubSyncNoticeHidden
             return (view, nil)
         })
     }

@@ -32,3 +32,21 @@ public extension Account {
         }
     }
 }
+
+public extension TelegramEngine.Messages {
+    /// The read that goes with a reply from a notification. Held back like any other automatic read: "Read on interaction"
+    /// reads the chat when the reply is sent, if it is on.
+    func tghubReadBeforeReply(messageId: EngineMessage.Id) -> Signal<Never, NoError> {
+        let account = self.account
+        return account.postbox.transaction { transaction -> Bool in
+            return tghubHoldsReads(transaction: transaction, peerId: messageId.peerId)
+        }
+        |> mapToSignal { isHeld -> Signal<Bool, NoError> in
+            if isHeld {
+                return .complete()
+            }
+            return _internal_applyMaxReadMessageIdInteractively(postbox: account.postbox, stateManager: account.stateManager, messageId: messageId)
+        }
+        |> ignoreValues
+    }
+}

@@ -1946,10 +1946,10 @@ struct TGHubSyncApplier {
         var left = TGHubReadMarks.maxCount / 2
         var found: [(key: TGHubReadMarkKey, id: Int32)] = []
         for peerId in held.chatPeerIds where left > 0 && peerId.namespace == Namespaces.Peer.CloudUser && tghubSyncShares(peerId, accountPeerId: self.accountPeerId) {
-            guard let peer = self.transaction.getPeer(peerId), tghubIsBotWithTopics(peer), let syncPeer = tghubSyncPeer(peerId), self.toldMark(peer: syncPeer, root: nil) != held.mark(peerId: peerId, threadId: nil) else {
+            guard let peer = self.transaction.getPeer(peerId), tghubIsBotWithTopics(peer), let syncPeer = tghubSyncPeer(peerId), let seen = held.mark(peerId: peerId, threadId: nil), self.toldMark(peer: syncPeer, root: nil) != seen else {
                 continue
             }
-            let marks = tghubTopicMarksOfAll(transaction: self.transaction, marks: held, peerId: peerId, limit: left)
+            let marks = tghubTopicMarksOfAll(transaction: self.transaction, marks: held, peerId: peerId, seen: seen, limit: left)
             found.append(contentsOf: marks)
             left -= marks.filter({ held.marks[$0.key] == nil }).count + held.keys.filter({ $0.peerId == peerId && $0.threadId != nil }).count
         }

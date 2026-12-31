@@ -144,10 +144,6 @@ extension TGHubReadMarksContext {
             // The oldest first: they are the first to go when there are too many.
             marks.reverse()
         }
-        if readsByTopic {
-            // Its own mark means nothing.
-            return (marks, nil)
-        }
         var read: Int32 = 0
         var known: Int32 = 0
         for (namespace, state) in transaction.getPeerReadStates(peerId) ?? [] {
@@ -163,7 +159,7 @@ extension TGHubReadMarksContext {
             return (marks, nil)
         }
         marks.append((key: TGHubReadMarkKey(peerId: peerId, threadId: nil), id: id))
-        return (marks, isBotWithTopics ? nil : MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id))
+        return (marks, readsByTopic || isBotWithTopics ? nil : MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id))
     }
 
     private func readHereTopicId(transaction: Transaction, peerId: PeerId, threadId: Int64, edge: Int32) -> Int32? {

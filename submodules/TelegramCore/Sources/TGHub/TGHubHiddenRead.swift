@@ -815,25 +815,32 @@ func tghubTopicMarkOfAll(seen: Int32, newest: Int32, own: Int32?, read: Int32) -
     return newest
 }
 
-/// The marks the unread topics of a bot get from that of its "All", each a message of its topic: other devices know no mark
-/// of "All". Not more than `limit`.
-func tghubTopicMarksOfAll(transaction: Transaction, marks: TGHubReadMarks, peerId: PeerId, limit: Int) -> [(key: TGHubReadMarkKey, id: Int32)] {
-    guard let seen = marks.mark(peerId: peerId, threadId: nil), seen > 0, let peer = transaction.getPeer(peerId), tghubIsBotWithTopics(peer) else {
+/// The marks the unread topics of a chat get from its "All" seen up to `seen`, each a message of its topic: other devices know
+/// no mark of "All". Not more than `limit`.
+func tghubTopicMarksOfAll(transaction: Transaction, marks: TGHubReadMarks, peerId: PeerId, seen: Int32, limit: Int) -> [(key: TGHubReadMarkKey, id: Int32)] {
+    if seen <= 0 {
         return []
     }
     // The message seen last, or the one before it if it is not stored any more.
     guard let lastId = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... seen, limit: 1, fromUpperBound: true).first, let last = transaction.getMessage(lastId)?.index else {
         return []
     }
+    let groupReadId = tghubReadEdge(transaction: transaction, key: TGHubReadMarkKey(peerId: peerId, threadId: nil)) ?? 0
     var result: [(key: TGHubReadMarkKey, id: Int32)] = []
+    var topics = Set<Int64>()
     for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: min(100, limit)) {
-        guard item.info.summary.totalUnreadCount > 0, let data = item.info.data.get(MessageHistoryThreadData.self) else {
+        topics.insert(item.threadId)
+        guard let data = item.info.data.get(MessageHistoryThreadData.self) else {
+            continue
+        }
+        let key = TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)
+        // Telegram's count may lack messages of one with a mark, and of one that was never read.
+        if item.info.summary.totalUnreadCount <= 0 && marks.marks[key] == nil && !tghubThreadHasStoredUnread(transaction: transaction, peerId: peerId, threadId: item.threadId, after: max(groupReadId, data.maxIncomingReadId)) {
             continue
         }
         guard let top = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: item.threadId, namespaces: Set([Namespaces.Message.Cloud])) else {
             continue
         }
-        let key = TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)
         var newest = top.id.id
         if newest > seen {
             guard let message = transaction.getMessagesWithThreadId(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: item.threadId, from: last, includeFrom: true, to: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 1).first else {
@@ -845,11 +852,78 @@ func tghubTopicMarksOfAll(transaction: Transaction, marks: TGHubReadMarks, peerI
             result.append((key: key, id: id))
         }
     }
+    if groupReadId >= seen || topics.count >= limit {
+        return result
+    }
+    // Shown as one chat, a group may never have loaded its topics: those of the newest unread messages.
+    let isForum = transaction.getPeer(peerId)?.isForum ?? false
+    var newest: [TGHubReadMarkKey: Int32] = [:]
+    for id in transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: (max(0, groupReadId) + 1) ... seen, limit: 100, fromUpperBound: true) {
+        guard let message = transaction.getMessage(id), !message.flags.intersection(.IsIncomingMask).isEmpty else {
+            continue
+        }
+        // A message of no topic is one of "General".
+        guard let threadId = message.threadId ?? (isForum && peerId.namespace == Namespaces.Peer.CloudChannel ? 1 : nil), !topics.contains(threadId) else {
+            continue
+        }
+        let key = TGHubReadMarkKey(peerId: peerId, threadId: threadId)
+        newest[key] = max(newest[key] ?? 0, id.id)
+    }
+    for (key, id) in newest.sorted(by: { $0.value < $1.value }).suffix(limit - topics.count) {
+        // One that is known, but not among the newest topics, may have been read.
+        let read = tghubReadEdge(transaction: transaction, key: key) ?? 0
+        if let id = tghubTopicMarkOfAll(seen: seen, newest: id, own: marks.marks[key], read: read) {
+            result.append((key: key, id: id))
+        }
+    }
     return result
 }
 
-/// What the mark hides in a chat now. Nil when it hides nothing. Chats read by topic are left alone (their rows count
-/// topics).
+/// How many of these messages of a group show as unread: the incoming ones after what was seen of their topic (`seen`).
+func tghubUnseenCount(_ messages: [(id: Int32, isIncoming: Bool, seen: Int32)]) -> Int32 {
+    return Int32(clamping: messages.filter({ $0.isIncoming && $0.id > $0.seen }).count)
+}
+
+/// The unread messages of a group with topics that is shown as one chat: those after what was seen of it in "All" and after
+/// what was seen or read of their topics. Nil when that cannot be told (`tghubVisibleUnreadCount`).
+private func tghubGroupVisibleUnreadCount(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, readId: Int32, known: Int32) -> Int32? {
+    let edge = max(0, readId, marks.mark(peerId: peerId, threadId: nil) ?? 0)
+    guard let topId = transaction.getTopPeerMessageId(peerId: peerId, namespace: Namespaces.Message.Cloud)?.id else {
+        return tghubIsSeenWithoutMessages(mark: edge, known: known) ? 0 : nil
+    }
+    // A channel the account is not a member of "knows" all there may be.
+    guard let range = tghubCountedThreadRange(mark: edge, top: topId, known: known < Int32.max - 1 ? known : 0) else {
+        return 0
+    }
+    if !transaction.getHoles(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, in: range).isEmpty {
+        return nil
+    }
+    let limit = 300
+    let ids = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: range, limit: limit)
+    if ids.count >= limit {
+        return nil
+    }
+    var seen: [Int64: Int32] = [:]
+    var messages: [(id: Int32, isIncoming: Bool, seen: Int32)] = []
+    for id in ids {
+        guard let message = transaction.getMessage(id) else {
+            continue
+        }
+        let threadId = message.threadId ?? 1
+        let threadSeen: Int32
+        if let value = seen[threadId] {
+            threadSeen = value
+        } else {
+            let key = TGHubReadMarkKey(peerId: peerId, threadId: threadId)
+            threadSeen = max(marks.marks[key] ?? 0, tghubReadEdge(transaction: transaction, key: key) ?? 0)
+            seen[threadId] = threadSeen
+        }
+        messages.append((id: id.id, isIncoming: !message.flags.intersection(.IsIncomingMask).isEmpty, seen: threadSeen))
+    }
+    return tghubUnseenCount(messages)
+}
+
+/// What the mark hides in a chat now, by its messages: of one that is read by topic, in "All". Nil when it hides nothing.
 private func tghubHiddenReadCount(transaction: Transaction, peer: Peer, mark: Int32) -> TGHubHiddenReadCount? {
     let peerId = peer.id
     if peerId.namespace == Namespaces.Peer.SecretChat {
@@ -864,9 +938,6 @@ private func tghubHiddenReadCount(transaction: Transaction, peer: Peer, mark: In
             return nil
         }
         return TGHubHiddenReadCount(maxIncomingReadId: secret.maxIncomingReadIndex.timestamp, serverCount: secret.count, hiddenCount: hiddenCount, state: state)
-    }
-    if tghubReadsByTopic(transaction: transaction, peer: peer) {
-        return nil
     }
     guard let combinedState = transaction.getCombinedPeerReadState(peerId) else {
         return nil
@@ -1286,12 +1357,14 @@ private func tghubHasUnknownTopic(transaction: Transaction, peerId: PeerId, afte
     return false
 }
 
-/// Whether a mention or reaction among those of all topics is hidden: by the mark of its topic, in a bot without a topic by
-/// that of "All". A forum's own mark means nothing.
+/// Whether a mention or reaction among those of all topics is hidden: by the mark of its topic, or by that of "All".
 private func tghubIsHiddenByTopic(transaction: Transaction, peer: Peer, marks: TGHubReadMarks) -> (MessageId.Id) -> Bool {
-    let isBot = tghubIsBotWithTopics(peer)
+    let seen = marks.mark(peerId: peer.id, threadId: nil) ?? 0
     return { id in
-        guard let message = transaction.getMessage(MessageId(peerId: peer.id, namespace: Namespaces.Message.Cloud, id: id)), message.threadId != nil || isBot, let mark = marks.mark(peerId: peer.id, threadId: message.threadId) else {
+        if id <= seen {
+            return true
+        }
+        guard let message = transaction.getMessage(MessageId(peerId: peer.id, namespace: Namespaces.Message.Cloud, id: id)), let threadId = message.threadId, let mark = marks.mark(peerId: peer.id, threadId: threadId) else {
             return false
         }
         return id <= mark
@@ -1310,7 +1383,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
     let globalSettings = transaction.getGlobalNotificationSettings()
     let summaryTags = seedConfiguration.peerSummaryCounterTags
 
-    // The chats. A forum's own mark means nothing: its topics' do.
+    // The chats. Those with topics are below: a forum's own mark is that of "All".
     var chatPeerIds = marks.chatPeerIds
     for key in copies.keys {
         if key.threadId == nil && marks.marks[key] == nil {
@@ -1360,7 +1433,9 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
     }
 
     // The forum topics and the comment threads.
-    var forumPeerIds: [PeerId] = []
+    var forumPeerIds: [PeerId] = marks.chatPeerIds.filter { peerId -> Bool in
+        return transaction.getPeer(peerId).flatMap({ tghubReadsByTopic(transaction: transaction, peer: $0) }) ?? false
+    }
     for key in marks.keys + copies.keys.filter({ marks.marks[$0] == nil }) {
         guard let threadId = key.threadId, let peer = transaction.getPeer(key.peerId) else {
             continue
@@ -1438,8 +1513,9 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
             continue
         }
         if !tghubIsThreadBasedPeer(transaction: transaction, seedConfiguration: seedConfiguration, peer: peer) {
-            // A forum shown as one chat counts its messages: all of them, until every topic has been seen. (Telegram's counts
-            // of the topics do not add up to it, so there is no part of it to take off.)
+            // A forum shown as one chat counts its messages: those after what was seen, or, where that cannot be told, all of
+            // them until every topic has been seen. (Telegram's counts of the topics do not add up to it, so there is no part
+            // of it to take off.)
             var copyCount: Int32 = 0
             for (key, copies) in copies where key.peerId == peerId {
                 copyCount += Int32(clamping: copies.count)
@@ -1451,7 +1527,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
             // At least the group's own read position: the marks are those of its topics.
             let readId = tghubReadEdge(transaction: transaction, key: TGHubReadMarkKey(peerId: peerId, threadId: nil)) ?? 0
             var peerMark = readId
-            for key in marks.keys where key.peerId == peerId && key.threadId != nil {
+            for key in marks.keys where key.peerId == peerId {
                 peerMark = max(peerMark, marks.marks[key] ?? 0)
             }
             if stateCount > 0 && !isMarkedUnread && peerMark > readId && tghubReadsByTopic(transaction: transaction, peer: peer) {
@@ -1479,6 +1555,16 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
                 }
                 if tghubAreTopicsSeen(topics, isComplete: isComplete, count: stateCount) && !hasUnmarkedUnread() && !tghubHasUnknownTopic(transaction: transaction, peerId: peerId, after: readId, topics: Set(index.map { $0.threadId })) {
                     hiddenCount = stateCount
+                } else {
+                    var known: Int32 = 0
+                    for (namespace, value) in state?.states ?? [] {
+                        if namespace == Namespaces.Message.Cloud, case let .idBased(_, _, maxKnownId, _, _) = value {
+                            known = maxKnownId
+                        }
+                    }
+                    if let visible = tghubGroupVisibleUnreadCount(transaction: transaction, peerId: peerId, marks: marks, readId: readId, known: known) {
+                        hiddenCount = stateCount - min(stateCount, visible)
+                    }
                 }
             }
             let isHidden = tghubIsHiddenByTopic(transaction: transaction, peer: peer, marks: marks)
@@ -1492,7 +1578,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
             peers[peerId] = TGHubHiddenReadPeer(
                 mark: peerMark,
                 maxIncomingReadId: readId,
-                serverCount: hiddenCount,
+                serverCount: hiddenCount > 0 ? stateCount : 0,
                 hiddenCount: hiddenCount,
                 groupId: transaction.getPeerChatListIndex(peerId)?.0,
                 summaryTags: summaryTags(peer, transaction.isPeerContact(peerId: peerId)),
@@ -1555,7 +1641,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
         let mentions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .mention, isHidden: isHidden)
         let reactions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .reaction, isHidden: isHidden)
         var hiddenMessageCount: Int32 = 0
-        if tghubIsBotWithTopics(peer), let mark = marks.mark(peerId: peerId, threadId: nil) {
+        if let mark = marks.mark(peerId: peerId, threadId: nil) {
             hiddenMessageCount = tghubHiddenReadCount(transaction: transaction, peer: peer, mark: mark)?.hiddenCount ?? 0
         }
         if hiddenTopicCount == 0 && addedTopicCount == 0 && hiddenMessageCount == 0 && mentions.hidden == 0 && reactions.hidden == 0 && copyCount == 0 {
@@ -1646,9 +1732,9 @@ func tghubFirstVisibleCounterMember(transaction: Transaction, key: MessageCounte
     var holesFloor: MessageId.Id = 0
     let isHidden: (MessageId.Id) -> Bool
     if key.threadId == nil, tghubReadsByTopic(transaction: transaction, peer: peer) || tghubIsBotWithTopics(peer) {
-        // A forum's own key holds the members of all its topics, each hidden by its own topic's mark.
+        // A forum's own key holds the members of all its topics, each hidden by its own topic's mark or that of "All".
         let topicMarks = tghubMarksWithTopics(transaction: transaction, marks: marks, peerId: key.peerId)
-        if !topicMarks.keys.contains(where: { $0.peerId == key.peerId && ($0.threadId != nil || tghubIsBotWithTopics(peer)) }) {
+        if !topicMarks.keys.contains(where: { $0.peerId == key.peerId }) {
             return .notHidden
         }
         isHidden = tghubIsHiddenByTopic(transaction: transaction, peer: peer, marks: topicMarks)
@@ -2276,12 +2362,26 @@ public final class TGHubReadMarksContext {
         guard let mark = self.mark(index: index, threadId: threadId) else {
             return
         }
-        if let current = self.currentMarks.with({ $0?.marks[mark.key] }), current >= mark.id {
+        // A group may have topics that were not known when their messages were seen.
+        let mayHaveTopics = mark.key.threadId == nil && mark.key.peerId.namespace == Namespaces.Peer.CloudChannel
+        if !mayHaveTopics, let current = self.currentMarks.with({ $0?.marks[mark.key] }), current >= mark.id {
             return
         }
         let _ = self.postbox.transaction({ transaction -> Void in
-            tghubRecordReadMark(transaction: transaction, key: mark.key, id: mark.id)
+            self.record(transaction: transaction, key: mark.key, id: mark.id)
         }).start()
+    }
+
+    /// With the topics whose messages were seen in "All" of a group, or of a channel's direct messages: each gets the mark of
+    /// its own newest message up to there. (Those of a bot have the mark of "All" itself: `tghubMarksWithTopics`.)
+    private func record(transaction: Transaction, key: TGHubReadMarkKey, id: Int32) {
+        var raised: [(key: TGHubReadMarkKey, id: Int32)] = []
+        if key.threadId == nil, let peer = transaction.getPeer(key.peerId), tghubReadsByTopic(transaction: transaction, peer: peer) {
+            let marks = tghubStoredReadMarks(transaction: transaction)
+            raised = tghubTopicMarksOfAll(transaction: transaction, marks: marks, peerId: key.peerId, seen: max(id, marks.marks[key] ?? 0), limit: 100)
+        }
+        raised.append((key: key, id: id))
+        tghubRecordReadMarks(transaction: transaction, raised)
     }
 
     /// `record(index:threadId:)` inside a running transaction.
@@ -2289,7 +2389,7 @@ public final class TGHubReadMarksContext {
         guard let live = self.liveIndex(index, threadId: threadId, transaction: transaction), let mark = self.mark(index: live, threadId: threadId) else {
             return
         }
-        tghubRecordReadMark(transaction: transaction, key: mark.key, id: mark.id)
+        self.record(transaction: transaction, key: mark.key, id: mark.id)
     }
 
     /// Where the history of a chat or topic opens when the first unseen message in it is a deleted one: at its copy, with

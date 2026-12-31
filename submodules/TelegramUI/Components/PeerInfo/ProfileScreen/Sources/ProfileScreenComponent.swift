@@ -3942,7 +3942,7 @@ final class ProfileScreenComponent: Component {
         /// The other buttons dim while the menu is open, as today's header does.
         private func presentButtonMenu(_ entries: [ProfileMenuEntry], kind: ProfileButtonKind, view: UIView, gesture: ContextGesture?, controller: ProfileScreen) {
             self.buttonsView.setHighlighted(kind)
-            controller.menuPresenter.present(entries, anchor: .button(view), gesture: gesture, dismissed: { [weak self] in
+            controller.menuPresenter.present(entries, tghubItem: kind == .more ? controller.menuPresenter.tghubMoreMenuItem() : nil, anchor: .button(view), gesture: gesture, dismissed: { [weak self] in
                 self?.buttonsView.setHighlighted(nil)
             })
         }

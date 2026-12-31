@@ -1334,7 +1334,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             return
         }
         let entries = profileWidgetPageMenu(buttons: snapshot.buttons, notification: snapshot.notification, moreMenu: snapshot.moreMenu, buttonOpensApp: page.phase == .openApp, canAddToGroup: snapshot.bot?.worksWithGroups ?? false)
-        let _ = self.menuPresenter.present(.single(entries), tip: nil, anchor: .barButton(sourceView), gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: {})
+        let _ = self.menuPresenter.present(.single(entries), tip: nil, tghubItem: self.menuPresenter.tghubMoreMenuItem(), anchor: .barButton(sourceView), gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: {})
     }
 
     /// The page's geometry from the screen's layout: the device's edges (the status bar, the home indicator, the sides)

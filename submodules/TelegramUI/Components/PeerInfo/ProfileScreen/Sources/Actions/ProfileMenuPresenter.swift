@@ -9,6 +9,7 @@ import AccountContext
 import ContextUI
 import PeerInfoCommon
 import ProfileModel
+import SettingsUI
 
 /// Where a menu opens from: a header button (a reference source, as today's buttons), a row taken into the menu (an
 /// extracted source, as today's rows), a tab's list row (a node, K §1.3), a preview controller (the grid's long press,
@@ -237,18 +238,32 @@ final class ProfileMenuPresenter {
     }
 
     /// Opens `entries` from `anchor`. `dismissed` runs when the menu goes away, however it closes.
-    func present(_ entries: [ProfileMenuEntry], tip: ProfileMenuTip? = nil, anchor: ProfileMenuAnchor, gesture: ContextGesture?, dismissed: @escaping () -> Void) {
-        guard !entries.isEmpty else {
+    func present(_ entries: [ProfileMenuEntry], tip: ProfileMenuTip? = nil, tghubItem: ContextMenuItem? = nil, anchor: ProfileMenuAnchor, gesture: ContextGesture?, dismissed: @escaping () -> Void) {
+        guard !entries.isEmpty || tghubItem != nil else {
             dismissed()
             return
         }
-        self.present(.single(entries), tip: tip, anchor: anchor, gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: dismissed)
+        self.present(.single(entries), tip: tip, tghubItem: tghubItem, anchor: anchor, gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: dismissed)
+    }
+
+    /// TGHub: the chat's submenu on top of the More menu (its deleted messages, its exceptions), as in today's
+    /// `PeerInfoScreenPerformButtonAction`. A topic has none.
+    func tghubMoreMenuItem() -> ContextMenuItem? {
+        let environment = self.environment
+        guard environment.threadId == nil else {
+            return nil
+        }
+        return tghubPeerContextMenuItem(context: environment.context, peerId: environment.chatPeerId, push: { [weak environment] controller in
+            environment?.push(controller)
+        }, present: { [weak environment] controller in
+            environment?.present(controller)
+        })
     }
 
     /// The general form: the entries are a signal, so a stay-open item's change redraws the menu, and the menu goes into
     /// `overlay`. Returns the menu, for a caller that dismisses it later (a bar menu, on the pane's scroll).
     @discardableResult
-    func present(_ entries: Signal<[ProfileMenuEntry], NoError>, tip: ProfileMenuTip?, anchor: ProfileMenuAnchor, gesture: ContextGesture?, overlay: ProfileMenuOverlay, passthroughTouchEvent: ((UIView, CGPoint) -> ContextControllerHandledTouchEvent)?, dismissed: @escaping () -> Void) -> ContextControllerProtocol? {
+    func present(_ entries: Signal<[ProfileMenuEntry], NoError>, tip: ProfileMenuTip?, tghubItem: ContextMenuItem? = nil, anchor: ProfileMenuAnchor, gesture: ContextGesture?, overlay: ProfileMenuOverlay, passthroughTouchEvent: ((UIView, CGPoint) -> ContextControllerHandledTouchEvent)?, dismissed: @escaping () -> Void) -> ContextControllerProtocol? {
         guard let controller = self.environment.controller else {
             dismissed()
             return nil
@@ -272,7 +287,7 @@ final class ProfileMenuPresenter {
         let contextTip = tip.flatMap { self.contextTip($0) }
         let items = entries
         |> map { [weak self] entries -> ContextController.Items in
-            return ContextController.Items(content: .list(self?.contextItems(entries) ?? []), tip: contextTip)
+            return ContextController.Items(content: .list((tghubItem.flatMap { [$0] } ?? []) + (self?.contextItems(entries) ?? [])), tip: contextTip)
         }
         let contextController = makeContextController(presentationData: self.environment.presentationData, source: source, items: items, gesture: gesture)
         if let passthroughTouchEvent {

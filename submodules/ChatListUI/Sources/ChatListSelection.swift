@@ -25,14 +25,25 @@ public struct TGHubReadHereOffer: Hashable {
     /// The selection it is of.
     var peerIds: Set<EnginePeer.Id> = Set()
     var threadIds: Set<Int64> = Set()
+    /// Nothing is selected: it is of all chats of the list, or of this folder.
+    var isAll: Bool = false
+    var filterId: Int32?
 }
 
-/// TGHub: "Read only for me" of the selected chats, or topics of a forum, as the toolbar on screen offers it.
-public func tghubReadHere(context: AccountContext, toolbar: Toolbar?, peerIds: Set<EnginePeer.Id>, threadIds: Set<Int64>) -> Signal<Never, NoError> {
+/// TGHub: "Read only for me" of the selected chats, or topics of a forum, or of all chats, as the toolbar on screen offers it.
+/// `filterId`: the folder on screen.
+public func tghubReadHere(context: AccountContext, toolbar: Toolbar?, peerIds: Set<EnginePeer.Id>, threadIds: Set<Int64>, filterId: Int32?) -> Signal<Never, NoError> {
     guard let offer = toolbar?.tghubReadHereTargets?.base as? TGHubReadHereOffer else {
         return .complete()
     }
-    // The selection may have changed since: the toolbar follows a moment later.
+    // The selection, or the folder, may have changed since: the toolbar follows a moment later.
+    if offer.isAll && peerIds.isEmpty && threadIds.isEmpty {
+        if offer.filterId == filterId {
+            return context.account.tghubReadHere(offer.targets, keepsOtherMarks: true)
+        }
+        return tghubReadAllHereTargets(context: context, groupId: .root, filterId: filterId)
+        |> mapToSignal { context.account.tghubReadHere($0, keepsOtherMarks: true) }
+    }
     if let first = offer.targets.first, first.threadId != nil {
         let targets = offer.targets.filter { $0.threadId.flatMap({ threadIds.contains($0) }) ?? false }
         let addedIds = Array(threadIds.subtracting(offer.threadIds))
@@ -40,7 +51,7 @@ public func tghubReadHere(context: AccountContext, toolbar: Toolbar?, peerIds: S
         |> mapToSignal { context.account.tghubReadHere(targets + $0) }
     }
     let targets = offer.targets.filter { peerIds.contains($0.peerId) }
-    let addedIds = Array(peerIds.subtracting(offer.peerIds))
+    let addedIds = Array(peerIds.subtracting(offer.peerIds).subtracting(targets.map { $0.peerId }))
     return context.account.tghubReadHereTargets(peerIds: addedIds)
     |> mapToSignal { context.account.tghubReadHere(targets + $0) }
 }
@@ -50,22 +61,26 @@ public func tghubReadHereToolbarAction(options: ChatListSelectionOptions, string
     if options.tghubReadHere.targets.isEmpty {
         return nil
     }
-    return ToolbarAction(title: TGHubStrings(languageCode: strings.baseLanguageCode).readOnlyForMe, isEnabled: true)
+    let tghubStrings = TGHubStrings(languageCode: strings.baseLanguageCode)
+    return ToolbarAction(title: options.tghubReadHere.isAll ? tghubStrings.readAllOnlyForMe : tghubStrings.readOnlyForMe, isEnabled: true)
 }
 
-public func chatListSelectionOptions(context: AccountContext, peerIds: Set<EnginePeer.Id>, filterId: Int32?) -> Signal<ChatListSelectionOptions, NoError> {
+public func chatListSelectionOptions(context: AccountContext, tghubGroupId: EngineChatList.Group, peerIds: Set<EnginePeer.Id>, filterId: Int32?) -> Signal<ChatListSelectionOptions, NoError> {
     if peerIds.isEmpty {
         if let filterId = filterId {
             return chatListFilterItems(context: context)
-            |> mapToSignal { filterItems -> Signal<((Int, [(ChatListFilter, Int, Bool)]), Bool), NoError> in
-                // TGHub: what only shows as read is for "Read All" too.
-                return tghubFolderHasHiddenUnread(context: context, filterId: filterId)
-                |> map { (filterItems, $0) }
+            |> mapToSignal { filterItems -> Signal<((Int, [(ChatListFilter, Int, Bool)]), Bool, [TGHubReadHereTarget]), NoError> in
+                // TGHub: what only shows as read is for "Read All" too; and what "Read All only for me" would mark.
+                return combineLatest(
+                    tghubFolderHasHiddenUnread(context: context, filterId: filterId),
+                    tghubReadAllHereTargets(context: context, groupId: .root, filterId: filterId)
+                )
+                |> map { (filterItems, $0, $1) }
             }
-            |> map { filterItems, tghubHasHiddenUnread -> ChatListSelectionOptions in
+            |> map { filterItems, tghubHasHiddenUnread, tghubTargets -> ChatListSelectionOptions in
                 for (filter, unreadCount, _) in filterItems.1 {
                     if filter.id == filterId {
-                        return ChatListSelectionOptions(read: .all(enabled: unreadCount != 0 || tghubHasHiddenUnread), delete: false)
+                        return ChatListSelectionOptions(read: .all(enabled: unreadCount != 0 || tghubHasHiddenUnread), delete: false, tghubReadHere: TGHubReadHereOffer(targets: tghubTargets, isAll: true, filterId: filterId))
                     }
                 }
                 return ChatListSelectionOptions(read: .all(enabled: false), delete: false)
@@ -77,12 +92,18 @@ public func chatListSelectionOptions(context: AccountContext, peerIds: Set<Engin
                 context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.TotalReadCounters()),
                 context.account.tghubGhostMode.readMarks.hiddenRead
             )
-            |> map { readCounters, tghubHiddenRead -> ChatListSelectionOptions in
+            |> mapToSignal { readCounters, tghubHiddenRead -> Signal<(EngineTotalReadCounters, TGHubHiddenReadState, [TGHubReadHereTarget]), NoError> in
+                // The toolbar of the archive has no "Read All".
+                let targets: Signal<[TGHubReadHereTarget], NoError> = tghubGroupId == .root ? tghubReadAllHereTargets(context: context, groupId: .root, filterId: nil) : .single([])
+                return targets
+                |> map { (readCounters, tghubHiddenRead, $0) }
+            }
+            |> map { readCounters, tghubHiddenRead, tghubTargets -> ChatListSelectionOptions in
                 var hasUnread = false
                 if readCounters.count(for: .raw, in: .chats, with: .all) != 0 || tghubHiddenRead.hasAddedUnread(groupId: .root) {
                     hasUnread = true
                 }
-                return ChatListSelectionOptions(read: .all(enabled: hasUnread), delete: false)
+                return ChatListSelectionOptions(read: .all(enabled: hasUnread), delete: false, tghubReadHere: TGHubReadHereOffer(targets: tghubTargets, isAll: true))
             }
             |> distinctUntilChanged
         }

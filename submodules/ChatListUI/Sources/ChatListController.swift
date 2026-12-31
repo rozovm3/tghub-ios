@@ -826,6 +826,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     func tabContextGesture(id: Int32?, sourceNode: ContextExtractedContentContainingNode?, sourceView: ContextExtractedContentContainingView?, gesture: ContextGesture?, keepInPlace: Bool, isDisabled: Bool) {
         let context = self.context
         let filterPeersAreMuted: Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> = chatListFolderPeersMuteState(context: context, filterId: id)
+        // TGHub: what "Read All only for me" marks is what was there when the menu was opened.
+        let tghubTargets: Signal<[TGHubReadHereTarget], NoError> = id == nil ? .single([]) : tghubReadAllHereTargets(context: context, groupId: .root, filterId: id)
         
         let _ = combineLatest(
             queue: Queue.mainQueue(),
@@ -835,8 +837,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             ),
             filterPeersAreMuted,
             // TGHub: what only shows as read is for "Read All" too.
-            tghubFolderHasHiddenUnread(context: context, filterId: id)
-        ).startStandalone(next: { [weak self] filters, premiumLimits, filterPeersAreMuted, tghubHasHiddenUnread in
+            tghubFolderHasHiddenUnread(context: context, filterId: id),
+            tghubTargets
+        ).startStandalone(next: { [weak self] filters, premiumLimits, filterPeersAreMuted, tghubHasHiddenUnread, tghubTargets in
             guard let self else {
                 return
             }
@@ -988,6 +991,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                                             self.readAllInFilter(id: id)
                                         })
                                     })))
+                                }
+                                if let item = tghubReadAllHereMenuItem(context: self.context, strings: self.presentationData.strings, targets: tghubTargets) {
+                                    items.append(item)
                                 }
                                 
                                 for filter in filters {
@@ -4974,7 +4980,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             })
         } else if case .tghubReadHere = action {
             // TGHub: the selected ones as seen, only here.
-            let _ = (tghubReadHere(context: self.context, toolbar: self.effectiveContext?.toolbar, peerIds: peerIds, threadIds: threadIds)
+            let _ = (tghubReadHere(context: self.context, toolbar: self.effectiveContext?.toolbar, peerIds: peerIds, threadIds: threadIds, filterId: self.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter?.id)
             |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
                 self?.donePressed()
             })
@@ -7521,8 +7527,8 @@ private final class ChatListLocationContext {
         |> mapToSignal { selectedPeerIdsAndFilterId -> Signal<(ChatListSelectionOptions, Set<PeerId>, Set<Int64>)?, NoError> in
             if let (selectedPeerIds, selectedThreadIds, filterId) = selectedPeerIdsAndFilterId {
                 switch location {
-                case .chatList:
-                    return chatListSelectionOptions(context: context, peerIds: selectedPeerIds, filterId: filterId)
+                case let .chatList(groupId):
+                    return chatListSelectionOptions(context: context, tghubGroupId: groupId, peerIds: selectedPeerIds, filterId: filterId)
                     |> map { options -> (ChatListSelectionOptions, Set<PeerId>, Set<Int64>)? in
                         return (options, selectedPeerIds, selectedThreadIds)
                     }

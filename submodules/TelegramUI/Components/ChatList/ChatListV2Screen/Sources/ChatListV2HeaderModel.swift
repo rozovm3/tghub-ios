@@ -335,8 +335,8 @@ final class ChatListV2HeaderModel {
                 return .single(nil)
             }
             switch location {
-            case .chatList:
-                return chatListSelectionOptions(context: context, peerIds: selectedPeerIds, filterId: filterId)
+            case let .chatList(groupId):
+                return chatListSelectionOptions(context: context, tghubGroupId: groupId, peerIds: selectedPeerIds, filterId: filterId)
                 |> map { options -> (ChatListSelectionOptions, Set<EnginePeer.Id>, Set<Int64>)? in
                     return (options, selectedPeerIds, selectedThreadIds)
                 }

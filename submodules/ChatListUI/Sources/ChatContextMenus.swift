@@ -24,9 +24,10 @@ public func archiveContextMenuItems(context: AccountContext, group: EngineChatLi
         context.engine.messages.unreadChatListPeerIds(groupId: group, filterPredicate: nil),
         context.engine.data.get(
             TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
-        )
+        ),
+        tghubReadAllHereTargets(context: context, groupId: group, filterId: nil)
     )
-    |> map { [weak chatListController] unreadChatListPeerIds, chatArchiveSettingsPreference -> [ContextMenuItem] in
+    |> map { [weak chatListController] unreadChatListPeerIds, chatArchiveSettingsPreference, tghubTargets -> [ContextMenuItem] in
         var items: [ContextMenuItem] = []
         
         if !unreadChatListPeerIds.isEmpty {
@@ -36,6 +37,9 @@ public func archiveContextMenuItems(context: AccountContext, group: EngineChatLi
                     f(.default)
                 })
             })))
+        }
+        if let item = tghubReadAllHereMenuItem(context: context, strings: strings, targets: tghubTargets) {
+            items.append(item)
         }
         
         let settings = chatArchiveSettingsPreference?.get(ChatArchiveSettings.self) ?? ChatArchiveSettings.default
@@ -1118,6 +1122,17 @@ public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: Engi
 private func tghubReadHereMenuItem(strings: PresentationStrings, action: @escaping () -> Void) -> ContextMenuItem {
     return .action(ContextMenuActionItem(text: TGHubStrings(languageCode: strings.baseLanguageCode).readOnlyForMe, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Eye"), color: theme.contextMenu.primaryColor) }, action: { _, f in
         action()
+        f(.default)
+    }))
+}
+
+/// TGHub: "Read All only for me", beside "Read All" of a list; nil where there is nothing to mark.
+public func tghubReadAllHereMenuItem(context: AccountContext, strings: PresentationStrings, targets: [TGHubReadHereTarget]) -> ContextMenuItem? {
+    if targets.isEmpty {
+        return nil
+    }
+    return .action(ContextMenuActionItem(text: TGHubStrings(languageCode: strings.baseLanguageCode).readAllOnlyForMe, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Eye"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+        let _ = context.account.tghubReadHere(targets, keepsOtherMarks: true).startStandalone()
         f(.default)
     }))
 }

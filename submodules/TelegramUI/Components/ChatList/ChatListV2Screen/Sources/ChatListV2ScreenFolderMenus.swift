@@ -23,6 +23,8 @@ extension ChatListV2Screen {
     func tabContextGesture(id: Int32?, sourceView: ContextExtractedContentContainingView?, gesture: ContextGesture?, keepInPlace: Bool, isDisabled: Bool) {
         let context = self.context
         let filterPeersAreMuted: Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> = chatListFolderPeersMuteState(context: context, filterId: id)
+        // TGHub: what "Read All only for me" marks is what was there when the menu was opened.
+        let tghubTargets: Signal<[TGHubReadHereTarget], NoError> = id == nil ? .single([]) : tghubReadAllHereTargets(context: context, groupId: .root, filterId: id)
         let _ = combineLatest(
             queue: Queue.mainQueue(),
             self.context.engine.peers.currentChatListFilters(),
@@ -31,8 +33,9 @@ extension ChatListV2Screen {
             ),
             filterPeersAreMuted,
             // TGHub: what only shows as read is for "Read All" too.
-            tghubFolderHasHiddenUnread(context: context, filterId: id)
-        ).startStandalone(next: { [weak self] filters, premiumLimits, filterPeersAreMuted, tghubHasHiddenUnread in
+            tghubFolderHasHiddenUnread(context: context, filterId: id),
+            tghubTargets
+        ).startStandalone(next: { [weak self] filters, premiumLimits, filterPeersAreMuted, tghubHasHiddenUnread, tghubTargets in
             guard let self else {
                 return
             }
@@ -184,6 +187,9 @@ extension ChatListV2Screen {
                                             self.readAllInFolder(id: id)
                                         })
                                     })))
+                                }
+                                if let item = tghubReadAllHereMenuItem(context: self.context, strings: self.presentationData.strings, targets: tghubTargets) {
+                                    items.append(item)
                                 }
                                 
                                 for filter in filters {

@@ -165,6 +165,18 @@ public struct TGHubReadMarks: Codable, Equatable {
         }
         self.order.removeFirst(dropCount)
     }
+
+    /// The same where the marks that were there stay: the first of `added`, which have just been recorded, go instead. The
+    /// result: those that went.
+    mutating func limit(to count: Int, dropping added: [TGHubReadMarkKey]) -> Set<TGHubReadMarkKey> {
+        let dropCount = self.order.count - count
+        if dropCount <= 0 {
+            return Set()
+        }
+        let dropped = Set(added.filter({ self.marks[$0] != nil }).prefix(dropCount))
+        self.remove(where: { key, _ in dropped.contains(key) })
+        return dropped
+    }
 }
 
 /// What the UI hides of one chat, or of one topic or comment thread, and what it adds.
@@ -1597,8 +1609,16 @@ private func tghubHeldReadMarks(ghost: PreferencesEntry?, exceptions: Preference
 
 /// Whether automatic reads of the chat are held back now.
 func tghubHoldsReads(transaction: Transaction, peerId: PeerId) -> Bool {
-    let ghost = transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)?.get(TGHubGhostModeSettings.self)
-    return tghubChatExceptions(transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account)).holdsReads(peerId: peerId, dontReadMessages: ghost?.dontReadMessages ?? false)
+    return tghubHoldsReads(transaction: transaction)(peerId)
+}
+
+/// The same for many chats: the settings are looked up only once.
+func tghubHoldsReads(transaction: Transaction) -> (PeerId) -> Bool {
+    let dontReadMessages = transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)?.get(TGHubGhostModeSettings.self)?.dontReadMessages ?? false
+    let exceptions = tghubChatExceptions(transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account))
+    return { peerId in
+        return exceptions.holdsReads(peerId: peerId, dontReadMessages: dontReadMessages)
+    }
 }
 
 func tghubCurrentHeldReadMarks(transaction: Transaction) -> TGHubReadMarks? {
@@ -1722,19 +1742,26 @@ func tghubRecordReadMark(transaction: Transaction, key: TGHubReadMarkKey, id: In
     tghubRecordReadMarks(transaction: transaction, [(key: key, id: id)])
 }
 
-/// `tghubRecordReadMark` of several at once: the other marks are looked through only once.
-func tghubRecordReadMarks(transaction: Transaction, _ raised: [(key: TGHubReadMarkKey, id: Int32)]) {
+/// `tghubRecordReadMark` of several at once: the other marks are looked through only once. `keepsOthers`: where there is no
+/// room for all, the marks that were there stay, and the first of these go. The result: those that went.
+@discardableResult
+func tghubRecordReadMarks(transaction: Transaction, _ raised: [(key: TGHubReadMarkKey, id: Int32)], keepsOthers: Bool = false) -> Set<TGHubReadMarkKey> {
     var marks = transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account)?.get(TGHubReadMarks.self) ?? TGHubReadMarks()
     var isRaised = false
+    var added: [TGHubReadMarkKey] = []
     for (key, id) in raised {
-        if let current = marks.marks[key], current >= id {
-            continue
+        if let current = marks.marks[key] {
+            if current >= id {
+                continue
+            }
+        } else {
+            added.append(key)
         }
         marks.set(key, id: id)
         isRaised = true
     }
     if !isRaised {
-        return
+        return Set()
     }
     let allMarks = marks
     marks.remove(where: { key, mark in
@@ -1774,8 +1801,13 @@ func tghubRecordReadMarks(transaction: Transaction, _ raised: [(key: TGHubReadMa
             return false
         }
     })
+    var dropped = Set<TGHubReadMarkKey>()
+    if keepsOthers {
+        dropped = marks.limit(to: TGHubReadMarks.maxCount, dropping: added)
+    }
     marks.limit(to: TGHubReadMarks.maxCount)
     transaction.setPreferencesEntry(key: TGHubReadMarksKeys.account, value: PreferencesEntry(marks))
+    return dropped
 }
 
 /// The chat list group each of these chats is in, none for one that is in no list, such as a group that was left: what is
@@ -2157,6 +2189,21 @@ public final class TGHubReadMarksContext {
         return transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: 20).contains(where: { item in
             return tghubHasUncountedUnread(transaction: transaction, peerId: peerId, threadId: item.threadId)
         })
+    }
+
+    /// Whether the chat's row shows unread messages (topics), as `tghubCanReadHere` has it. Not where it is marked as unread by hand.
+    func showsUnread(transaction: Transaction, peer: Peer, hiddenRead: TGHubHiddenReadState) -> Bool {
+        if tghubIsThreadBasedPeer(transaction: transaction, seedConfiguration: self.postbox.seedConfiguration, peer: peer) {
+            // As many topics as its row counts.
+            let count: Int = transaction.getMessageHistoryThreadIndex(peerId: peer.id, limit: 20).filter({ $0.info.summary.totalUnreadCount > 0 }).count
+            return hiddenRead.unreadCount(peerId: peer.id, count: count) > 0
+        }
+        let state = transaction.getCombinedPeerReadState(peer.id)
+        if state?.markedUnread ?? false {
+            return false
+        }
+        let count: Int32 = state?.count ?? 0
+        return hiddenRead.unreadCount(peerId: peer.id, count: count) > 0
     }
 
     /// The chats of a list that show something as unread which Telegram has as read, for whether "Read all" has something to do.

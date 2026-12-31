@@ -346,6 +346,8 @@ public struct TGHubStrings {
     public var dontReadMessages: String { return self.pick("Не читать сообщения", "Don't read messages") }
     /// In the menus of chats and topics, beside "Mark as Read".
     public var readOnlyForMe: String { return self.pick("Прочитать только у меня", "Mark as read only for me") }
+    /// Beside "Read All".
+    public var readAllOnlyForMe: String { return self.pick("Прочитать все только у меня", "Mark all as read only for me") }
     public var dontReadStories: String { return self.pick("Не читать истории", "Don't read stories") }
     public var dontSendOnline: String { return self.pick("Не отправлять «онлайн»", "Don't send online status") }
     public var dontSendTyping: String { return self.pick("Не отправлять «печатает»", "Don't send typing status") }

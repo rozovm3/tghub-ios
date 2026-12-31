@@ -128,7 +128,7 @@ extension ChatListV2Screen {
             })
         } else if case .tghubReadHere = action {
             // TGHub: the selected ones as seen, only here.
-            let _ = (tghubReadHere(context: self.context, toolbar: self.effectiveHeaderModel?.toolbar, peerIds: peerIds, threadIds: threadIds)
+            let _ = (tghubReadHere(context: self.context, toolbar: self.effectiveHeaderModel?.toolbar, peerIds: peerIds, threadIds: threadIds, filterId: self.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter?.id)
             |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
                 self?.donePressed()
             })

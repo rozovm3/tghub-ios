@@ -306,7 +306,7 @@ func tghubForgetUnseenCopies(transaction: Transaction, key: TGHubReadMarkKey, up
 /// later. Whether any of them counted as unread. The comments of a post are a part of their group: `threadId` of one
 /// reaches nothing.
 @discardableResult
-func tghubMarkCopiesSeen(transaction: Transaction, peerId: PeerId, threadId: Int64?, shown: TGHubShownCopies? = nil) -> Bool {
+func tghubMarkCopiesSeen(transaction: Transaction, peerId: PeerId, threadId: Int64?, shown: TGHubShownCopies? = nil, keepsOtherMarks: Bool = false) -> Bool {
     var stored = tghubStoredUnseenCopies(transaction: transaction)
     if !stored.copies.contains(where: { $0.peerId == peerId }) {
         return false
@@ -351,7 +351,7 @@ func tghubMarkCopiesSeen(transaction: Transaction, peerId: PeerId, threadId: Int
     tghubStoreUnseenCopies(stored, transaction: transaction)
     for (key, position) in last {
         if let edge = tghubReadEdge(transaction: transaction, key: key), edge < position {
-            tghubRecordReadMark(transaction: transaction, key: key, id: position)
+            tghubRecordReadMarks(transaction: transaction, [(key: key, id: position)], keepsOthers: keepsOtherMarks)
         }
     }
     return counted.values.contains(where: { copies in

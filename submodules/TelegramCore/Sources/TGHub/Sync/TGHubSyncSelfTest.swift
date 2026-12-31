@@ -769,6 +769,17 @@ private final class TGHubSyncSelfTest {
         // 45 came after the tap.
         self.check("seen to what was known at the tap", id(30, 45, 10, true) == 40 && id(40, 45, 10, true) == 40)
         self.check("nothing to be seen", id(nil, 0, 0, true) == nil)
+        let key: (Int64) -> TGHubReadMarkKey = { TGHubReadMarkKey(peerId: PeerId($0), threadId: nil) }
+        var marks = TGHubReadMarks()
+        for number in 1 ... 5 {
+            marks.set(key(Int64(number)), id: 10)
+        }
+        // 1 and 2 were there; the newest of the others is 5.
+        var limited = marks
+        let dropped = limited.limit(to: 3, dropping: [key(3), key(4), key(5)])
+        self.check("marks that were there stay", dropped == Set([key(3), key(4)]) && limited.keys == [key(1), key(2), key(5)])
+        limited = marks
+        self.check("room for all marks", limited.limit(to: 5, dropping: [key(3), key(4), key(5)]).isEmpty && limited == marks)
         self.check("seen without messages", tghubIsSeenWithoutMessages(mark: 35, known: 35) && !tghubIsSeenWithoutMessages(mark: 34, known: 35) && !tghubIsSeenWithoutMessages(mark: 35, known: 0))
     }
 

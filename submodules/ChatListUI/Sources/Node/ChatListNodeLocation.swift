@@ -651,6 +651,27 @@ public func tghubFolderHasHiddenUnread(context: AccountContext, filterId: Int32?
     }
 }
 
+/// TGHub: what "Read All only for me" would mark now, of every chat that `chatListMarkAllChatsRead` goes through; `filterId`: of
+/// a folder.
+public func tghubReadAllHereTargets(context: AccountContext, groupId: EngineChatList.Group, filterId: Int32?) -> Signal<[TGHubReadHereTarget], NoError> {
+    guard let filterId else {
+        return context.account.tghubReadAllHereTargets(items: [(groupId: groupId, filterPredicate: nil)])
+    }
+    return context.engine.peers.currentChatListFilters()
+    |> take(1)
+    |> mapToSignal { filters -> Signal<[TGHubReadHereTarget], NoError> in
+        guard let filter = filters.first(where: { $0.id == filterId }), case let .filter(_, _, _, data) = filter else {
+            return .single([])
+        }
+        let filterPredicate: ChatListFilterPredicate = chatListFilterPredicate(filter: data, accountPeerId: context.account.peerId)
+        var items: [(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?)] = [(groupId: groupId, filterPredicate: filterPredicate)]
+        for additionalGroupId in filterPredicate.includeAdditionalPeerGroupIds {
+            items.append((groupId: EngineChatList.Group(additionalGroupId), filterPredicate: filterPredicate))
+        }
+        return context.account.tghubReadAllHereTargets(items: items)
+    }
+}
+
 /// Whether every chat of a folder is muted, and the chats (`ChatListControllerImpl.tabContextGesture`'s Mute All /
 /// Unmute All); nil for a folder that is gone.
 public func chatListFolderPeersMuteState(context: AccountContext, filterId: Int32?) -> Signal<(areMuted: Bool, peerIds: [EnginePeer.Id])?, NoError> {

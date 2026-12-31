@@ -33,10 +33,10 @@ extension TGHubReadMarksContext {
     private static let maxReadHereTopics = 200
 
     /// The newest message known now of a chat, whatever its topic (`TGHubReadHereTarget.edge`).
-    private func readHereEdge(transaction: Transaction, peer: Peer, threadId: Int64?) -> Int32 {
+    /// `newestCopy`: the newest of its kept copies nobody has seen, which may be of a later message than those that are left.
+    private func readHereEdge(transaction: Transaction, peer: Peer, threadId: Int64?, newestCopy: Int32) -> Int32 {
         let peerId = peer.id
-        // Kept copies nobody has seen may be of later messages than those that are left.
-        var edge = tghubStoredUnseenCopies(transaction: transaction).copies.filter({ $0.peerId == peerId }).map({ $0.position }).max() ?? 0
+        var edge = newestCopy
         if peerId.namespace == Namespaces.Peer.SecretChat {
             let end = MessageIndex.upperBound(peerId: peerId, namespace: Namespaces.Message.SecretIncoming)
             return max(edge, transaction.tghubMessageBefore(end, threadId: nil, namespaces: [Namespaces.Message.SecretIncoming])?.timestamp ?? 0)
@@ -65,19 +65,49 @@ extension TGHubReadMarksContext {
 
     /// Of these chats (`threadId`: one of their topics) those whose reads are held back, with the newest message known now.
     fileprivate func readHereTargets(transaction: Transaction, _ chats: [(peerId: PeerId, threadId: Int64?)]) -> [TGHubReadHereTarget] {
+        let holdsReads = tghubHoldsReads(transaction: transaction)
+        var newestCopies: [PeerId: Int32] = [:]
+        for copy in tghubStoredUnseenCopies(transaction: transaction).copies {
+            newestCopies[copy.peerId] = max(newestCopies[copy.peerId] ?? 0, copy.position)
+        }
         var edges: [TGHubReadHereTarget] = []
         for (peerId, threadId) in chats {
-            guard peerId != self.accountPeerId, tghubHoldsReads(transaction: transaction, peerId: peerId), let peer = transaction.getPeer(peerId) else {
+            guard peerId != self.accountPeerId, holdsReads(peerId), let peer = transaction.getPeer(peerId) else {
                 continue
             }
-            edges.append(TGHubReadHereTarget(peerId: peerId, threadId: threadId, edge: self.readHereEdge(transaction: transaction, peer: peer, threadId: threadId)))
+            edges.append(TGHubReadHereTarget(peerId: peerId, threadId: threadId, edge: self.readHereEdge(transaction: transaction, peer: peer, threadId: threadId, newestCopy: newestCopies[peerId] ?? 0)))
         }
         return edges
     }
 
+    /// All chats of these lists "Read only for me" is offered for, not only those whose rows are loaded, the one with the
+    /// newest message first.
+    fileprivate func readAllHereTargets(transaction: Transaction, lists: [(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?)]) -> [TGHubReadHereTarget] {
+        // No chat's reads are held back.
+        if tghubCurrentHeldReadMarks(transaction: transaction) == nil {
+            return []
+        }
+        let holdsReads = tghubHoldsReads(transaction: transaction)
+        let hiddenRead = self.currentHiddenRead
+        var found: [PeerId: MessageIndex] = [:]
+        for (groupId, filterPredicate) in lists {
+            for peerId in transaction.chatListGetAllPeerIds(groupId: groupId) {
+                if peerId == self.accountPeerId || found[peerId] != nil || !holdsReads(peerId) {
+                    continue
+                }
+                guard let peer = transaction.getPeer(peerId), self.showsUnread(transaction: transaction, peer: peer, hiddenRead: hiddenRead), tghubIsListed(transaction: transaction, peer: peer, groupId: groupId, filterPredicate: filterPredicate), let index = transaction.getPeerChatListIndex(peerId)?.1 else {
+                    continue
+                }
+                found[peerId] = index.messageIndex
+            }
+        }
+        let peerIds: [PeerId] = found.sorted(by: { $0.value > $1.value }).map { $0.key }
+        return self.readHereTargets(transaction: transaction, peerIds.map { (peerId: $0, threadId: nil) })
+    }
+
     /// The marks for a chat (`threadId`: for one of its topics), and the message of a chat without topics up to which its
     /// notifications go.
-    private func readHereMarks(transaction: Transaction, peer: Peer, threadId: Int64?, edge: Int32) -> (marks: [(key: TGHubReadMarkKey, id: Int32)], last: MessageId?) {
+    private func readHereMarks(transaction: Transaction, peer: Peer, threadId: Int64?, edge: Int32, stored: TGHubReadMarks) -> (marks: [(key: TGHubReadMarkKey, id: Int32)], last: MessageId?) {
         let peerId = peer.id
         if peerId.namespace == Namespaces.Peer.SecretChat {
             // Read by date.
@@ -97,7 +127,6 @@ extension TGHubReadMarksContext {
         let isBotWithTopics = tghubIsBotWithTopics(peer)
         var marks: [(key: TGHubReadMarkKey, id: Int32)] = []
         if readsByTopic || isBotWithTopics {
-            let stored = tghubStoredReadMarks(transaction: transaction)
             let groupReadId = tghubReadEdge(transaction: transaction, key: TGHubReadMarkKey(peerId: peerId, threadId: nil)) ?? 0
             for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: TGHubReadMarksContext.maxReadHereTopics) {
                 let key = TGHubReadMarkKey(peerId: peerId, threadId: item.threadId)
@@ -148,22 +177,36 @@ extension TGHubReadMarksContext {
     }
 
     /// Marks them as seen up to their edge, with the kept copies of deleted messages. Nothing where reads are not held back (any
-    /// more). The result: up to which messages the notifications of chats go.
-    fileprivate func readHere(transaction: Transaction, _ targets: [TGHubReadHereTarget]) -> [MessageId] {
+    /// more). `keepsOtherMarks`: where there is no room for all their marks, those that were there stay, and the last of these
+    /// chats are left as they are. The result: up to which messages the notifications of chats go.
+    fileprivate func readHere(transaction: Transaction, _ targets: [TGHubReadHereTarget], keepsOtherMarks: Bool) -> [MessageId] {
+        let holdsReads = tghubHoldsReads(transaction: transaction)
+        let stored = tghubStoredReadMarks(transaction: transaction)
         var marks: [(key: TGHubReadMarkKey, id: Int32)] = []
-        var lastIds: [MessageId] = []
-        for target in targets {
-            guard target.peerId != self.accountPeerId, tghubHoldsReads(transaction: transaction, peerId: target.peerId), let peer = transaction.getPeer(target.peerId) else {
+        var chats: [(target: TGHubReadHereTarget, keys: [TGHubReadMarkKey], lastId: MessageId?)] = []
+        // The last ones first: the first marks are those that go when there are too many.
+        for target in targets.reversed() {
+            guard target.peerId != self.accountPeerId, holdsReads(target.peerId), let peer = transaction.getPeer(target.peerId) else {
                 continue
             }
-            let (chatMarks, lastId) = self.readHereMarks(transaction: transaction, peer: peer, threadId: target.threadId, edge: target.edge)
+            let (chatMarks, lastId) = self.readHereMarks(transaction: transaction, peer: peer, threadId: target.threadId, edge: target.edge, stored: stored)
             marks.append(contentsOf: chatMarks)
+            chats.append((target: target, keys: chatMarks.map { $0.key }, lastId: lastId))
+        }
+        let dropped = tghubRecordReadMarks(transaction: transaction, marks, keepsOthers: keepsOtherMarks)
+        let copyPeerIds = Set(tghubStoredUnseenCopies(transaction: transaction).copies.map { $0.peerId })
+        var lastIds: [MessageId] = []
+        for (target, keys, lastId) in chats {
+            if !dropped.isEmpty && keys.contains(where: { dropped.contains($0) }) {
+                continue
+            }
             if let lastId {
                 lastIds.append(lastId)
             }
-            tghubMarkCopiesSeen(transaction: transaction, peerId: target.peerId, threadId: target.threadId, shown: .upTo(target.edge))
+            if copyPeerIds.contains(target.peerId) {
+                tghubMarkCopiesSeen(transaction: transaction, peerId: target.peerId, threadId: target.threadId, shown: .upTo(target.edge), keepsOtherMarks: keepsOtherMarks)
+            }
         }
-        tghubRecordReadMarks(transaction: transaction, marks)
         return lastIds
     }
 }
@@ -208,12 +251,20 @@ public extension Account {
         }
     }
 
-    /// "Read only for me" of these chats and topics.
-    func tghubReadHere(_ targets: [TGHubReadHereTarget]) -> Signal<Never, NoError> {
+    /// The same of whole lists: "Read All only for me" (`markAllChatsAsReadInteractively`). Empty when there is nothing to offer.
+    func tghubReadAllHereTargets(items: [(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?)]) -> Signal<[TGHubReadHereTarget], NoError> {
+        let readMarks: TGHubReadMarksContext = self.tghubGhostMode.readMarks
+        return self.postbox.transaction { transaction -> [TGHubReadHereTarget] in
+            return readMarks.readAllHereTargets(transaction: transaction, lists: items.map { (groupId: $0.groupId._asGroup(), filterPredicate: $0.filterPredicate) })
+        }
+    }
+
+    /// "Read only for me" of these chats and topics. `keepsOtherMarks`: of a whole list, whose marks are not to push out others.
+    func tghubReadHere(_ targets: [TGHubReadHereTarget], keepsOtherMarks: Bool = false) -> Signal<Never, NoError> {
         let readMarks: TGHubReadMarksContext = self.tghubGhostMode.readMarks
         let stateManager: AccountStateManager = self.stateManager
         return self.postbox.transaction { transaction -> [MessageId] in
-            return readMarks.readHere(transaction: transaction, targets)
+            return readMarks.readHere(transaction: transaction, targets, keepsOtherMarks: keepsOtherMarks)
         }
         |> afterNext { ids in
             // As with a read that was held back; the notifications of topics go by their marks.

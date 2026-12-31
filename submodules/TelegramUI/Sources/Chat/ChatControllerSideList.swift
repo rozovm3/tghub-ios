@@ -432,7 +432,8 @@ extension ChatControllerImpl {
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor)
                 }, action: { _, f in
                     f(.default)
-                    let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: false).startStandalone()
+                    // TGHub: a real read, as "Read All", also of what only shows as read.
+                    let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: false, tghubForEveryone: true).startStandalone()
                 })))
             case .forum:
                 guard case let .channel(channel) = peer else {

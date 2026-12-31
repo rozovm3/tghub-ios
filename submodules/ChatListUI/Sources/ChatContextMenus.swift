@@ -712,7 +712,9 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
         }
         
         if isUnread {
-            let tghubForEveryone = context.account.tghubReadsForEveryone(peerId: peerId, threadId: threadId, isUnread: threadData.incomingUnreadCount != 0)
+            // This read leaves a mark set by hand: with that and unseen copies alone Telegram is told nothing.
+            let tghubIsOnlyMarked = threadData.incomingUnreadCount == 0 && threadData.isMarkedUnread
+            let tghubForEveryone = !tghubIsOnlyMarked && context.account.tghubReadsForEveryone(peerId: peerId, threadId: threadId, isUnread: threadData.incomingUnreadCount != 0)
             items.append(.action(ContextMenuActionItem(text: tghubMarkAsReadTitle(strings: strings, forEveryone: tghubForEveryone), icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
                 let _ = context.engine.messages.markForumThreadAsRead(peerId: peerId, threadId: threadId, tghubForEveryone: tghubForEveryone).startStandalone()
                 f(.default)

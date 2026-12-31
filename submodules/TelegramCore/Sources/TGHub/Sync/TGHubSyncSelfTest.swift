@@ -616,6 +616,9 @@ private final class TGHubSyncSelfTest {
         self.check("known data", !tghubIsNewerData(userVersion: 25, supported: 25, tghubVersion: 1, tghubSupported: 1) && !tghubIsNewerData(userVersion: 24, supported: 25, tghubVersion: nil, tghubSupported: 1) && !tghubIsNewerData(userVersion: nil, supported: 25, tghubVersion: nil, tghubSupported: 1))
         // Shown as one chat, what is left are the messages after what was seen of their topics, without my own.
         self.check("messages of a group left", tghubUnseenCount([(id: 21, isIncoming: true, seen: 30), (id: 22, isIncoming: true, seen: 0), (id: 23, isIncoming: false, seen: 0), (id: 31, isIncoming: true, seen: 30)]) == 2 && tghubUnseenCount([(id: 30, isIncoming: true, seen: 30)]) == 0)
+        // It opens before the first message that was not seen, whatever was seen after it in other topics.
+        let opened: [(id: Int32, isIncoming: Bool, seen: Int32)] = [(id: 21, isIncoming: true, seen: 30), (id: 22, isIncoming: false, seen: 0), (id: 23, isIncoming: true, seen: 0), (id: 24, isIncoming: true, seen: 30)]
+        self.check("group opens at the unseen", tghubSeenId(opened, edge: 20, last: 24) == 22 && tghubSeenId(Array(opened.prefix(2)), edge: 20, last: 25) == 25 && tghubSeenId([], edge: 20, last: 20) == 20)
         let partlySeenGroup = TGHubHiddenReadPeer(mark: 30, maxIncomingReadId: 10, serverCount: 6, hiddenCount: 4, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false)
         self.check("group seen in part", partlySeenGroup.apply(state(10, 6))?.count == 2 && !partlySeenGroup.isFullyHidden)
         // The unseen copy still counts, in its topic and in the group.

@@ -884,25 +884,36 @@ func tghubUnseenCount(_ messages: [(id: Int32, isIncoming: Bool, seen: Int32)]) 
     return Int32(clamping: messages.filter({ $0.isIncoming && $0.id > $0.seen }).count)
 }
 
-/// The unread messages of a group with topics that is shown as one chat: those after what was seen of it in "All" and after
-/// what was seen or read of their topics. Nil when that cannot be told (`tghubVisibleUnreadCount`).
-private func tghubGroupVisibleUnreadCount(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, readId: Int32, known: Int32) -> Int32? {
-    let edge = max(0, readId, marks.mark(peerId: peerId, threadId: nil) ?? 0)
+/// Up to where all of these messages of a group, oldest first, show as read: to the one before the first unseen one, or to
+/// `last` if there is none. `edge`: everything up to it is seen.
+func tghubSeenId(_ messages: [(id: Int32, isIncoming: Bool, seen: Int32)], edge: Int32, last: Int32) -> Int32 {
+    var result = edge
+    for message in messages {
+        if message.isIncoming && message.id > message.seen {
+            return result
+        }
+        result = max(result, message.id)
+    }
+    return max(result, last)
+}
+
+/// The messages of a group with topics after what was seen of it in "All" (`edge`), oldest first, each with what was seen or
+/// read of its topic. `last`: the last one looked at. `isAll`: there are no more. Nil when there may be others that are not
+/// stored.
+private func tghubGroupMessages(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, edge: Int32, known: Int32) -> (messages: [(id: Int32, isIncoming: Bool, seen: Int32)], last: Int32, isAll: Bool)? {
     guard let topId = transaction.getTopPeerMessageId(peerId: peerId, namespace: Namespaces.Message.Cloud)?.id else {
-        return tghubIsSeenWithoutMessages(mark: edge, known: known) ? 0 : nil
+        return tghubIsSeenWithoutMessages(mark: edge, known: known) ? (messages: [], last: edge, isAll: true) : nil
     }
     // A channel the account is not a member of "knows" all there may be.
     guard let range = tghubCountedThreadRange(mark: edge, top: topId, known: known < Int32.max - 1 ? known : 0) else {
-        return 0
+        return (messages: [], last: edge, isAll: true)
     }
     if !transaction.getHoles(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, in: range).isEmpty {
         return nil
     }
     let limit = 300
     let ids = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: range, limit: limit)
-    if ids.count >= limit {
-        return nil
-    }
+    let isAll = ids.count < limit
     var seen: [Int64: Int32] = [:]
     var messages: [(id: Int32, isIncoming: Bool, seen: Int32)] = []
     for id in ids {
@@ -920,7 +931,40 @@ private func tghubGroupVisibleUnreadCount(transaction: Transaction, peerId: Peer
         }
         messages.append((id: id.id, isIncoming: !message.flags.intersection(.IsIncomingMask).isEmpty, seen: threadSeen))
     }
-    return tghubUnseenCount(messages)
+    return (messages: messages, last: isAll ? range.upperBound : (ids.last?.id ?? edge), isAll: isAll)
+}
+
+/// The unread messages of a group with topics that is shown as one chat: those after what was seen of it in "All" and after
+/// what was seen or read of their topics. Nil when that cannot be told (`tghubVisibleUnreadCount`).
+private func tghubGroupVisibleUnreadCount(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, readId: Int32, known: Int32) -> Int32? {
+    let edge = max(0, readId, marks.mark(peerId: peerId, threadId: nil) ?? 0)
+    guard let found = tghubGroupMessages(transaction: transaction, peerId: peerId, marks: marks, edge: edge, known: known), found.isAll else {
+        return nil
+    }
+    return tghubUnseenCount(found.messages)
+}
+
+/// Up to where "All" of a chat that is read by topic was seen, there or in its topics, here or on another device: Sync passes
+/// on only the marks of topics. Nil without a mark.
+private func tghubGroupMark(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks) -> Int32? {
+    let mark = marks.mark(peerId: peerId, threadId: nil)
+    guard let peer = transaction.getPeer(peerId), tghubReadsByTopic(transaction: transaction, peer: peer), marks.keys.contains(where: { $0.peerId == peerId && $0.threadId != nil }) else {
+        return mark
+    }
+    var readId: Int32 = 0
+    var known: Int32 = 0
+    for (namespace, value) in transaction.getCombinedPeerReadState(peerId)?.states ?? [] {
+        if namespace == Namespaces.Message.Cloud, case let .idBased(maxIncomingReadId, _, maxKnownId, _, _) = value {
+            readId = maxIncomingReadId
+            known = maxKnownId
+        }
+    }
+    let edge = max(0, readId, mark ?? 0)
+    guard let found = tghubGroupMessages(transaction: transaction, peerId: peerId, marks: marks, edge: edge, known: known) else {
+        return mark
+    }
+    let seen = tghubSeenId(found.messages, edge: edge, last: found.last)
+    return seen > edge ? seen : mark
 }
 
 /// What the mark hides in a chat now, by its messages: of one that is read by topic, in "All". Nil when it hides nothing.
@@ -2381,8 +2425,9 @@ public final class TGHubReadMarksContext {
             let marks = tghubStoredReadMarks(transaction: transaction)
             raised = tghubTopicMarksOfAll(transaction: transaction, marks: marks, peerId: key.peerId, seen: max(id, marks.marks[key] ?? 0), limit: 100)
         }
-        raised.append((key: key, id: id))
-        tghubRecordReadMarks(transaction: transaction, raised)
+        // They may be many: the marks of other chats do not go for them.
+        tghubRecordReadMarks(transaction: transaction, raised.sorted(by: { $0.id < $1.id }), keepsOthers: true)
+        tghubRecordReadMarks(transaction: transaction, [(key: key, id: id)])
     }
 
     /// `record(index:threadId:)` inside a running transaction.
@@ -2429,7 +2474,7 @@ public final class TGHubReadMarksContext {
             if let anchor = self.unseenCopyAnchor(transaction: transaction, peerId: peerId, threadId: nil) {
                 return anchor
             }
-            guard let mark = tghubHeldReadMarks(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account), marks: transaction.getPreferencesEntry(key: TGHubReadMarksKeys.account))?.mark(peerId: peerId, threadId: nil) else {
+            guard let marks = tghubCurrentHeldReadMarks(transaction: transaction), let mark = tghubGroupMark(transaction: transaction, peerId: peerId, marks: marks) else {
                 return nil
             }
             guard let peer = transaction.getPeer(peerId), let count = tghubHiddenReadCount(transaction: transaction, peer: peer, mark: mark) else {

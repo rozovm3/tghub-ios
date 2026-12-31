@@ -93,6 +93,8 @@ public extension TGHubStrings {
     var syncUploadMedia: String { return self.pick("Отправлять медиа", "Upload Media") }
     var syncWifiOnly: String { return self.pick("Только по Wi-Fi", "Wi-Fi Only") }
     var syncDownloadMedia: String { return self.pick("Загружать фото и голосовые сами", "Download Photos and Voice Messages Automatically") }
+    var syncFileOnServer: String { return self.pick("На сервере Sync. Нажмите, чтобы загрузить", "On the Sync server. Tap to download") }
+    var syncFileOnServerShort: String { return self.pick("На сервере Sync", "On the Sync server") }
     var syncUsed: String { return self.pick("Занято на сервере", "Used on the Server") }
     var syncServer: String { return self.pick("Сервер", "Server") }
     var syncDisconnectThis: String { return self.pick("Отключить Sync на этом устройстве", "Disconnect This Device") }

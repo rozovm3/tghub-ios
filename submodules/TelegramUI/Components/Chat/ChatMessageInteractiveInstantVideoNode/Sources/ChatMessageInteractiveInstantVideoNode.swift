@@ -95,6 +95,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     
     private var dustNode: MediaDustNode?
     private var statusNode: SemanticStatusNode?
+    private var tghubSyncNotice: TGHubSyncNoticeView? // TGHub: "On the Sync server. Tap to download"
     private var disappearingStatusNode: SemanticStatusNode?
     private var streamingStatusNode: SemanticStatusNode?
     
@@ -1485,6 +1486,23 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             })
         }
         
+        // TGHub Sync: what is on the Sync server says so under its download button.
+        if state == .download, self.statusNode != nil, tghubIsSyncMedia(EngineMedia(file)) {
+            let syncNotice: TGHubSyncNoticeView
+            if let current = self.tghubSyncNotice {
+                syncNotice = current
+            } else {
+                syncNotice = TGHubSyncNoticeView()
+                self.tghubSyncNotice = syncNotice
+                self.view.addSubview(syncNotice)
+            }
+            let messageTheme = item.presentationData.theme.theme.chat.message
+            syncNotice.update(strings: TGHubStrings(languageCode: item.presentationData.strings.baseLanguageCode), backgroundColor: messageTheme.mediaDateAndStatusFillColor, foregroundColor: messageTheme.mediaDateAndStatusTextColor, statusFrame: statusFrame, rect: videoFrame, maxWidth: floor(videoFrame.width * 0.8))
+        } else if let syncNotice = self.tghubSyncNotice {
+            self.tghubSyncNotice = nil
+            syncNotice.removeFromSuperview()
+        }
+
         if case .playbackStatus = status.mediaStatus, !isViewOnceMessage || item.associatedData.isStandalone {
             let playbackStatusNode: InstantVideoRadialStatusNode
             if let current = self.playbackStatusNode {

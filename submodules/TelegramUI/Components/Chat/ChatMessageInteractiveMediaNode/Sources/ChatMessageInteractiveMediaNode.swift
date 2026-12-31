@@ -453,6 +453,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
     }
     public let dateAndStatusNode: ChatMessageDateAndStatusNode
     private var badgeNode: ChatMessageInteractiveMediaBadge?
+    private var tghubSyncNotice: TGHubSyncNoticeView? // TGHub: "On the Sync server. Tap to download"
     
     private var livePhotoIconNode: ASImageNode?
     
@@ -647,6 +648,9 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
             }
             if let statusNode = strongSelf.statusNode {
                 transition.updateAlpha(node: statusNode, alpha: 1.0 - factor)
+            }
+            if let syncNotice = strongSelf.tghubSyncNotice {
+                transition.updateAlpha(layer: syncNotice.layer, alpha: 1.0 - factor)
             }
         }
     }
@@ -2012,6 +2016,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                                     strongSelf.updateStatusGlass(statusNode: statusNode)
                                 }
                             }
+                            strongSelf.tghubUpdateSyncNotice(size: imageFrame.size)
                             
                             var videoTimestamp: Int32?
                             var storedVideoTimestamp: Int32?
@@ -2668,7 +2673,39 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
         }
     }
     
+    /// TGHub Sync: what is on the Sync server says so under its download button.
+    private func tghubUpdateSyncNotice(size: CGSize) {
+        var isOnServer = false
+        if let media = self.media, tghubIsSyncMedia(media), let fetchStatus = self.fetchStatus {
+            switch fetchStatus {
+            case .Remote, .Paused:
+                isOnServer = true
+            case .Local, .Fetching:
+                break
+            }
+        }
+        guard isOnServer, let statusNode = self.statusNode, let (theme, strings, _, isPreview) = self.themeAndStrings, !isPreview else {
+            if let syncNotice = self.tghubSyncNotice {
+                self.tghubSyncNotice = nil
+                syncNotice.removeFromSuperview()
+            }
+            return
+        }
+        let syncNotice: TGHubSyncNoticeView
+        if let current = self.tghubSyncNotice {
+            syncNotice = current
+        } else {
+            syncNotice = TGHubSyncNoticeView()
+            self.tghubSyncNotice = syncNotice
+            self.pinchContainerNode.contentNode.view.addSubview(syncNotice)
+        }
+        syncNotice.update(strings: TGHubStrings(languageCode: strings.baseLanguageCode), backgroundColor: theme.chat.message.mediaDateAndStatusFillColor, foregroundColor: theme.chat.message.mediaDateAndStatusTextColor, statusFrame: statusNode.frame, rect: CGRect(origin: CGPoint(), size: size), maxWidth: size.width - 16.0)
+    }
+
     private func updateStatus(animated: Bool) {
+        defer {
+            self.tghubUpdateSyncNotice(size: self.imageNode.bounds.size)
+        }
         guard let (theme, strings, decimalSeparator, isPreview) = self.themeAndStrings, let sizeCalculation = self.sizeCalculation, let message = self.message?._asMessage(), let attributes = self.attributes, var automaticPlayback = self.automaticPlayback, let wideLayout = self.wideLayout else {
             return
         }
@@ -3410,6 +3447,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                 badgeNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
             }
         }
+        self.tghubSyncNotice?.alpha = isHidden ? 0.0 : 1.0
     
         if let statusNode = self.statusNode, statusNode.isHidden != isHidden {
             if isHidden {

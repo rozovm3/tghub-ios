@@ -863,7 +863,12 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 } else {
                     fileSizeString = ""
                 }
-                let (descriptionMeasuringLayout, descriptionMeasuringApply) = descriptionMeasuringAsyncLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: "\(fileSizeString) / \(fileSizeString)", font: descriptionFont, textColor: .black), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                var measuredString = "\(fileSizeString) / \(fileSizeString)"
+                if !isVoice && tghubIsSyncMedia(EngineMedia(arguments.file)) {
+                    // TGHub Sync: room for the line that stands here until the file is loaded (`updateStatus`).
+                    measuredString = TGHubStrings(languageCode: arguments.presentationData.strings.baseLanguageCode).syncFileOnServer
+                }
+                let (descriptionMeasuringLayout, descriptionMeasuringApply) = descriptionMeasuringAsyncLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: measuredString, font: descriptionFont, textColor: .black), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 
                 let descriptionMaxWidth = max(descriptionLayout.size.width, descriptionMeasuringLayout.size.width)
                 let textFont = arguments.presentationData.messageFont
@@ -1876,6 +1881,18 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             }
         }
         
+        // TGHub Sync: a file or music that is on the Sync server says so in place of its size.
+        if !isVoice, tghubIsSyncMedia(EngineMedia(file)) {
+            switch resourceStatus.fetchStatus {
+            case .Remote, .Paused:
+                let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+                let descriptionFont = Font.regular(floor(presentationData.fontSize.baseDisplaySize * 13.0 / 17.0))
+                downloadingStrings = (strings.syncFileOnServer, strings.syncFileOnServerShort, descriptionFont)
+            case .Local, .Fetching:
+                break
+            }
+        }
+
         if let updatingMedia = arguments.attributes.updatingMedia, case .update = updatingMedia.media {
             let adjustedProgress = max(CGFloat(updatingMedia.progress), 0.027)
             state = .progress(value: CGFloat(adjustedProgress), cancelEnabled: true, appearance: nil, animateRotation: true)

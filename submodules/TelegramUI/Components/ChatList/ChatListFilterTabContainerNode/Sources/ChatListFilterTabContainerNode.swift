@@ -310,7 +310,7 @@ private final class ItemNode: ASDisplayNode {
         
         if unreadCount != 0 {
             if themeUpdated || unreadCountUpdated || self.badgeTextNode.attributedText == nil {
-                self.badgeTextNode.attributedText = NSAttributedString(string: "\(unreadCount)", font: Font.regular(14.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
+                self.badgeTextNode.attributedText = NSAttributedString(string: presentationStringsFormattedNumber(Int32(clamping: unreadCount), presentationData.dateTimeFormat.groupingSeparator), font: Font.regular(14.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
             }
             
             let badgeSelectionFraction: CGFloat = unreadHasUnmuted ? 1.0 : selectionFraction

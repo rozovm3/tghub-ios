@@ -5097,7 +5097,7 @@ extension ChatControllerImpl {
                             }
                             
                             if globalRemainingUnreadChatCount > 0 {
-                                strongSelf.navigationItem.badge = "\(globalRemainingUnreadChatCount)"
+                                strongSelf.navigationItem.badge = presentationStringsFormattedNumber(globalRemainingUnreadChatCount, strongSelf.presentationData.dateTimeFormat.groupingSeparator)
                             } else {
                                 strongSelf.navigationItem.badge = ""
                             }

@@ -261,7 +261,7 @@ extension ChatListV2Screen {
                     id = AnyHashable(idValue)
                     title = HorizontalTabsComponent.Tab.Title(text: text.text, entities: text.entities, enableAnimations: text.enableAnimations)
                     if unread.value != 0 {
-                        badge = HorizontalTabsComponent.Tab.Badge(title: "\(unread.value)", isAccent: unread.hasUnmuted)
+                        badge = HorizontalTabsComponent.Tab.Badge(title: presentationStringsFormattedNumber(Int32(clamping: unread.value), presentationData.dateTimeFormat.groupingSeparator), isAccent: unread.hasUnmuted)
                         accessibilityValue = presentationData.strings.VoiceOver_Chat_UnreadMessages(Int32(clamping: unread.value))
                     }
                 }

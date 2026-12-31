@@ -74,7 +74,7 @@ final class ChatOverscrollIslandView: UIView {
         self.currentContent = (content, theme, maxWidth)
 
         self.titleLabel.attributedText = NSAttributedString(string: content.title, font: Font.semibold(15.0), textColor: theme.list.itemPrimaryTextColor)
-        self.countLabel.attributedText = NSAttributedString(string: content.unreadCount > 0 ? "\(content.unreadCount)" : "", font: Font.regular(15.0), textColor: theme.list.itemSecondaryTextColor)
+        self.countLabel.attributedText = NSAttributedString(string: content.unreadCount > 0 ? presentationStringsFormattedNumber(Int32(clamping: content.unreadCount), context.sharedContext.currentPresentationData.with { $0 }.dateTimeFormat.groupingSeparator) : "", font: Font.regular(15.0), textColor: theme.list.itemSecondaryTextColor)
         let countSize = self.countLabel.sizeThatFits(CGSize(width: 80.0, height: 40.0))
         self.countSize = CGSize(width: content.unreadCount > 0 ? ceil(countSize.width) : 0.0, height: ceil(countSize.height))
         let titleSize = self.titleLabel.sizeThatFits(CGSize(width: maxWidth, height: 40.0))

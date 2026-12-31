@@ -171,6 +171,11 @@ func chatHistoryEntriesForView(
     var count = 0
     loop: for entry in view.entries {
         var message = entry.message.withAppliedEphemeralReplacementMessage()
+        // TGHub: a kept copy whose photo or video is not here is shown as a message, not as upstream's "expired" line.
+        let tghubIsPlaceholder = message.tghubAbsentMedia != nil
+        if tghubIsPlaceholder {
+            message = message.tghubShownCopy(languageCode: presentationData.strings.baseLanguageCode)
+        }
         var isRead = entry.isRead
         
         var pinToTop = false
@@ -261,9 +266,7 @@ func chatHistoryEntriesForView(
         }
     
         if groupMessages || reverseGroupedMessages {
-            // TGHub: a kept copy whose photo or video was not downloaded is an "expired" placeholder, a message of its own:
-            // in the album it would stand in place of the whole of it.
-            let tghubIsPlaceholder = message.id.namespace == Namespaces.Message.TGHubDeleted && message.media.contains(where: { $0 is TelegramMediaExpiredContent })
+            // TGHub: a kept copy without its photo or video is a message of its own, not a part of the album.
             if let messageGroupingKey = message.groupingKey, !tghubIsPlaceholder {
                 let selection: ChatHistoryMessageSelection
                 if let selectedMessages = selectedMessages {

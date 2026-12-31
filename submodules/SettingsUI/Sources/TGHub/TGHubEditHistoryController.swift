@@ -116,6 +116,14 @@ private enum TGHubEditHistoryEntry: ItemListNodeEntry {
     }
 }
 
+/// A version whose photo or video is not here: a line about it and its text, as a kept copy has in the chat.
+private func tghubShownVersion(_ version: EngineMessage, strings: TGHubStrings) -> EngineMessage {
+    guard version.media.contains(where: { $0 is TelegramMediaExpiredContent }) else {
+        return version
+    }
+    return EngineMessage(version._asMessage().tghubShown(note: strings.absentMedia(.notHere)))
+}
+
 public func tghubEditHistoryController(context: AccountContext, message: EngineMessage) -> ViewController {
     var presentImpl: ((ViewController) -> Void)?
     let refresh = ValuePromise<Int>(0, ignoreRepeated: false)
@@ -153,7 +161,7 @@ public func tghubEditHistoryController(context: AccountContext, message: EngineM
             for version in versions {
                 let date = stringForMediumDate(timestamp: version.timestamp, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
                 entries.append(.header(index, strings.versionHeader(date)))
-                entries.append(.bubble(index, version, presentationData))
+                entries.append(.bubble(index, tghubShownVersion(version, strings: strings), presentationData))
                 if !version.text.isEmpty && !version._asMessage().isCopyProtected() {
                     entries.append(.copy(index, strings.copyVersion, version))
                 }
@@ -161,7 +169,7 @@ public func tghubEditHistoryController(context: AccountContext, message: EngineM
                 index += 1
             }
             entries.append(.header(index, strings.currentVersion))
-            entries.append(.bubble(index, message, presentationData))
+            entries.append(.bubble(index, EngineMessage(message._asMessage().tghubShownCopy(languageCode: presentationData.strings.baseLanguageCode)), presentationData))
         }
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(strings.editHistory), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, animateChanges: false)

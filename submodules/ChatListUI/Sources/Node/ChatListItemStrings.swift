@@ -459,7 +459,13 @@ public func chatListItemStrings(strings: PresentationStrings, nameDisplayOrder: 
                                 }
                         }
                     case _ as TelegramMediaExpiredContent:
-                        if let (text, _, _) = plainServiceMessageString(strings: strings, nameDisplayOrder: nameDisplayOrder, dateTimeFormat: dateTimeFormat, message: message, accountPeerId: accountPeerId, forChatList: true, forForumOverview: false) {
+                        if let absent = message._asMessage().tghubAbsentMedia {
+                            // TGHub: a kept copy without its photo or video shows its text.
+                            if message.text.isEmpty {
+                                richTextPreview = nil
+                                messageText = TGHubStrings(languageCode: strings.baseLanguageCode).absentMedia(absent)
+                            }
+                        } else if let (text, _, _) = plainServiceMessageString(strings: strings, nameDisplayOrder: nameDisplayOrder, dateTimeFormat: dateTimeFormat, message: message, accountPeerId: accountPeerId, forChatList: true, forForumOverview: false) {
                             richTextPreview = nil
                             messageText = text
                         }

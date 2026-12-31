@@ -19,6 +19,8 @@ import TGHubInterface
 
 func tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, message: EngineRawMessage, controllerInteraction: ChatControllerInteraction) -> Signal<ContextController.Items, NoError> {
     let strings = TGHubStrings(languageCode: chatPresentationInterfaceState.strings.baseLanguageCode)
+    // Without the line about its media.
+    let message = message.tghubStoredCopy
     var actions: [ContextMenuItem] = []
 
     if !message.text.isEmpty && !chatPresentationInterfaceState.copyProtectionEnabled && message.tghubAllowsCopyingText {

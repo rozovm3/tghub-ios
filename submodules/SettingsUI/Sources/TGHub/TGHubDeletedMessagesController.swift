@@ -33,7 +33,7 @@ private func tghubMessagePreview(_ message: EngineMessage, strings: TGHubStrings
             }
             return strings.kindFiles
         } else if media is TelegramMediaExpiredContent {
-            return strings.burntMark
+            return strings.absentMedia(message._asMessage().tghubAbsentMedia ?? .notHere)
         }
     }
     return "…"

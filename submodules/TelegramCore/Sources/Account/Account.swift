@@ -1723,6 +1723,9 @@ public class Account {
         self.restartConfigurationUpdates()
         
         self.automaticCacheEvictionContext = AutomaticCacheEvictionContext(postbox: postbox, accountManager: accountManager)
+        if !supplementary {
+            self.tghubGhostMode.observePaidReactions(account: self)
+        }
         if !supplementary && !Bundle.main.bundlePath.hasSuffix(".appex") {
             self.tghubSync = TGHubSyncContext(account: self, accountManager: accountManager)
         }

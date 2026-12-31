@@ -151,6 +151,7 @@ func tghubReadAfterResend(transaction: Transaction, account: Account, peerId: Pe
 }
 
 /// After a sent reaction: "Read on interaction" and "Go offline automatically".
+/// A paid one comes here when the server has taken it (`observePaidReactions`).
 func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
     guard let ghostMode = account.tghubGhostMode else {
         return
@@ -189,6 +190,24 @@ func tghubAfterSend(account: Account, peerId: PeerId) {
 let tghubScheduledMessagesSentPipe = ValuePipe<PeerId>()
 
 extension TGHubGhostModeContext {
+    /// A paid reaction waits five seconds, in which the user may take it back, and is a request of its own: "Read on
+    /// interaction" and "Go offline automatically" follow it once it is sent, not the tap. Upstream marks a sent one by
+    /// putting `UpdateMessageReactionsAction` in place of its pending action; one taken back or refused has no such mark.
+    func observePaidReactions(account: Account) {
+        let actionsKey = PostboxViewKey.pendingMessageActions(type: .sendStarsReaction)
+        let sentIds = Atomic<Set<MessageId>>(value: Set())
+        self.paidReactionsDisposable = account.postbox.combinedView(keys: [actionsKey]).start(next: { [weak account] view in
+            guard let account, let view = view.views[actionsKey] as? PendingMessageActionsView else {
+                return
+            }
+            let ids = Set(view.entries.filter({ $0.action is UpdateMessageReactionsAction }).map(\.id))
+            let added = ids.subtracting(sentIds.swap(ids))
+            if !added.isEmpty {
+                tghubAfterReaction(account: account, messageIds: Array(added))
+            }
+        })
+    }
+
     /// "Go offline automatically" after "Send Now", as after any other sent message.
     func observeScheduledMessagesSent() -> Disposable {
         let accountPeerId = self.accountPeerId

@@ -97,6 +97,14 @@ func tghubThreadId(_ message: EnqueueMessage) -> Int64? {
     }
 }
 
+/// The topic of a notification that names none: "General" in a group with topics. Nil in any other chat.
+func tghubUnnamedTopic(transaction: Transaction, peerId: PeerId) -> Int64? {
+    guard let channel = transaction.getPeer(peerId) as? TelegramChannel, channel.isForum else {
+        return nil
+    }
+    return 1
+}
+
 /// Whether "Read on interaction" reads this chat now.
 func tghubReadsAfterAction(account: Account, peerId: PeerId) -> Bool {
     guard let ghostMode = account.tghubGhostMode else {

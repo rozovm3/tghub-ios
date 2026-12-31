@@ -771,7 +771,8 @@ private func opportunisticallyTransformOutgoingMedia(network: Network, postbox: 
     return combineLatest(signals)
 }
 
-public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
+/// `tghubRepliesToNotification` (TGHub): only for "Read on interaction", nothing of how the messages are sent.
+public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage], tghubRepliesToNotification: Bool = false) -> Signal<[MessageId?], NoError> {
     let scheduledBatch = messages.allSatisfy { message in
         message.attributes.contains { attribute in
             guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }
@@ -810,7 +811,7 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
             if !normalMessages.isEmpty {
                 // TGHub Ghost Mode: "Send without sound", "Use scheduled messages", "Read on interaction".
                 normalMessages = tghubTransformOutgoingMessages(transaction: transaction, account: account, peerId: peerId, messages: normalMessages)
-                tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId, threadId: normalMessages.first.flatMap { tghubThreadId($0.1) })
+                tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId, threadId: normalMessages.first.flatMap { tghubThreadId($0.1) } ?? (tghubRepliesToNotification ? tghubUnnamedTopic(transaction: transaction, peerId: peerId) : nil))
                 let normalIds = enqueueMessages(transaction: transaction, account: account, peerId: peerId, messages: normalMessages)
                 for i in 0 ..< min(normalIds.count, normalMessageIndices.count) {
                     resultIds[normalMessageIndices[i]] = normalIds[i]

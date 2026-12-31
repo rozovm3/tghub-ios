@@ -834,7 +834,7 @@ private final class TGHubSyncSelfTest {
     private func checkShownCopies() {
         let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1))
         let copy: (MessageId.Namespace, String, [MessageAttribute], [Media]) -> Message = { namespace, text, attributes, media in
-            return Message(stableId: 1, stableVersion: 0, id: MessageId(peerId: peerId, namespace: namespace, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 1, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: text, attributes: attributes, media: media, peers: SimpleDictionary(), associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
+            return Message(stableId: 1, stableVersion: 0, id: MessageId(peerId: peerId, namespace: namespace, id: 1), globallyUniqueId: nil, groupingKey: 7, groupInfo: nil, threadId: nil, timestamp: 1, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: text, attributes: attributes, media: media, peers: SimpleDictionary(), associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
         }
         let facts = TGHubDeletedMessageAttribute(deletedAt: 5, originalNamespace: Namespaces.Message.Cloud)
         let bold = TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: 1 ..< 3, type: .Bold)])
@@ -845,7 +845,7 @@ private final class TGHubSyncSelfTest {
         // The note's sign takes two units.
         let note = TGHubStrings(languageCode: "en").absentMedia(.removed)
         let length = note.utf16.count + 1
-        self.check("shown copy", shown.text == note + "\ntext" && shown.media.isEmpty && shown.tghubDeleted != nil && shown.id == stored.id)
+        self.check("shown copy", shown.text == note + "\ntext" && shown.media.isEmpty && shown.tghubDeleted != nil && shown.id == stored.id && shown.groupingKey == nil)
         self.check("shown copy, the formatting", shown.textEntitiesAttribute?.entities == [MessageTextEntity(range: 0 ..< length - 1, type: .Italic), MessageTextEntity(range: length + 1 ..< length + 3, type: .Bold)])
         self.check("shown copy, as it is stored", shown.tghubStoredCopy === stored && stored.tghubStoredCopy === stored)
         self.check("shown copy without a text", copy(deleted, "", [facts], [absent]).tghubShownCopy(languageCode: "en").text == note)

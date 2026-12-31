@@ -39,7 +39,8 @@ public extension Message {
         return self.tghubDeleted?.mediaInfo == nil ? .removed : .notHere
     }
 
-    /// The message with `note` before its text in place of the media that is absent.
+    /// The message with `note` before its text in place of the media that is absent. It is a message of its own then, not a
+    /// part of an album: it has no place among photos.
     func tghubShown(note: String) -> Message {
         let noteLength = (note as NSString).length
         var entities = [MessageTextEntity(range: 0 ..< noteLength, type: .Italic)]
@@ -53,7 +54,7 @@ public extension Message {
         var attributes = self.attributes.filter { !($0 is TextEntitiesMessageAttribute) }
         attributes.append(TextEntitiesMessageAttribute(entities: entities))
         attributes.append(TGHubShownCopyMessageAttribute(stored: self))
-        return self.withUpdatedText(text).withUpdatedMedia(self.media.filter { !($0 is TelegramMediaExpiredContent) }).withUpdatedAttributes(attributes)
+        return Message(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: nil, groupInfo: nil, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, author: self.author, text: text, attributes: attributes, media: self.media.filter { !($0 is TelegramMediaExpiredContent) }, peers: self.peers, associatedMessages: self.associatedMessages, associatedMessageIds: self.associatedMessageIds, associatedMedia: self.associatedMedia, associatedThreadInfo: self.associatedThreadInfo, associatedStories: self.associatedStories)
     }
 
     /// A kept copy as the chat shows it; any other message is returned as it is.

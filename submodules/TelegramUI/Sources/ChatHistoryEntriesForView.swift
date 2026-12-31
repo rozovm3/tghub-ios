@@ -171,11 +171,9 @@ func chatHistoryEntriesForView(
     var count = 0
     loop: for entry in view.entries {
         var message = entry.message.withAppliedEphemeralReplacementMessage()
-        // TGHub: a kept copy whose photo or video is not here is shown as a message, not as upstream's "expired" line.
-        let tghubIsPlaceholder = message.tghubAbsentMedia != nil
-        if tghubIsPlaceholder {
-            message = message.tghubShownCopy(languageCode: presentationData.strings.baseLanguageCode)
-        }
+        // TGHub: a kept copy whose photo or video is not here is shown as a message of its own, not as upstream's "expired"
+        // line and not as a part of the album.
+        message = message.tghubShownCopy(languageCode: presentationData.strings.baseLanguageCode)
         var isRead = entry.isRead
         
         var pinToTop = false
@@ -266,8 +264,7 @@ func chatHistoryEntriesForView(
         }
     
         if groupMessages || reverseGroupedMessages {
-            // TGHub: a kept copy without its photo or video is a message of its own, not a part of the album.
-            if let messageGroupingKey = message.groupingKey, !tghubIsPlaceholder {
+            if let messageGroupingKey = message.groupingKey {
                 let selection: ChatHistoryMessageSelection
                 if let selectedMessages = selectedMessages {
                     selection = .selectable(selected: selectedMessages.contains(message.id), num: nil)

@@ -311,6 +311,10 @@ func _internal_togglePeerUnreadMarkInteractively(transaction: Transaction, netwo
     }
     
     if peer.isForumOrMonoForum, !displayAsRegularChat {
+        // TGHub: "Mark as unread" (Siri, the menu of a bot with topics that only shows as read) is no read of its topics.
+        if setToValue == true {
+            return
+        }
         for item in transaction.getMessageHistoryThreadIndex(peerId: peerId, limit: 20) {
             guard var data = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: item.threadId)?.data.get(MessageHistoryThreadData.self) else {
                 continue

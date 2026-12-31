@@ -51,14 +51,16 @@ private enum TGHubExpandable: Hashable {
 private final class TGHubMessageHistoryControllerArguments {
     let update: (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void
     let toggleExpanded: (TGHubExpandable) -> Void
+    let chooseDeletedMark: () -> Void
     let chooseRetention: (TGHubChatKind) -> Void
     let openMedia: () -> Void
     let openStorageUsage: () -> Void
     let openExceptions: () -> Void
 
-    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void, chooseRetention: @escaping (TGHubChatKind) -> Void, openMedia: @escaping () -> Void, openStorageUsage: @escaping () -> Void, openExceptions: @escaping () -> Void) {
+    init(update: @escaping (@escaping (TGHubMessageHistorySettings) -> TGHubMessageHistorySettings) -> Void, toggleExpanded: @escaping (TGHubExpandable) -> Void, chooseDeletedMark: @escaping () -> Void, chooseRetention: @escaping (TGHubChatKind) -> Void, openMedia: @escaping () -> Void, openStorageUsage: @escaping () -> Void, openExceptions: @escaping () -> Void) {
         self.update = update
         self.toggleExpanded = toggleExpanded
+        self.chooseDeletedMark = chooseDeletedMark
         self.chooseRetention = chooseRetention
         self.openMedia = openMedia
         self.openStorageUsage = openStorageUsage
@@ -85,6 +87,7 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
     case appearanceHeader(String)
     case useIcons(String, Bool)
     case deletedMark(String, String)
+    case deletedMarks(String)
     case editedMark(String, String, String)
     case semiTransparent(String, Bool)
     case storageHeader(String)
@@ -98,7 +101,7 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
             return TGHubMessageHistorySection.saving.rawValue
         case .media, .bots, .formatting, .reactions, .exceptions, .footer:
             return TGHubMessageHistorySection.options.rawValue
-        case .appearanceHeader, .useIcons, .deletedMark, .editedMark, .semiTransparent:
+        case .appearanceHeader, .useIcons, .deletedMark, .deletedMarks, .editedMark, .semiTransparent:
             return TGHubMessageHistorySection.appearance.rawValue
         case .storageHeader, .retention, .retentionFooter, .storageUsage:
             return TGHubMessageHistorySection.storage.rawValue
@@ -129,25 +132,27 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
             return 9
         case .deletedMark:
             return 10
-        case .editedMark:
+        case .deletedMarks:
             return 11
-        case .semiTransparent:
+        case .editedMark:
             return 12
-        case .storageHeader:
+        case .semiTransparent:
             return 13
+        case .storageHeader:
+            return 14
         case let .retention(kind, _, _):
             switch kind {
             case .privateChats:
-                return 14
-            case .groups:
                 return 15
-            case .channels:
+            case .groups:
                 return 16
+            case .channels:
+                return 17
             }
         case .retentionFooter:
-            return 17
-        case .storageUsage:
             return 18
+        case .storageUsage:
+            return 19
         }
     }
 
@@ -209,6 +214,11 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
             return false
         case let .deletedMark(title, value):
             if case .deletedMark(title, value) = rhs {
+                return true
+            }
+            return false
+        case let .deletedMarks(title):
+            if case .deletedMarks(title) = rhs {
                 return true
             }
             return false
@@ -351,6 +361,10 @@ private enum TGHubMessageHistoryEntry: ItemListNodeEntry {
                     return settings
                 })
             }, action: {})
+        case let .deletedMarks(title):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", sectionId: self.section, style: .blocks, action: {
+                arguments.chooseDeletedMark()
+            })
         case let .editedMark(title, value, placeholder):
             return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: title, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, maxLength: 16, sectionId: self.section, textUpdated: { text in
                 arguments.update({ settings in
@@ -401,6 +415,7 @@ private func tghubMessageHistoryEntries(strings: TGHubStrings, settings: TGHubMe
     // The text marks are used while the icons are off (as AyuGram Desktop).
     if !settings.useIcons {
         entries.append(.deletedMark(strings.deletedMark, settings.deletedMark))
+        entries.append(.deletedMarks(strings.chooseDeletedMark))
         entries.append(.editedMark(strings.editedMark, settings.editedMark, strings.editedMarkPlaceholder))
     }
     entries.append(.semiTransparent(strings.semiTransparent, settings.semiTransparent))
@@ -432,6 +447,31 @@ public func tghubMessageHistoryController(context: AccountContext) -> ViewContro
             }
             return value
         })
+    }, chooseDeletedMark: {
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        let dismissAction: () -> Void = { [weak actionSheet] in
+            actionSheet?.dismissAnimated()
+        }
+        let current = messageHistory.current.deletedMark
+        var items: [ActionSheetItem] = [ActionSheetTextItem(title: strings.deletedMark)]
+        // Any other is typed in the row above (docs/spec/message-history.md).
+        for value in ["", "🧹", "🗑", "✖", "👁‍🗨"] {
+            items.append(ActionSheetButtonItem(title: (value == current ? "✓ " : "") + (value.isEmpty ? strings.noDeletedMark : value), color: .accent, action: {
+                dismissAction()
+                let _ = messageHistory.updateSettings({ settings in
+                    var settings = settings
+                    settings.deletedMark = value
+                    return settings
+                }).start()
+            }))
+        }
+        actionSheet.setItemGroups([
+            ActionSheetItemGroup(items: items),
+            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
+        ])
+        presentControllerImpl?(actionSheet)
     }, chooseRetention: { kind in
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)

@@ -405,6 +405,8 @@ public struct TGHubStrings {
     public var messageHistorySyncFooter: String { return self.pick("Настройки этого аккаунта. Всё сохранённое хранится в зашифрованной базе аккаунта и через Sync, в зашифрованном виде, попадает на остальные ваши устройства. Медиа сохраняется, только если файл уже был скачан.", "Settings of this account. What is saved stays in the account's encrypted database and goes through Sync, encrypted, to your other devices. Media is saved only if the file was already downloaded.") }
     public var appearance: String { return self.pick("Вид", "Appearance") }
     public var deletedMark: String { return self.pick("Метка удалённых", "Deleted mark") }
+    public var chooseDeletedMark: String { return self.pick("Выбрать метку", "Choose a mark") }
+    public var noDeletedMark: String { return self.pick("Нет", "None") }
     public var editedMark: String { return self.pick("Метка изменённых", "Edited mark") }
     public var editedMarkPlaceholder: String { return self.pick("изменено", "edited") }
     public var useIcons: String { return self.pick("Иконки вместо меток", "Icons instead of marks") }

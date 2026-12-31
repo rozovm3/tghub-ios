@@ -274,6 +274,12 @@ public final class Transaction {
         return result
     }
 
+    /// TGHub: the topic and the direction of a stored message, without what `getMessage` puts together for showing it.
+    public func tghubMessageOutline(_ id: MessageId) -> (threadId: Int64?, isIncoming: Bool)? {
+        assert(!self.disposed)
+        return self.postbox?.tghubMessageOutline(id)
+    }
+
     /// TGHub: who is told when people were there (TGHubTimes.swift).
     public var tghubTimesObserver: TGHubTimesObserver? {
         assert(!self.disposed)
@@ -2194,6 +2200,8 @@ final class PostboxImpl {
     weak var tghubTimesObserver: TGHubTimesObserver?
     // TGHub: see TGHubCachedData.swift.
     weak var tghubCachedDataObserver: TGHubCachedDataObserver?
+    // TGHub: see TGHubTopicChanges.swift.
+    var tghubTopicChangeObserver: ((Set<PeerId>) -> Void)?
     private var currentUpdatedChatListInclusions: [PeerId: PeerChatListInclusion] = [:]
     private var currentUnsentOperations: [IntermediateMessageHistoryUnsentOperation] = []
     private var currentUpdatedSynchronizeReadStateOperations: [PeerId: PeerReadStateSynchronizationOperation?] = [:]
@@ -3618,6 +3626,7 @@ final class PostboxImpl {
         
         let updatedMessageThreadPeerIds = self.messageHistoryThreadIndexTable.replay(threadsTable: self.messageHistoryThreadsTable, namespaces: self.seedConfiguration.chatMessagesNamespaces, updatedIds: self.messageHistoryThreadsTable.updatedIds)
         let updatedPeerThreadInfos = Set(self.messageHistoryThreadIndexTable.updatedInfoItems.keys)
+        self.tghubReportTopicChanges(messagePeerIds: self.currentOperationsByPeerId.keys)
         let alteredInitialPeerThreadsSummaries = self.peerThreadsSummaryTable.update(peerIds: updatedMessageThreadPeerIds.union(self.currentUpdatedPeerThreadCombinedStates), indexTable: self.messageHistoryThreadIndexTable, combinedStateTable: self.peerThreadCombinedStateTable, tagsSummaryTable: self.messageHistoryTagsSummaryTable)
         
         self.chatListIndexTable.commitWithTransaction(
@@ -6321,6 +6330,14 @@ public class Postbox {
     public func tghubSetCachedDataObserver(_ observer: TGHubCachedDataObserver) {
         self.impl.with { impl in
             impl.tghubCachedDataObserver = observer
+        }
+    }
+
+    /// TGHub: tells `f` the chats whose messages, topics or read states a transaction has changed, while it commits
+    /// (TGHubTopicChanges.swift). `f` must not use the transaction. nil removes the observer.
+    public func tghubSetTopicChangeObserver(_ f: ((Set<PeerId>) -> Void)?) {
+        self.impl.with { impl in
+            impl.tghubTopicChangeObserver = f
         }
     }
 

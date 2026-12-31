@@ -815,6 +815,16 @@ func tghubTopicMarkOfAll(seen: Int32, newest: Int32, own: Int32?, read: Int32) -
     return newest
 }
 
+/// Whether what was seen up to `id` changes nothing. `mark`: the one there is. A group may have topics that were not known when
+/// their messages were seen: it is looked through once more after each change in it. `checked`: up to where it has been since
+/// the last one.
+func tghubIsSeenRecorded(id: Int32, mark: Int32?, mayHaveTopics: Bool, checked: Int32?) -> Bool {
+    guard let mark, mark >= id else {
+        return false
+    }
+    return !mayHaveTopics || (checked ?? 0) >= mark
+}
+
 /// The marks the unread topics of a chat get from its "All" seen up to `seen`, each a message of its topic: other devices know
 /// no mark of "All". Not more than `limit`.
 func tghubTopicMarksOfAll(transaction: Transaction, marks: TGHubReadMarks, peerId: PeerId, seen: Int32, limit: Int) -> [(key: TGHubReadMarkKey, id: Int32)] {
@@ -859,7 +869,7 @@ func tghubTopicMarksOfAll(transaction: Transaction, marks: TGHubReadMarks, peerI
     let isForum = transaction.getPeer(peerId)?.isForum ?? false
     var newest: [TGHubReadMarkKey: Int32] = [:]
     for id in transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: (max(0, groupReadId) + 1) ... seen, limit: 100, fromUpperBound: true) {
-        guard let message = transaction.getMessage(id), !message.flags.intersection(.IsIncomingMask).isEmpty else {
+        guard let message = transaction.tghubMessageOutline(id), message.isIncoming else {
             continue
         }
         // A message of no topic is one of "General".
@@ -920,7 +930,7 @@ private func tghubGroupMessages(transaction: Transaction, peerId: PeerId, marks:
     var seen: [Int64: Int32] = [:]
     var messages: [(id: Int32, isIncoming: Bool, seen: Int32)] = []
     for id in ids {
-        guard let message = transaction.getMessage(id) else {
+        guard let message = transaction.tghubMessageOutline(id) else {
             continue
         }
         let threadId = message.threadId ?? 1
@@ -932,7 +942,7 @@ private func tghubGroupMessages(transaction: Transaction, peerId: PeerId, marks:
             threadSeen = max(marks.marks[key] ?? 0, tghubReadEdge(transaction: transaction, key: key) ?? 0)
             seen[threadId] = threadSeen
         }
-        messages.append((id: id.id, isIncoming: !message.flags.intersection(.IsIncomingMask).isEmpty, seen: threadSeen))
+        messages.append((id: id.id, isIncoming: message.isIncoming, seen: threadSeen))
     }
     return (messages: messages, last: isAll ? range.upperBound : (ids.last?.id ?? edge), isAll: isAll)
 }
@@ -1416,7 +1426,7 @@ private func tghubHasUnknownTopic(transaction: Transaction, peerId: PeerId, afte
         return true
     }
     for id in transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: (readId + 1) ... (Int32.max - 1), limit: 100, fromUpperBound: true) {
-        guard let message = transaction.getMessage(id), !message.flags.intersection(.IsIncomingMask).isEmpty else {
+        guard let message = transaction.tghubMessageOutline(id), message.isIncoming else {
             continue
         }
         if !topics.contains(message.threadId ?? 1) {
@@ -2071,6 +2081,30 @@ private struct TGHubShownUnseenCopies: Equatable {
     let unseen: TGHubUnseenCopies
 }
 
+/// A transaction that is left out if nobody waits for its result any more when its turn comes. (The Postbox runs one whose
+/// signal has been disposed all the same.)
+private func tghubWantedTransaction<T>(_ postbox: Postbox, _ f: @escaping (Transaction) -> T) -> Signal<T, NoError> {
+    return Signal { subscriber in
+        let isUnwanted = Atomic<Bool>(value: false)
+        let disposable = postbox.transaction({ transaction -> T? in
+            if isUnwanted.with({ $0 }) {
+                return nil
+            }
+            return f(transaction)
+        }).start(next: { value in
+            if let value {
+                subscriber.putNext(value)
+            }
+        }, completed: {
+            subscriber.putCompletion()
+        })
+        return ActionDisposable {
+            let _ = isUnwanted.swap(true)
+            disposable.dispose()
+        }
+    }
+}
+
 /// The read marks of one account, what they hide, and the unseen copies of deleted messages
 /// (`TGHubGhostModeContext.readMarks`).
 public final class TGHubReadMarksContext {
@@ -2081,6 +2115,10 @@ public final class TGHubReadMarksContext {
     private let currentCopies = Atomic<TGHubUnseenCopies?>(value: nil)
     /// What was last passed on of the copies that have been on the screen.
     private let lastShownCopies = Atomic<TGHubShownUnseenCopies?>(value: nil)
+    /// Marks that wait for their transaction.
+    private let waitingMarks = Atomic<[TGHubReadMarkKey: Int32]>(value: [:])
+    /// Up to where "All" of a group was last looked through for its topics, while nothing in the group has changed since.
+    private let checkedGroups = Atomic<[PeerId: Int32]>(value: [:])
     private let recountNumber = Atomic<Int>(value: 0)
     private let recountPromise = ValuePromise<Int>(0)
     private let currentHiddenReadValue = Atomic<TGHubHiddenReadState>(value: .empty)
@@ -2091,6 +2129,16 @@ public final class TGHubReadMarksContext {
     init(postbox: Postbox, accountPeerId: PeerId) {
         self.postbox = postbox
         self.accountPeerId = accountPeerId
+
+        let checkedGroups = self.checkedGroups
+        postbox.tghubSetTopicChangeObserver { peerIds in
+            if checkedGroups.with({ $0.isEmpty }) {
+                return
+            }
+            let _ = checkedGroups.modify { value in
+                return value.filter { !peerIds.contains($0.key) }
+            }
+        }
 
         let currentMarks = self.currentMarks
         let currentCopies = self.currentCopies
@@ -2185,7 +2233,8 @@ public final class TGHubReadMarksContext {
                 tghubChatListGroups(postbox: postbox, peerIds: Set(peerIds).union(threadPeerIds))
             )
             |> mapToSignal { _, _, _, _ -> Signal<TGHubHiddenReadState, NoError> in
-                return postbox.transaction { transaction -> TGHubHiddenReadState in
+                // Only the last of several changes is counted.
+                return tghubWantedTransaction(postbox) { transaction -> TGHubHiddenReadState in
                     var copies: [TGHubReadMarkKey: [TGHubUnseenCopy]] = [:]
                     if !input.copies.isEmpty {
                         copies = tghubCountedCopies(transaction: transaction, copies: input.copies.copies, marks: input.stored)
@@ -2420,7 +2469,13 @@ public final class TGHubReadMarksContext {
         }
     }
 
-    /// Marks the message at `index` (and what is above it) as seen: an automatic read of it was held back.
+    private func isRecorded(_ key: TGHubReadMarkKey, id: Int32, current: Int32?) -> Bool {
+        let mayHaveTopics = key.threadId == nil && key.peerId.namespace == Namespaces.Peer.CloudChannel
+        return tghubIsSeenRecorded(id: id, mark: current, mayHaveTopics: mayHaveTopics, checked: self.checkedGroups.with { $0[key.peerId] })
+    }
+
+    /// Marks the message at `index` (and what is above it) as seen: an automatic read of it was held back. The history tells
+    /// so only of a newer message than any it has told of since it was opened.
     func record(index: MessageIndex, threadId: Int64?) {
         if index.id.namespace == Namespaces.Message.TGHubDeleted {
             let _ = self.postbox.transaction({ transaction -> Void in
@@ -2431,27 +2486,54 @@ public final class TGHubReadMarksContext {
         guard let mark = self.mark(index: index, threadId: threadId) else {
             return
         }
-        // A group may have topics that were not known when their messages were seen.
-        let mayHaveTopics = mark.key.threadId == nil && mark.key.peerId.namespace == Namespaces.Peer.CloudChannel
-        if !mayHaveTopics, let current = self.currentMarks.with({ $0?.marks[mark.key] }), current >= mark.id {
+        if self.isRecorded(mark.key, id: mark.id, current: self.currentMarks.with({ $0?.marks[mark.key] })) {
+            return
+        }
+        // While the Postbox is busy with others, a scroll may tell of many: the newest is enough.
+        var isWaiting = false
+        let _ = self.waitingMarks.modify { value in
+            var value = value
+            isWaiting = value[mark.key] != nil
+            value[mark.key] = max(value[mark.key] ?? mark.id, mark.id)
+            return value
+        }
+        if isWaiting {
             return
         }
         let _ = self.postbox.transaction({ transaction -> Void in
-            self.record(transaction: transaction, key: mark.key, id: mark.id)
+            var waiting: Int32?
+            let _ = self.waitingMarks.modify { value in
+                var value = value
+                waiting = value.removeValue(forKey: mark.key)
+                return value
+            }
+            guard let id = waiting, !self.isRecorded(mark.key, id: id, current: tghubStoredReadMarks(transaction: transaction).marks[mark.key]) else {
+                return
+            }
+            self.record(transaction: transaction, key: mark.key, id: id)
         }).start()
     }
 
     /// With the topics whose messages were seen in "All" of a group, or of a channel's direct messages: each gets the mark of
     /// its own newest message up to there. (Those of a bot have the mark of "All" itself: `tghubMarksWithTopics`.)
     private func record(transaction: Transaction, key: TGHubReadMarkKey, id: Int32) {
+        let marks = tghubStoredReadMarks(transaction: transaction)
+        let current = marks.marks[key] ?? 0
         var raised: [(key: TGHubReadMarkKey, id: Int32)] = []
         if key.threadId == nil, let peer = transaction.getPeer(key.peerId), tghubReadsByTopic(transaction: transaction, peer: peer) {
-            let marks = tghubStoredReadMarks(transaction: transaction)
-            raised = tghubTopicMarksOfAll(transaction: transaction, marks: marks, peerId: key.peerId, seen: max(id, marks.marks[key] ?? 0), limit: 100)
+            raised = tghubTopicMarksOfAll(transaction: transaction, marks: marks, peerId: key.peerId, seen: max(id, current), limit: 100)
         }
         // They may be many: the marks of other chats do not go for them.
         tghubRecordReadMarks(transaction: transaction, raised.sorted(by: { $0.id < $1.id }), keepsOthers: true)
         tghubRecordReadMarks(transaction: transaction, [(key: key, id: id)])
+        if key.threadId == nil && key.peerId.namespace == Namespaces.Peer.CloudChannel {
+            // A change in this very transaction takes it out again when it commits.
+            let _ = self.checkedGroups.modify { value in
+                var value = value
+                value[key.peerId] = max(id, current)
+                return value
+            }
+        }
     }
 
     /// `record(index:threadId:)` inside a running transaction.

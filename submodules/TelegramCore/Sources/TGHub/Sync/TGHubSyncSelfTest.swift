@@ -642,6 +642,9 @@ private final class TGHubSyncSelfTest {
         self.check("other marks stay", marks.mark(peerId: bot, threadId: nil) == 20 && marks.mark(peerId: other, threadId: 9) == 5 && marks.keys.count == 4)
 
         // "All" seen up to 20: a topic gets the mark of its own newest message up to there, if that is news.
+        self.check("seen is recorded", tghubIsSeenRecorded(id: 5, mark: 9, mayHaveTopics: false, checked: nil) && tghubIsSeenRecorded(id: 9, mark: 9, mayHaveTopics: true, checked: 9))
+        self.check("seen is news", !tghubIsSeenRecorded(id: 5, mark: nil, mayHaveTopics: false, checked: 9) && !tghubIsSeenRecorded(id: 10, mark: 9, mayHaveTopics: false, checked: nil))
+        self.check("seen before its topic was known", !tghubIsSeenRecorded(id: 5, mark: 9, mayHaveTopics: true, checked: nil) && !tghubIsSeenRecorded(id: 9, mark: 12, mayHaveTopics: true, checked: 9))
         self.check("topic mark of all", tghubTopicMarkOfAll(seen: 20, newest: 18, own: nil, read: 10) == 18 && tghubTopicMarkOfAll(seen: 20, newest: 20, own: 18, read: 10) == 20)
         self.check("no topic mark of all", tghubTopicMarkOfAll(seen: 20, newest: 18, own: 18, read: 10) == nil && tghubTopicMarkOfAll(seen: 20, newest: 18, own: 19, read: 10) == nil && tghubTopicMarkOfAll(seen: 20, newest: 10, own: nil, read: 10) == nil && tghubTopicMarkOfAll(seen: 20, newest: 21, own: nil, read: 10) == nil)
 

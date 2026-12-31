@@ -35,6 +35,7 @@ private final class TGHubSyncSelfTest {
         self.checkTranslation()
         self.checkGhostMode()
         self.checkOwnEdits()
+        self.checkShownCopies()
         self.checkSeenMarks()
         self.checkShownFirst()
         self.checkHiddenBadges()
@@ -819,6 +820,36 @@ private final class TGHubSyncSelfTest {
         // As the server has stored what was sent, and a change that it does not call an edit.
         self.check("own message sent", !tghubIsOwnEdit(previousText: "a", previousAttributes: [], text: "a", attributes: []))
         self.check("own message changed quietly", !tghubIsOwnEdit(previousText: "a", previousAttributes: [], text: "b", attributes: [EditedMessageAttribute(date: 5, isHidden: true)]))
+
+        // One that keeps the text and media, of anybody.
+        self.check("late edit of the formatting", tghubMayBeEdit(previous: { [] }, attributes: edited(5)) && tghubMayBeEdit(previous: { edited(5) }, attributes: edited(9)))
+        self.check("edit already known", !tghubMayBeEdit(previous: { edited(9) }, attributes: edited(9)) && !tghubMayBeEdit(previous: { edited(9) }, attributes: edited(5)))
+        self.check("no edit of the formatting", !tghubMayBeEdit(previous: { [] }, attributes: []) && !tghubMayBeEdit(previous: { [] }, attributes: [EditedMessageAttribute(date: 5, isHidden: true)]))
+    }
+
+    /// A kept copy whose photo or video is not here, as the chat shows it.
+    private func checkShownCopies() {
+        let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1))
+        let copy: (MessageId.Namespace, String, [MessageAttribute], [Media]) -> Message = { namespace, text, attributes, media in
+            return Message(stableId: 1, stableVersion: 0, id: MessageId(peerId: peerId, namespace: namespace, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 1, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: text, attributes: attributes, media: media, peers: SimpleDictionary(), associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
+        }
+        let facts = TGHubDeletedMessageAttribute(deletedAt: 5, originalNamespace: Namespaces.Message.Cloud)
+        let bold = TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: 1 ..< 3, type: .Bold)])
+        let absent = TelegramMediaExpiredContent(data: .image)
+        let deleted = Namespaces.Message.TGHubDeleted
+        let stored = copy(deleted, "text", [facts, bold], [absent])
+        let shown = stored.tghubShownCopy(languageCode: "en")
+        // The note's sign takes two units.
+        let note = TGHubStrings(languageCode: "en").absentMedia(.removed)
+        let length = note.utf16.count + 1
+        self.check("shown copy", shown.text == note + "\ntext" && shown.media.isEmpty && shown.tghubDeleted != nil && shown.id == stored.id)
+        self.check("shown copy, the formatting", shown.textEntitiesAttribute?.entities == [MessageTextEntity(range: 0 ..< length - 1, type: .Italic), MessageTextEntity(range: length + 1 ..< length + 3, type: .Bold)])
+        self.check("shown copy, as it is stored", shown.tghubStoredCopy === stored && stored.tghubStoredCopy === stored)
+        self.check("shown copy without a text", copy(deleted, "", [facts], [absent]).tghubShownCopy(languageCode: "en").text == note)
+        let whole = copy(deleted, "text", [facts], [])
+        let live = copy(Namespaces.Message.Cloud, "text", [], [absent])
+        self.check("shown as it is", whole.tghubShownCopy(languageCode: "en") === whole && live.tghubShownCopy(languageCode: "en") === live)
+        self.check("absent media", stored.tghubAbsentMedia == .removed && copy(deleted, "", [TGHubDeletedMessageAttribute(deletedAt: 5, originalNamespace: Namespaces.Message.Cloud, mediaInfo: Data([1]))], [absent]).tghubAbsentMedia == .notHere && live.tghubAbsentMedia == nil)
     }
 
     /// A read mark of another device against the one here.

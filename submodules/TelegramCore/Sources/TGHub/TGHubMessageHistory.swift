@@ -466,6 +466,18 @@ public extension Message {
     }
 }
 
+/// Whether an overwrite that keeps the text and media may be an edit, of the formatting alone: shown as edited, later than
+/// the stored message (`previous`). However long ago it was made: the device may learn of it days later.
+func tghubMayBeEdit(previous: () -> [MessageAttribute], attributes: [MessageAttribute]) -> Bool {
+    func edited(_ attributes: [MessageAttribute]) -> EditedMessageAttribute? {
+        return attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute
+    }
+    guard let attribute = edited(attributes), !attribute.isHidden else {
+        return false
+    }
+    return attribute.date > (edited(previous())?.date ?? 0)
+}
+
 /// Whether an overwrite of a message of mine whose text, formatting or media differ is an edit: the server says so by the
 /// date of the edit. Without one it is the message as the server has stored it (links it has marked, a file with its new
 /// id). An edit made here is written with its answer and once more with the updates: the second time nothing differs.
@@ -757,15 +769,7 @@ public final class TGHubMessageHistoryContext {
         })
         // Local: my own secret chat messages (`tghubIsSentSecretChatMessage`); the rest of that namespace is left alone.
         postbox.tghubSetMessageChangeObserver(namespaces: Set([Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming, Namespaces.Message.Local]), mayBeEdit: { previous, attributes in
-            // Shown as edited, later than the stored message: may be an edit of the formatting alone, which keeps the text
-            // and media. However long ago it was made: the device may learn of it days later.
-            func edited(_ attributes: [MessageAttribute]) -> EditedMessageAttribute? {
-                return attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute
-            }
-            guard let attribute = edited(attributes), !attribute.isHidden else {
-                return false
-            }
-            return attribute.date > (edited(previous())?.date ?? 0)
+            return tghubMayBeEdit(previous: previous, attributes: attributes)
         }, prepare: { [weak self] change in
             return self?.prepare(change) ?? change
         }, { [weak self] transaction, changes in

@@ -376,6 +376,10 @@ private final class TGHubSyncSelfTest {
         self.check("topic", tghubSyncTopic(threadId: 12, isForum: true) == 12)
         self.check("topic General", tghubSyncTopic(threadId: 1, isForum: true) == nil)
         self.check("topic no forum", tghubSyncTopic(threadId: 12, isForum: false) == nil && tghubSyncTopic(threadId: nil, isForum: true) == nil)
+        let group = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(1))
+        let bot = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1))
+        self.check("topic of a copy in a group", tghubSyncThreadId(topic: 12, peerId: group, isForum: true) == 12 && tghubSyncThreadId(topic: nil, peerId: group, isForum: true) == 1 && tghubSyncThreadId(topic: 12, peerId: group, isForum: false) == nil)
+        self.check("topic of a copy with a bot", tghubSyncThreadId(topic: 12, peerId: bot, isForum: true) == 12 && tghubSyncThreadId(topic: nil, peerId: bot, isForum: true) == nil)
 
         self.check("version date", tghubVersionDate([], timestamp: 5) == 5)
         self.check("version date edited", tghubVersionDate([EditedMessageAttribute(date: 7, isHidden: false)], timestamp: 5) == 7)

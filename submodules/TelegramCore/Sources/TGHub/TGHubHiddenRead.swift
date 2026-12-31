@@ -933,7 +933,11 @@ private func tghubGroupMessages(transaction: Transaction, peerId: PeerId, marks:
         guard let message = transaction.tghubMessageOutline(id) else {
             continue
         }
-        let threadId = message.threadId ?? 1
+        // A message of no topic is one of "General"; with a bot it has only what was seen in "All" (`edge`).
+        guard let threadId = message.threadId ?? (peerId.namespace == Namespaces.Peer.CloudChannel ? 1 : nil) else {
+            messages.append((id: id.id, isIncoming: message.isIncoming, seen: 0))
+            continue
+        }
         let threadSeen: Int32
         if let value = seen[threadId] {
             threadSeen = value
@@ -2340,8 +2344,8 @@ public final class TGHubReadMarksContext {
                 if copy.peerId != peerId {
                     continue
                 }
-                // A message of no topic is one of "General".
-                if let threadId, (copy.threadId ?? 1) != threadId {
+                // A message of no topic is one of "General"; a bot has none.
+                if let threadId, (copy.threadId ?? (peerId.namespace == Namespaces.Peer.CloudChannel ? 1 : 0)) != threadId {
                     continue
                 }
                 if shown.contains(copy) {

@@ -493,6 +493,14 @@ func tghubSyncTopic(threadId: Int64?, isForum: Bool) -> UInt32? {
     return UInt32(exactly: threadId)
 }
 
+/// The topic a copy of another device is stored with. Outside all topics it is in "General" of a group; a bot has none.
+func tghubSyncThreadId(topic: UInt32?, peerId: PeerId, isForum: Bool) -> Int64? {
+    guard isForum else {
+        return nil
+    }
+    return topic.map { Int64($0) } ?? (peerId.namespace == Namespaces.Peer.CloudChannel ? 1 : nil)
+}
+
 /// The record of a kept copy (`message` is the copy itself). Nil for a chat that is not shared.
 func tghubSyncCopyRecord(_ message: Message, accountPeerId: PeerId, isForum: Bool, now: Int32) -> TGHubSyncCopy? {
     guard let facts = message.tghubDeleted, let key = tghubSyncMessageKey(id: message.tghubOriginalId, timestamp: message.timestamp, accountPeerId: accountPeerId) else {
@@ -715,7 +723,7 @@ func tghubSyncStoreMessage(_ copy: TGHubSyncCopy, copyId: MessageId, isForum: Bo
         customStableId: nil,
         globallyUniqueId: nil,
         groupingKey: content.group.map { Int64(bitPattern: $0) },
-        threadId: isForum ? Int64(content.topic ?? 1) : nil,
+        threadId: tghubSyncThreadId(topic: content.topic, peerId: peerId, isForum: isForum),
         timestamp: tghubSyncLocalTimestamp(copy.key.date),
         flags: flags,
         tags: [],

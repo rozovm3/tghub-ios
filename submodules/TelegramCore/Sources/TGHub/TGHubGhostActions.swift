@@ -169,20 +169,10 @@ func tghubAfterReaction(account: Account, messageIds: [MessageId]) {
     ghostMode.sendOfflineAfterAction(delay: 2.0)
 }
 
-/// After messages were stored for sending: "Go offline automatically" once the first of them is delivered.
-func tghubAfterSend(account: Account, peerId: PeerId) {
-    guard let ghostMode = account.tghubGhostMode else {
-        return
-    }
-    ghostMode.releaseActions()
-    guard ghostMode.current.sendOfflineAfterOnline else {
-        return
-    }
-    let _ = (account.pendingMessageManager.deliveredMessageEvents(peerId: peerId)
-    |> take(1)
-    |> timeout(120.0, queue: Queue.concurrentDefaultQueue(), alternate: .complete())).start(next: { _ in
-        ghostMode.sendOfflineAfterAction(delay: 0.5)
-    })
+/// After messages were stored for sending. "Go offline automatically" follows their delivery
+/// (`observeDeliveredMessages`).
+func tghubAfterSend(account: Account) {
+    account.tghubGhostMode?.releaseActions()
 }
 
 /// The server has answered that a scheduled message, sent by the user with "Send Now", is sent; with the account it is
@@ -190,6 +180,33 @@ func tghubAfterSend(account: Account, peerId: PeerId) {
 let tghubScheduledMessagesSentPipe = ValuePipe<PeerId>()
 
 extension TGHubGhostModeContext {
+    /// "Go offline automatically" after each message the server has taken: of several sent one after another, after a long
+    /// upload, and those left from the last run of the app. A chat is watched from the first time it has something to
+    /// send, before that is sent; watching costs nothing and lasts as long as the account.
+    func observeDeliveredMessages(_ pendingMessageManager: PendingMessageManager) {
+        let watchedPeerIds = Atomic<Set<PeerId>>(value: Set())
+        let disposable = DisposableSet()
+        self.deliveredMessagesDisposable = disposable
+        disposable.add(pendingMessageManager.pendingMessageCount.start(next: { [weak self, weak pendingMessageManager, weak disposable] counts in
+            guard let pendingMessageManager, let disposable else {
+                return
+            }
+            for (peerId, count) in counts where count > 0 {
+                var isNew = false
+                let _ = watchedPeerIds.modify { value in
+                    var value = value
+                    isNew = value.insert(peerId).inserted
+                    return value
+                }
+                if isNew {
+                    disposable.add(pendingMessageManager.deliveredMessageEvents(peerId: peerId).start(next: { _ in
+                        self?.sendOfflineAfterAction(delay: 0.5)
+                    }))
+                }
+            }
+        }))
+    }
+
     /// A paid reaction waits five seconds, in which the user may take it back, and is a request of its own: "Read on
     /// interaction" and "Go offline automatically" follow it once it is sent, not the tap. Upstream marks a sent one by
     /// putting `UpdateMessageReactionsAction` in place of its pending action; one taken back or refused has no such mark.

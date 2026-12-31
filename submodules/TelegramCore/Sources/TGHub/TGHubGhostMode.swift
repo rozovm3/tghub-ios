@@ -199,6 +199,7 @@ public final class TGHubGhostModeContext {
     private var disposable: Disposable?
     private var scheduledMessagesDisposable: Disposable?
     var paidReactionsDisposable: Disposable?
+    var deliveredMessagesDisposable: Disposable?
 
     let network: Network
     let accountPeerId: PeerId
@@ -241,6 +242,7 @@ public final class TGHubGhostModeContext {
         self.disposable?.dispose()
         self.scheduledMessagesDisposable?.dispose()
         self.paidReactionsDisposable?.dispose()
+        self.deliveredMessagesDisposable?.dispose()
         self.offlineTimer?.invalidate()
     }
 

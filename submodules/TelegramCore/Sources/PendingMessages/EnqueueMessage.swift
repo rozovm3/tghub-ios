@@ -824,7 +824,7 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
                 let _ = _internal_sendEphemeralOutgoingMessage(account: account, messageId: messageId).startStandalone()
             }
             if resultIds.count > ephemeralMessageIds.count {
-                tghubAfterSend(account: account, peerId: peerId)
+                tghubAfterSend(account: account)
             }
             return resultIds
         }
@@ -862,9 +862,8 @@ public func enqueueWelcomeMessages(account: Account, peerId: PeerId, messages: [
 }
 
 public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<Void, NoError> {
-    return account.postbox.transaction { transaction -> [PeerId] in
+    return account.postbox.transaction { transaction -> Void in
         var removeMessageIds: [MessageId] = []
-        var tghubResentPeerIds: [PeerId] = []
         for (peerId, ids) in messagesIdsGroupedByPeerId(messageIds) {
             var tghubResentMessages: [Message] = []
             var sendPaidMessageStars: StarsAmount?
@@ -922,17 +921,11 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
                 // TGHub Ghost Mode: a message sent again is sent as the first time.
                 resentMessages = tghubTransformOutgoingMessages(transaction: transaction, account: account, peerId: peerId, messages: resentMessages, isResent: true)
                 tghubReadAfterResend(transaction: transaction, account: account, peerId: peerId, messages: tghubResentMessages)
-                tghubResentPeerIds.append(peerId)
+                tghubAfterSend(account: account)
             }
             let _ = enqueueMessages(transaction: transaction, account: account, peerId: peerId, messages: resentMessages)
         }
         _internal_deleteMessages(transaction: transaction, mediaBox: account.postbox.mediaBox, ids: removeMessageIds, deleteMedia: false)
-        return tghubResentPeerIds
-    }
-    |> map { peerIds -> Void in
-        for peerId in peerIds {
-            tghubAfterSend(account: account, peerId: peerId)
-        }
     }
 }
 

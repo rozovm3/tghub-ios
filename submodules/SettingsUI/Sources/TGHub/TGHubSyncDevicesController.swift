@@ -168,7 +168,7 @@ func tghubSyncDevicesController(context: AccountContext, sync: TGHubSyncContext)
                         revoke(device, nil)
                     }))
                 } else {
-                    present(tghubSyncAlert(context: context, text: strings.syncUndoNotKnown))
+                    present(tghubSyncAlert(context: context, text: strings.syncUndoNotKnownDisconnected))
                 }
             case .failed:
                 present(tghubSyncAlert(context: context, text: strings.syncRevokeFailed))

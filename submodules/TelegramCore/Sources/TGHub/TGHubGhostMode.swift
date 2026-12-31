@@ -209,6 +209,8 @@ public final class TGHubGhostModeContext {
     public let chatExceptions: TGHubChatExceptionsContext
     /// "Go offline automatically"'s pending request (TGHubGhostActions.swift); main queue only.
     var offlineTimer: SwiftSignalKit.Timer?
+    /// When it fires, by the system's uptime.
+    var offlineTime: Double = 0.0
 
     // Ghost Mode was turned off from another device: "online" and "typing" stay held until the user does something
     // (Sync/TGHubSyncGhost.swift).

@@ -71,8 +71,9 @@ func tghubTransformOutgoingMessages(transaction: Transaction, account: Account, 
                 }
             }
             if let scheduleTime {
-                // Already scheduled: left as the user made it. Only one sent again after its time has passed gets a new
-                // time: with the old one the server would send it at once, and that makes the account online.
+                // Already scheduled: left as the user made it, also one that repeats, which keeps its hour. Only one sent again
+                // whose time passes before its files are uploaded gets a new time: with the old one the server would send it
+                // the moment it comes, and that makes the account online.
                 if let index = attributes.firstIndex(where: { $0 is OutgoingScheduleInfoMessageAttribute }), let current = attributes[index] as? OutgoingScheduleInfoMessageAttribute {
                     if !isResent || current.scheduleTime >= scheduleTime || current.repeatPeriod != nil {
                         return attributes
@@ -142,8 +143,8 @@ private func tghubPlaceThreadId(transaction: Transaction, peerId: PeerId, thread
     return nil
 }
 
-/// "Read on interaction" for messages sent again: every place they go to, as the first sending does. `messages` are the
-/// stored failed ones.
+/// "Read on interaction" for messages sent again: every place they go to. `messages` are the stored failed ones: nothing in
+/// them tells a comment written in its thread from one written in the group, so either reads the thread, as a reaction does.
 func tghubReadAfterResend(transaction: Transaction, account: Account, peerId: PeerId, messages: [Message]) {
     for threadId in Set(messages.map { tghubPlaceThreadId(transaction: transaction, peerId: peerId, threadId: $0.threadId) }) {
         tghubReadAfterAction(transaction: transaction, account: account, peerId: peerId, threadId: threadId)
@@ -245,6 +246,12 @@ extension TGHubGhostModeContext {
             guard settings.sendOfflineAfterOnline, settings.dontSendOnline else {
                 return
             }
+            // One that waits longer, for a reaction to reach the server first, is not brought forward.
+            let time = ProcessInfo.processInfo.systemUptime + delay
+            if self.offlineTimer != nil && self.offlineTime >= time {
+                return
+            }
+            self.offlineTime = time
             self.offlineTimer?.invalidate()
             let timer = SwiftSignalKit.Timer(timeout: delay, repeat: false, completion: { [weak self] in
                 guard let self else {

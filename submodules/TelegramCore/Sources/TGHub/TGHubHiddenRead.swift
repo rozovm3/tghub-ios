@@ -1782,8 +1782,12 @@ func tghubHoldsReads(transaction: Transaction, peerId: PeerId) -> Bool {
 
 /// The same for many chats: the settings are looked up only once.
 func tghubHoldsReads(transaction: Transaction) -> (PeerId) -> Bool {
-    let dontReadMessages = transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account)?.get(TGHubGhostModeSettings.self)?.dontReadMessages ?? false
-    let exceptions = tghubChatExceptions(transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account))
+    return tghubHoldsReads(ghost: transaction.getPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.getPreferencesEntry(key: TGHubChatExceptionsKeys.account))
+}
+
+func tghubHoldsReads(ghost: PreferencesEntry?, exceptions: PreferencesEntry?) -> (PeerId) -> Bool {
+    let dontReadMessages = ghost?.get(TGHubGhostModeSettings.self)?.dontReadMessages ?? false
+    let exceptions = tghubChatExceptions(exceptions)
     return { peerId in
         return exceptions.holdsReads(peerId: peerId, dontReadMessages: dontReadMessages)
     }

@@ -34,6 +34,24 @@ public extension Account {
 }
 
 public extension TelegramEngine.Messages {
+    /// "Mark as read" of Siri, which iOS may also ask for by itself once it has read messages aloud: held back where automatic
+    /// reads are, and then false, as nothing was read. No mark of our own either: this runs in an extension, and the app, which
+    /// keeps the marks in memory, would not see it and would write over it.
+    func tghubReadFromSiri(messageId: EngineMessage.Id) -> Signal<Bool, NoError> {
+        let account = self.account
+        return account.postbox.transaction { transaction -> Bool in
+            // The extension may have been started before the settings were changed in the app.
+            let holdsReads = tghubHoldsReads(ghost: transaction.tghubStoredPreferencesEntry(key: TGHubGhostModeKeys.account), exceptions: transaction.tghubStoredPreferencesEntry(key: TGHubChatExceptionsKeys.account))
+            return holdsReads(messageId.peerId)
+        }
+        |> mapToSignal { isHeld -> Signal<Bool, NoError> in
+            if isHeld {
+                return .single(false)
+            }
+            return _internal_applyMaxReadMessageIdInteractively(postbox: account.postbox, stateManager: account.stateManager, messageId: messageId)
+        }
+    }
+
     /// The read that goes with a reply from a notification: held back where automatic reads are. With "Read on interaction"
     /// the reply reads the chat up to its newest message here; the one replied to may not have come yet, so it is read as well,
     /// but not in a chat with topics, where this read would reach the other topics.

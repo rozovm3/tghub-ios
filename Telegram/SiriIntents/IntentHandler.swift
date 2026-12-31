@@ -812,7 +812,8 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
             switch attribute {
             case .read:
                 applied = combineLatest(maxMessageIdsToApply.values.map { messageId in
-                    return engine.messages.applyMaxReadMessageIdInteractively(messageId: messageId)
+                    // TGHub: not where Ghost Mode holds reads back.
+                    return engine.messages.tghubReadFromSiri(messageId: messageId)
                 })
                 |> map { results -> Bool in
                     return results.contains(true)

@@ -1173,6 +1173,12 @@ public final class Transaction {
         assert(!self.disposed)
         return self.postbox?.getPreferencesEntry(key: key)
     }
+
+    /// TGHub: as the database has it now (TGHubStoredPreferences.swift), without changes of this transaction.
+    public func tghubStoredPreferencesEntry(key: ValueBoxKey) -> PreferencesEntry? {
+        assert(!self.disposed)
+        return self.postbox?.preferencesTable.tghubStoredEntry(key: key)
+    }
     
     public func setPreferencesEntry(key: ValueBoxKey, value: PreferencesEntry?) {
         assert(!self.disposed)

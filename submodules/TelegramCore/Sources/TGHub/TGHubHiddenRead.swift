@@ -2164,10 +2164,11 @@ public final class TGHubReadMarksContext {
     }
 
     /// "Mark as read" of a chat or topic (`setToValue` false), or the switch of its unread mark (nil). `telegram`: Telegram's own,
-    /// with what it is to do.
-    func setUnreadMark(transaction: Transaction, peerId: PeerId, threadId: Int64?, setToValue: Bool?, _ telegram: (Bool?) -> Void) {
+    /// with what it is to do. `forEveryone`: it was offered as "Mark as read for everyone", so Telegram is told, also where only
+    /// unseen copies show.
+    func setUnreadMark(transaction: Transaction, peerId: PeerId, threadId: Int64?, setToValue: Bool?, forEveryone: Bool = false, _ telegram: (Bool?) -> Void) {
         let hasUncountedUnread = setToValue != true && self.hasUncountedUnread(transaction: transaction, peerId: peerId, threadId: threadId)
-        if setToValue != true && !hasUncountedUnread && self.markCopiesRead(transaction: transaction, peerId: peerId, threadId: threadId) {
+        if setToValue != true && !hasUncountedUnread && self.markCopiesRead(transaction: transaction, peerId: peerId, threadId: threadId, forEveryone: forEveryone) {
             return
         }
         telegram(tghubUnreadMarkValue(setToValue, hasUncountedUnread: hasUncountedUnread))
@@ -2232,8 +2233,8 @@ public final class TGHubReadMarksContext {
 
     /// `setUnreadMark` where only copies are unread: whether that was all of it, so that Telegram is told nothing. (Its own toggle
     /// would mark a chat without unread messages as unread.)
-    private func markCopiesRead(transaction: Transaction, peerId: PeerId, threadId: Int64?) -> Bool {
-        let isUnreadOnlyByCopies = self.currentHiddenRead.isUnreadOnlyByCopies(peerId: peerId, threadId: threadId)
+    private func markCopiesRead(transaction: Transaction, peerId: PeerId, threadId: Int64?, forEveryone: Bool) -> Bool {
+        let isUnreadOnlyByCopies = !forEveryone && self.currentHiddenRead.isUnreadOnlyByCopies(peerId: peerId, threadId: threadId)
         guard tghubMarkCopiesSeen(transaction: transaction, peerId: peerId, threadId: threadId) else {
             return false
         }

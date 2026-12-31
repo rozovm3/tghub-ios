@@ -1336,11 +1336,11 @@ public extension TelegramEngine {
             }
         }
         
-        public func togglePeersUnreadMarkInteractively(peerIds: [EnginePeer.Id], setToValue: Bool?) -> Signal<Never, NoError> {
+        public func togglePeersUnreadMarkInteractively(peerIds: [EnginePeer.Id], setToValue: Bool?, tghubForEveryone: Bool = false) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 for peerId in peerIds {
                     // TGHub: "Mark as read" of what only we have as unread.
-                    self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: nil, setToValue: setToValue, { setToValue in
+                    self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: nil, setToValue: setToValue, forEveryone: tghubForEveryone, { setToValue in
                         _internal_togglePeerUnreadMarkInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, setToValue: setToValue)
                     })
                 }
@@ -1348,18 +1348,18 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
-        public func togglePeerUnreadMarkInteractively(peerId: EnginePeer.Id, threadId: Int64, setToValue: Bool?) -> Signal<Never, NoError> {
+        public func togglePeerUnreadMarkInteractively(peerId: EnginePeer.Id, threadId: Int64, setToValue: Bool?, tghubForEveryone: Bool = false) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
-                self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: threadId, setToValue: setToValue, { setToValue in
+                self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: threadId, setToValue: setToValue, forEveryone: tghubForEveryone, { setToValue in
                     _internal_toggleForumThreadUnreadMarkInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId, setToValue: setToValue)
                 })
             }
             |> ignoreValues
         }
         
-        public func markForumThreadAsRead(peerId: EnginePeer.Id, threadId: Int64) -> Signal<Never, NoError> {
+        public func markForumThreadAsRead(peerId: EnginePeer.Id, threadId: Int64, tghubForEveryone: Bool = false) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
-                self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: threadId, setToValue: false, { _ in
+                self.account.tghubGhostMode.readMarks.setUnreadMark(transaction: transaction, peerId: peerId, threadId: threadId, setToValue: false, forEveryone: tghubForEveryone, { _ in
                     _internal_markForumThreadAsReadInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId)
                 })
             }

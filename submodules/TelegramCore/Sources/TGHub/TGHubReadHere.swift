@@ -230,6 +230,16 @@ public extension Account {
         return self.tghubGhostMode.readMarks.currentHiddenRead.unreadCount(peerId: peerId, threadId: threadId, count: data.incomingUnreadCount) > 0
     }
 
+    /// Whether "Mark as Read" of a chat or topic, where it is offered, is called "Mark as read for everyone": its reads are held
+    /// back, and Telegram has it as unread (`isUnread`), or it has unread messages that Telegram's count lacks. Not where only
+    /// unseen copies of deleted messages are left: nobody is told of those.
+    func tghubReadsForEveryone(peerId: PeerId, threadId: Int64?, isUnread: Bool) -> Bool {
+        guard peerId != self.peerId, self.tghubGhostMode.hidesAutomaticRead(peerId: peerId) else {
+            return false
+        }
+        return isUnread || !self.tghubGhostMode.readMarks.currentHiddenRead.isUnreadOnlyByCopies(peerId: peerId, threadId: threadId)
+    }
+
     /// What "Read only for me" of these chats would mark, as of now. To be asked for when it is offered, and passed on at the tap.
     func tghubReadHereTargets(peerIds: [PeerId]) -> Signal<[TGHubReadHereTarget], NoError> {
         return self.tghubReadHereTargets(peerIds.map { (peerId: $0, threadId: nil) })

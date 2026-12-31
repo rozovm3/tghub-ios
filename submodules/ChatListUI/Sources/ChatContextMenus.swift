@@ -380,9 +380,10 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                         
                         if !isCommunity {
                             if isUnread {
-                                items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_MarkAsRead, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+                                let tghubForEveryone = context.account.tghubReadsForEveryone(peerId: peerId, threadId: nil, isUnread: readCounters.isUnread)
+                                items.append(.action(ContextMenuActionItem(text: tghubMarkAsReadTitle(strings: strings, forEveryone: tghubForEveryone), icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
                                     // TGHub: what the item says, whatever has come or been read since.
-                                    let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: false).startStandalone()
+                                    let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: false, tghubForEveryone: tghubForEveryone).startStandalone()
                                     f(.default)
                                 })))
                                 if !tghubReadHereTargets.isEmpty, context.account.tghubCanReadHere(peerId: peerId, readCounters: readCounters) {
@@ -711,8 +712,9 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
         }
         
         if isUnread {
-            items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_MarkAsRead, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
-                let _ = context.engine.messages.markForumThreadAsRead(peerId: peerId, threadId: threadId).startStandalone()
+            let tghubForEveryone = context.account.tghubReadsForEveryone(peerId: peerId, threadId: threadId, isUnread: threadData.incomingUnreadCount != 0)
+            items.append(.action(ContextMenuActionItem(text: tghubMarkAsReadTitle(strings: strings, forEveryone: tghubForEveryone), icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+                let _ = context.engine.messages.markForumThreadAsRead(peerId: peerId, threadId: threadId, tghubForEveryone: tghubForEveryone).startStandalone()
                 f(.default)
             })))
             if !tghubReadHereTargets.isEmpty, context.account.tghubCanReadHere(peerId: peerId, threadId: threadId, data: threadData) {
@@ -1098,8 +1100,9 @@ public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: Engi
             }))
         case .markAsRead, .markAsUnread:
             let markAsUnread = action == .markAsUnread
-            return .action(ContextMenuActionItem(text: markAsUnread ? strings.ChatList_Context_MarkAsUnread : strings.ChatList_Context_MarkAsRead, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: markAsUnread ? "Chat/Context Menu/MarkAsUnread" : "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
-                let _ = context.engine.messages.togglePeerUnreadMarkInteractively(peerId: parentPeerId, threadId: threadId, setToValue: markAsUnread).startStandalone()
+            let tghubForEveryone = !markAsUnread && context.account.tghubReadsForEveryone(peerId: parentPeerId, threadId: threadId, isUnread: tghubThreadData.flatMap { $0.incomingUnreadCount != 0 || $0.isMarkedUnread } ?? false)
+            return .action(ContextMenuActionItem(text: markAsUnread ? strings.ChatList_Context_MarkAsUnread : tghubMarkAsReadTitle(strings: strings, forEveryone: tghubForEveryone), icon: { theme in generateTintedImage(image: UIImage(bundleImageName: markAsUnread ? "Chat/Context Menu/MarkAsUnread" : "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+                let _ = context.engine.messages.togglePeerUnreadMarkInteractively(peerId: parentPeerId, threadId: threadId, setToValue: markAsUnread, tghubForEveryone: tghubForEveryone).startStandalone()
                 f(.default)
             }))
         case .delete:
@@ -1116,6 +1119,11 @@ public func chatListSubChatMenuItems(context: AccountContext, parentPeerId: Engi
         }), at: index + 1)
     }
     return items
+}
+
+/// TGHub: "Mark as Read", or its name where it is one of two (`tghubReadsForEveryone`).
+private func tghubMarkAsReadTitle(strings: PresentationStrings, forEveryone: Bool) -> String {
+    return forEveryone ? TGHubStrings(languageCode: strings.baseLanguageCode).readForEveryone : strings.ChatList_Context_MarkAsRead
 }
 
 /// TGHub: "Read only for me", beside "Mark as Read" while reads are held back.

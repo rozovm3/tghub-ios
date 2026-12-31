@@ -652,10 +652,10 @@ public func tghubFolderHasHiddenUnread(context: AccountContext, filterId: Int32?
 }
 
 /// TGHub: what "Read All only for me" would mark now, of every chat that `chatListMarkAllChatsRead` goes through; `filterId`: of
-/// a folder.
-public func tghubReadAllHereTargets(context: AccountContext, groupId: EngineChatList.Group, filterId: Int32?) -> Signal<[TGHubReadHereTarget], NoError> {
+/// a folder. `onlyFirst`: whether there is any, no more than one of them.
+public func tghubReadAllHereTargets(context: AccountContext, groupId: EngineChatList.Group, filterId: Int32?, onlyFirst: Bool = false) -> Signal<[TGHubReadHereTarget], NoError> {
     guard let filterId else {
-        return context.account.tghubReadAllHereTargets(items: [(groupId: groupId, filterPredicate: nil)])
+        return context.account.tghubReadAllHereTargets(items: [(groupId: groupId, filterPredicate: nil)], onlyFirst: onlyFirst)
     }
     return context.engine.peers.currentChatListFilters()
     |> take(1)
@@ -668,7 +668,7 @@ public func tghubReadAllHereTargets(context: AccountContext, groupId: EngineChat
         for additionalGroupId in filterPredicate.includeAdditionalPeerGroupIds {
             items.append((groupId: EngineChatList.Group(additionalGroupId), filterPredicate: filterPredicate))
         }
-        return context.account.tghubReadAllHereTargets(items: items)
+        return context.account.tghubReadAllHereTargets(items: items, onlyFirst: onlyFirst)
     }
 }
 

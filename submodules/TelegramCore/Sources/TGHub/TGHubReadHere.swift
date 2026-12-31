@@ -81,8 +81,8 @@ extension TGHubReadMarksContext {
     }
 
     /// All chats of these lists "Read only for me" is offered for, not only those whose rows are loaded, the one with the
-    /// newest message first.
-    fileprivate func readAllHereTargets(transaction: Transaction, lists: [(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?)]) -> [TGHubReadHereTarget] {
+    /// newest message first. `onlyFirst`: none but the first that is found.
+    fileprivate func readAllHereTargets(transaction: Transaction, lists: [(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?)], onlyFirst: Bool) -> [TGHubReadHereTarget] {
         // No chat's reads are held back.
         if tghubCurrentHeldReadMarks(transaction: transaction) == nil {
             return []
@@ -97,6 +97,9 @@ extension TGHubReadMarksContext {
                 }
                 guard let peer = transaction.getPeer(peerId), self.showsUnread(transaction: transaction, peer: peer, hiddenRead: hiddenRead), tghubIsListed(transaction: transaction, peer: peer, groupId: groupId, filterPredicate: filterPredicate), let index = transaction.getPeerChatListIndex(peerId)?.1 else {
                     continue
+                }
+                if onlyFirst {
+                    return self.readHereTargets(transaction: transaction, [(peerId: peerId, threadId: nil)])
                 }
                 found[peerId] = index.messageIndex
             }
@@ -258,10 +261,11 @@ public extension Account {
     }
 
     /// The same of whole lists: "Read All only for me" (`markAllChatsAsReadInteractively`). Empty when there is nothing to offer.
-    func tghubReadAllHereTargets(items: [(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?)]) -> Signal<[TGHubReadHereTarget], NoError> {
+    /// `onlyFirst`: to know whether there is.
+    func tghubReadAllHereTargets(items: [(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?)], onlyFirst: Bool = false) -> Signal<[TGHubReadHereTarget], NoError> {
         let readMarks: TGHubReadMarksContext = self.tghubGhostMode.readMarks
         return self.postbox.transaction { transaction -> [TGHubReadHereTarget] in
-            return readMarks.readAllHereTargets(transaction: transaction, lists: items.map { (groupId: $0.groupId._asGroup(), filterPredicate: $0.filterPredicate) })
+            return readMarks.readAllHereTargets(transaction: transaction, lists: items.map { (groupId: $0.groupId._asGroup(), filterPredicate: $0.filterPredicate) }, onlyFirst: onlyFirst)
         }
     }
 

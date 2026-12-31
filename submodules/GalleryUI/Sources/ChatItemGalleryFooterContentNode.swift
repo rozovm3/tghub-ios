@@ -1821,7 +1821,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                         }
                     })))
                 }
-                if !ask && items.count == 1 {
+                // TGHub: kept copies are asked about: they are nowhere else.
+                if !ask && items.count == 1 && !tghubLiveMessageIds(messages.map { $0.id }).isEmpty {
                     let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: messages.map { $0.id }, type: .forEveryone).start()
                     strongSelf.controllerInteraction?.dismissController()
                 } else if !items.isEmpty {

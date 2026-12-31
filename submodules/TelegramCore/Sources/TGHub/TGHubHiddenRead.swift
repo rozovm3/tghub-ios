@@ -899,8 +899,8 @@ func tghubSeenId(_ messages: [(id: Int32, isIncoming: Bool, seen: Int32)], edge:
 
 /// The messages of a group with topics after what was seen of it in "All" (`edge`), oldest first, each with what was seen or
 /// read of its topic. `last`: the last one looked at. `isAll`: there are no more. Nil when there may be others that are not
-/// stored.
-private func tghubGroupMessages(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, edge: Int32, known: Int32) -> (messages: [(id: Int32, isIncoming: Bool, seen: Int32)], last: Int32, isAll: Bool)? {
+/// stored, and with `onlyAll` also when there are too many to look at.
+private func tghubGroupMessages(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, edge: Int32, known: Int32, onlyAll: Bool = false) -> (messages: [(id: Int32, isIncoming: Bool, seen: Int32)], last: Int32, isAll: Bool)? {
     guard let topId = transaction.getTopPeerMessageId(peerId: peerId, namespace: Namespaces.Message.Cloud)?.id else {
         return tghubIsSeenWithoutMessages(mark: edge, known: known) ? (messages: [], last: edge, isAll: true) : nil
     }
@@ -914,6 +914,9 @@ private func tghubGroupMessages(transaction: Transaction, peerId: PeerId, marks:
     let limit = 300
     let ids = transaction.messageIdsInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, range: range, limit: limit)
     let isAll = ids.count < limit
+    if onlyAll && !isAll {
+        return nil
+    }
     var seen: [Int64: Int32] = [:]
     var messages: [(id: Int32, isIncoming: Bool, seen: Int32)] = []
     for id in ids {
@@ -938,10 +941,39 @@ private func tghubGroupMessages(transaction: Transaction, peerId: PeerId, marks:
 /// what was seen or read of their topics. Nil when that cannot be told (`tghubVisibleUnreadCount`).
 private func tghubGroupVisibleUnreadCount(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, readId: Int32, known: Int32) -> Int32? {
     let edge = max(0, readId, marks.mark(peerId: peerId, threadId: nil) ?? 0)
-    guard let found = tghubGroupMessages(transaction: transaction, peerId: peerId, marks: marks, edge: edge, known: known), found.isAll else {
+    guard let found = tghubGroupMessages(transaction: transaction, peerId: peerId, marks: marks, edge: edge, known: known, onlyAll: true) else {
         return nil
     }
     return tghubUnseenCount(found.messages)
+}
+
+/// Telegram's read position in a chat that is not secret, and the newest message it has told of.
+private func tghubCloudReadState(_ state: CombinedPeerReadState?) -> (readId: Int32, known: Int32) {
+    for (namespace, value) in state?.states ?? [] {
+        if namespace == Namespaces.Message.Cloud, case let .idBased(maxIncomingReadId, _, maxKnownId, _, _) = value {
+            return (readId: maxIncomingReadId, known: maxKnownId)
+        }
+    }
+    return (readId: 0, known: 0)
+}
+
+/// `tghubHasVisibleUnread` for "All" of a chat that is read by topic.
+private func tghubGroupHasVisibleUnread(transaction: Transaction, peerId: PeerId, marks: TGHubReadMarks, before copy: TGHubUnseenCopy) -> Bool {
+    guard let state = transaction.getCombinedPeerReadState(peerId), state.count > 0 else {
+        return false
+    }
+    let cloud = tghubCloudReadState(state)
+    let edge = max(0, cloud.readId, marks.mark(peerId: peerId, threadId: nil) ?? 0)
+    if edge >= copy.position - 1 {
+        return false
+    }
+    guard let found = tghubGroupMessages(transaction: transaction, peerId: peerId, marks: marks, edge: edge, known: cloud.known) else {
+        return true
+    }
+    if !found.isAll && found.last < copy.position {
+        return true
+    }
+    return found.messages.contains(where: { $0.isIncoming && $0.id > $0.seen && $0.id < copy.position })
 }
 
 /// Up to where "All" of a chat that is read by topic was seen, there or in its topics, here or on another device: Sync passes
@@ -951,16 +983,9 @@ private func tghubGroupMark(transaction: Transaction, peerId: PeerId, marks: TGH
     guard let peer = transaction.getPeer(peerId), tghubReadsByTopic(transaction: transaction, peer: peer), marks.keys.contains(where: { $0.peerId == peerId && $0.threadId != nil }) else {
         return mark
     }
-    var readId: Int32 = 0
-    var known: Int32 = 0
-    for (namespace, value) in transaction.getCombinedPeerReadState(peerId)?.states ?? [] {
-        if namespace == Namespaces.Message.Cloud, case let .idBased(maxIncomingReadId, _, maxKnownId, _, _) = value {
-            readId = maxIncomingReadId
-            known = maxKnownId
-        }
-    }
-    let edge = max(0, readId, mark ?? 0)
-    guard let found = tghubGroupMessages(transaction: transaction, peerId: peerId, marks: marks, edge: edge, known: known) else {
+    let cloud = tghubCloudReadState(transaction.getCombinedPeerReadState(peerId))
+    let edge = max(0, cloud.readId, mark ?? 0)
+    guard let found = tghubGroupMessages(transaction: transaction, peerId: peerId, marks: marks, edge: edge, known: cloud.known) else {
         return mark
     }
     let seen = tghubSeenId(found.messages, edge: edge, last: found.last)
@@ -1600,13 +1625,7 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
                 if tghubAreTopicsSeen(topics, isComplete: isComplete, count: stateCount) && !hasUnmarkedUnread() && !tghubHasUnknownTopic(transaction: transaction, peerId: peerId, after: readId, topics: Set(index.map { $0.threadId })) {
                     hiddenCount = stateCount
                 } else {
-                    var known: Int32 = 0
-                    for (namespace, value) in state?.states ?? [] {
-                        if namespace == Namespaces.Message.Cloud, case let .idBased(_, _, maxKnownId, _, _) = value {
-                            known = maxKnownId
-                        }
-                    }
-                    if let visible = tghubGroupVisibleUnreadCount(transaction: transaction, peerId: peerId, marks: marks, readId: readId, known: known) {
+                    if let visible = tghubGroupVisibleUnreadCount(transaction: transaction, peerId: peerId, marks: marks, readId: readId, known: tghubCloudReadState(state).known) {
                         hiddenCount = stateCount - min(stateCount, visible)
                     }
                 }
@@ -1685,7 +1704,12 @@ private func tghubComputeHiddenRead(transaction: Transaction, marks: TGHubReadMa
         let mentions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .mention, isHidden: isHidden)
         let reactions = tghubCounterHiddenCount(transaction: transaction, peerId: peerId, threadId: nil, kind: .reaction, isHidden: isHidden)
         var hiddenMessageCount: Int32 = 0
-        if let mark = marks.mark(peerId: peerId, threadId: nil) {
+        let messageState = transaction.getCombinedPeerReadState(peerId)
+        let cloud = tghubCloudReadState(messageState)
+        if let messageCount = messageState?.count, messageCount > 0, tghubReadsByTopic(transaction: transaction, peer: peer), let visible = tghubGroupVisibleUnreadCount(transaction: transaction, peerId: peerId, marks: marks, readId: cloud.readId, known: cloud.known) {
+            // As "All" opens: by the marks of the topics too.
+            hiddenMessageCount = messageCount - min(messageCount, visible)
+        } else if let mark = marks.mark(peerId: peerId, threadId: nil) {
             hiddenMessageCount = tghubHiddenReadCount(transaction: transaction, peer: peer, mark: mark)?.hiddenCount ?? 0
         }
         if hiddenTopicCount == 0 && addedTopicCount == 0 && hiddenMessageCount == 0 && mentions.hidden == 0 && reactions.hidden == 0 && copyCount == 0 {
@@ -2450,12 +2474,26 @@ public final class TGHubReadMarksContext {
             return nil
         }
         let key = TGHubReadMarkKey(peerId: peerId, threadId: threadId)
-        guard let copies = tghubCountedCopies(transaction: transaction, copies: stored, marks: tghubStoredReadMarks(transaction: transaction))[key], let first = copies.first else {
+        let counted = tghubCountedCopies(transaction: transaction, copies: stored, marks: tghubStoredReadMarks(transaction: transaction))
+        let isGroupByTopic = threadId == nil && (transaction.getPeer(peerId).flatMap { tghubReadsByTopic(transaction: transaction, peer: $0) } ?? false)
+        var copies: [TGHubUnseenCopy] = counted[key] ?? []
+        if isGroupByTopic {
+            // "All" of a group has the copies of all its topics.
+            copies = Array(counted.values.joined()).sorted(by: { $0.index < $1.index })
+        }
+        guard let first = copies.first else {
             return nil
         }
-        let mark = tghubCurrentHeldReadMarks(transaction: transaction).flatMap { tghubMarksWithTopics(transaction: transaction, marks: $0, peerId: peerId).marks[key] }
-        if tghubHasVisibleUnread(transaction: transaction, key: key, mark: mark, before: first) {
-            return nil
+        let held = tghubCurrentHeldReadMarks(transaction: transaction)
+        if isGroupByTopic {
+            if tghubGroupHasVisibleUnread(transaction: transaction, peerId: peerId, marks: held ?? TGHubReadMarks(), before: first) {
+                return nil
+            }
+        } else {
+            let mark = held.flatMap { tghubMarksWithTopics(transaction: transaction, marks: $0, peerId: peerId).marks[key] }
+            if tghubHasVisibleUnread(transaction: transaction, key: key, mark: mark, before: first) {
+                return nil
+            }
         }
         let previous = transaction.tghubMessageBefore(first.index, threadId: threadId, namespaces: [Namespaces.Message.Cloud, Namespaces.Message.Local, Namespaces.Message.SecretIncoming, Namespaces.Message.TGHubDeleted])
         let readIndex = first.index.peerLocalPredecessor()

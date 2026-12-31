@@ -611,6 +611,9 @@ private final class TGHubSyncSelfTest {
         self.check("one topic with messages that are not counted", !tghubAreTopicsSeen([seen, uncounted], isComplete: true, count: 5) && !tghubAreTopicsSeen([seen, afterGap], isComplete: true, count: 5))
         self.check("no unread topic", !tghubAreTopicsSeen([], isComplete: true, count: 6))
         self.check("topics that are not known", !tghubAreTopicsSeen([seen, otherSeen], isComplete: false, count: 7) && tghubAreTopicsSeen([seen, otherSeen], isComplete: false, count: 6))
+        // An application older than its data leaves them alone, one that is as new or newer opens them.
+        self.check("newer data", tghubIsNewerData(userVersion: 26, supported: 25, tghubVersion: 1, tghubSupported: 1) && tghubIsNewerData(userVersion: 25, supported: 25, tghubVersion: 2, tghubSupported: 1))
+        self.check("known data", !tghubIsNewerData(userVersion: 25, supported: 25, tghubVersion: 1, tghubSupported: 1) && !tghubIsNewerData(userVersion: 24, supported: 25, tghubVersion: nil, tghubSupported: 1) && !tghubIsNewerData(userVersion: nil, supported: 25, tghubVersion: nil, tghubSupported: 1))
         // Shown as one chat, what is left are the messages after what was seen of their topics, without my own.
         self.check("messages of a group left", tghubUnseenCount([(id: 21, isIncoming: true, seen: 30), (id: 22, isIncoming: true, seen: 0), (id: 23, isIncoming: false, seen: 0), (id: 31, isIncoming: true, seen: 30)]) == 2 && tghubUnseenCount([(id: 30, isIncoming: true, seen: 30)]) == 0)
         let partlySeenGroup = TGHubHiddenReadPeer(mark: 30, maxIncomingReadId: 10, serverCount: 6, hiddenCount: 4, groupId: nil, summaryTags: tags, isRemovedFromTotalUnreadCount: false)

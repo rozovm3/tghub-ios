@@ -9,6 +9,8 @@ private enum MetadataKey: Int32 {
     /// Set once the old unseen-tag summaries became counter keys (`convertLegacyMessageCountersIfNeeded`).
     case MessageCountersConverted = 7
     case MediaEncryptionKey = 8
+    /// TGHub: `tghubDataVersion` (TGHubDataVersion.swift).
+    case TGHubDataVersion = 0x5447_0001
 }
 
 final class MetadataTable: Table {
@@ -68,6 +70,23 @@ final class MetadataTable: Table {
         self.valueBox.set(self.table, key: self.key(.UserVersion), value: buffer)
     }
     
+    func tghubDataVersion() -> Int32? {
+        if let value = self.valueBox.get(self.table, key: self.key(.TGHubDataVersion)), value.length == 4 {
+            var version: Int32 = 0
+            value.read(&version, offset: 0, length: 4)
+            return version
+        }
+        return nil
+    }
+
+    func setTGHubDataVersion(_ version: Int32) {
+        sharedBuffer.reset()
+        let buffer = sharedBuffer
+        var varVersion: Int32 = version
+        buffer.write(&varVersion, offset: 0, length: 4)
+        self.valueBox.set(self.table, key: self.key(.TGHubDataVersion), value: buffer)
+    }
+
     func state() -> PostboxCoding? {
         if let cachedState = self.cachedState {
             return cachedState

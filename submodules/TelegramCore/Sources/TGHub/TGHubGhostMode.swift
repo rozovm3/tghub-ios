@@ -378,6 +378,10 @@ public struct TGHubStrings {
     public var appIconDefault: String { return self.pick("Основная", "Default") }
     public var appIconStreaks: String { return self.pick("Острые полосы", "Speed lines") }
 
+    // The data of the accounts are newer than the application (Postbox's TGHubDataVersion.swift).
+    public var newerDataTitle: String { return self.pick("Нужна более новая версия TGHub", "A newer version of TGHub is needed") }
+    public var newerDataText: String { return self.pick("Данные на этом устройстве записаны более новой версией, эта их не открывает и ничего в них не меняет. Установите новую версию поверх этой: сообщения и настройки останутся. Не удаляйте приложение, вместе с ним удалятся и данные.", "The data on this device were written by a newer version. This one doesn't open them and changes nothing in them. Install the newer version over this one: your messages and settings will stay. Don't delete the app, its data would be deleted with it.") }
+
     // The history of deleted and edited messages (TGHubMessageHistory.swift).
     public var messageHistory: String { return self.pick("Сохранение сообщений", "Message saving") }
     public var saveDeleted: String { return self.pick("Сохранять удалённые сообщения", "Save deleted messages") }

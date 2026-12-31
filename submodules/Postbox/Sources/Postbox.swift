@@ -2065,6 +2065,11 @@ public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration, 
 
                 postboxLog("openPostbox, current userVersion: \(String(describing: userVersion ?? nil))")
                 
+                if tghubRefusesNewerData(metadataTable, supported: currentUserVersion) {
+                    subscriber.putNext(.error)
+                    return
+                }
+
                 if let userVersion = userVersion {
                     if userVersion != currentUserVersion {
                         if isTemporary {
@@ -2127,6 +2132,9 @@ public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration, 
                     }
                 } else {
                     metadataTable.setUserVersion(currentUserVersion)
+                }
+                if isMainProcess && !isReadOnly && !isTemporary && !useCopy && metadataTable.tghubDataVersion() != tghubDataVersion {
+                    metadataTable.setTGHubDataVersion(tghubDataVersion)
                 }
                 
                 let endTime = CFAbsoluteTimeGetCurrent()

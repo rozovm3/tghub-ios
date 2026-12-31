@@ -1121,6 +1121,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 return (self.mainWindow?.viewController as? TelegramRootController)?.chatListController?.lockViewFrame
             })
             
+            // TGHub: an account whose data a newer version has written is not opened. No button: nothing can be done here.
+            let _ = (tghubNewerDataFound
+            |> filter { $0 }
+            |> take(1)
+            |> deliverOnMainQueue).start(next: { [weak self] _ in
+                let strings = TGHubStrings(languageCode: initialPresentationDataAndSettings.presentationData.strings.baseLanguageCode)
+                self?.mainWindow?.presentNative(UIAlertController(title: strings.newerDataTitle, message: strings.newerDataText, preferredStyle: .alert))
+            })
+
             var setPresentationCall: ((PresentationCall?) -> Void)?
             let sharedContext = SharedAccountContextImpl(mainWindow: self.mainWindow, sharedContainerPath: legacyBasePath, basePath: rootPath, encryptionParameters: encryptionParameters, accountManager: accountManager, appLockContext: appLockContext, notificationController: nil, applicationBindings: applicationBindings, initialPresentationDataAndSettings: initialPresentationDataAndSettings, networkArguments: networkArguments, hasInAppPurchases: buildConfig.isAppStoreBuild && buildConfig.apiId == 1, rootPath: rootPath, legacyBasePath: legacyBasePath, apsNotificationToken: self.notificationTokenPromise.get() |> map(Optional.init), voipNotificationToken: self.voipTokenPromise.get() |> map(Optional.init), firebaseSecretStream: self.firebaseSecretStream.get(), setNotificationCall: { call in
                 setPresentationCall?(call)

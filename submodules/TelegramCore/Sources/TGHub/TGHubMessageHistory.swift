@@ -1178,7 +1178,9 @@ public final class TGHubMessageHistoryContext {
         var unused: [StoreMessage] = []
         for (id, copy) in repeated {
             // Another device of mine has saved it first, without its file or with a smaller one, and this one has the file.
-            if let current = transaction.getMessage(id), let facts = current.tghubDeleted, facts.isForeign || current.media.contains(where: { $0.id?.namespace == Namespaces.Media.TGHubSync }), let media = copy.media.first(where: { !tghubLocalResources($0).isEmpty }), self.fillCopy(id, with: media, transaction: transaction) {
+            // Or it is kept by me now, and the copy of before has a placeholder: the message may go for everyone with its file.
+            let isKeptByMe = copy.attributes.contains(where: { ($0 as? TGHubDeletedMessageAttribute)?.keptByMe == true })
+            if let current = transaction.getMessage(id), let facts = current.tghubDeleted, facts.isForeign || current.media.contains(where: { $0.id?.namespace == Namespaces.Media.TGHubSync || (isKeptByMe && $0 is TelegramMediaExpiredContent) }), let media = copy.media.first(where: { !tghubLocalResources($0).isEmpty }), self.fillCopy(id, with: media, transaction: transaction) {
             } else {
                 unused.append(copy)
             }

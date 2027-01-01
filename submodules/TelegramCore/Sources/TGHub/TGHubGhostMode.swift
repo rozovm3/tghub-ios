@@ -424,9 +424,9 @@ public struct TGHubStrings {
     public var deleteForEveryoneKeepForMe: String { return self.pick("Удалить у всех, оставить у себя", "Delete for everyone, keep for me") }
     public func notKept(_ count: Int) -> String {
         if count == 1 {
-            return self.pick("Копию сохранить не удалось, поэтому сообщение не удалено.", "A copy could not be saved, so the message was not deleted.")
+            return self.pick("Одно сообщение не удалось сохранить, поэтому у всех оно не удалено.", "One message could not be kept, so it was not deleted for everyone.")
         }
-        return self.pick("Копии сохранить не удалось, поэтому часть сообщений не удалена: \(count).", "Copies could not be saved, so some messages were not deleted: \(count).")
+        return self.pick("Не удалось сохранить сообщений: \(count). У всех они не удалены.", "\(count) messages could not be kept, so they were not deleted for everyone.")
     }
     public var storage: String { return self.pick("Хранение", "Storage") }
     public var retentionForever: String { return self.pick("Всегда", "Forever") }

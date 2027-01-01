@@ -1179,7 +1179,7 @@ public final class TGHubMessageHistoryContext {
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
-                if id.namespace == Namespaces.Message.Cloud || id.namespace == Namespaces.Message.SecretIncoming {
+                if id.namespace == Namespaces.Message.Cloud || id.namespace == Namespaces.Message.SecretIncoming || (id.namespace == Namespaces.Message.Local && id.peerId.namespace == Namespaces.Peer.SecretChat) {
                     copyIds[id] = tghubCopyId(id)
                 }
                 continue

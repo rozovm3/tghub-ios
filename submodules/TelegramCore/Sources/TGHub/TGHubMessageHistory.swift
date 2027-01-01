@@ -1198,7 +1198,7 @@ public final class TGHubMessageHistoryContext {
     /// "Delete for everyone, keep for me": copies of these messages, made before they are deleted, whoever wrote them;
     /// downloaded files are copied whatever the media settings say. Returns what may now be deleted for everyone and what
     /// has to stay (`tghubKeepingDeletion`).
-    func keepCopies(of ids: [MessageId], transaction: Transaction) -> (deleted: [MessageId], left: [MessageId]) {
+    private func keepCopies(of ids: [MessageId], transaction: Transaction) -> (deleted: [MessageId], left: [MessageId]) {
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
         let now = self.serverTime
         let opened = self.openedSelfDestructingMedia(transaction: transaction)
@@ -1206,7 +1206,6 @@ public final class TGHubMessageHistoryContext {
         var peerIds = Set<PeerId>()
         var serviceIds = Set<MessageId>()
         var copyIds: [MessageId: MessageId] = [:]
-        var cloudIds: [MessageId] = []
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
@@ -1238,20 +1237,26 @@ public final class TGHubMessageHistoryContext {
                 self.removeResources(keptMedia.flatMap(tghubLocalResources).map(\.id))
                 continue
             }
-            if cloudId != id {
-                cloudIds.append(cloudId)
-            }
             copyIds[id] = tghubCopyId(cloudId)
             copies.append(self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true)))
             peerIds.insert(id.peerId)
             let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
         }
         self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
-        let result = tghubKeepingDeletion(ids, isService: { serviceIds.contains($0) }, isSaved: { id in
+        return tghubKeepingDeletion(ids, isService: { serviceIds.contains($0) }, isSaved: { id in
             return copyIds[id].map { transaction.messageExists(id: $0) } ?? false
         })
-        let savedCloudIds = cloudIds.filter { !result.deleted.contains($0) && transaction.messageExists(id: tghubCopyId($0)) }
-        return (result.deleted + savedCloudIds, result.left)
+    }
+
+    /// Keeps copies of these messages and deletes them for everyone, in one transaction: if the app is closed meanwhile,
+    /// either both are done or neither, and no copy stands beside its message, here or, by Sync, on another device. Telegram
+    /// sends the deletion from its own queue, also after a restart. Returns how many messages had to stay.
+    func deleteKeepingCopies(of ids: [MessageId], stateManager: AccountStateManager, transaction: Transaction) -> Int {
+        let result = self.keepCopies(of: ids, transaction: transaction)
+        if !result.deleted.isEmpty {
+            deleteMessagesInteractively(transaction: transaction, stateManager: stateManager, postbox: self.postbox, messageIds: result.deleted, type: .forEveryone, removeIfPossiblyDelivered: true)
+        }
+        return result.left.count
     }
 
     /// Self-destructing media (view-once, timed or a secret chat's) not opened yet, in a chat whose deleted messages
@@ -1572,19 +1577,8 @@ public extension TelegramEngine.Messages {
     /// copy could be made of: the signal gives their number, for `tghubDeleteKeepingCopies` (UndoUI) to tell.
     func tghubDeleteMessagesKeepingCopies(messageIds: [EngineMessage.Id]) -> Signal<Int, NoError> {
         let account = self.account
-        return account.postbox.transaction { transaction -> (deleted: [MessageId], left: [MessageId]) in
-            return account.tghubMessageHistory.keepCopies(of: messageIds, transaction: transaction)
-        }
-        |> mapToSignal { result -> Signal<Int, NoError> in
-            let left: Signal<Int, NoError> = .single(result.left.count)
-            if result.deleted.isEmpty {
-                return left
-            }
-            return left
-            |> then(_internal_deleteMessagesInteractively(account: account, messageIds: result.deleted, type: .forEveryone)
-            |> mapToSignal { _ -> Signal<Int, NoError> in
-                return .complete()
-            })
+        return account.postbox.transaction { transaction -> Int in
+            return account.tghubMessageHistory.deleteKeepingCopies(of: messageIds, stateManager: account.stateManager, transaction: transaction)
         }
     }
 }

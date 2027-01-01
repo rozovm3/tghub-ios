@@ -1226,6 +1226,7 @@ public final class TGHubMessageHistoryContext {
         var peerIds = Set<PeerId>()
         var withoutCopy = Set<MessageId>()
         var copyIds: [MessageId: MessageId] = [:]
+        var made: [MessageId: StoreMessage] = [:]
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
@@ -1260,18 +1261,43 @@ public final class TGHubMessageHistoryContext {
                 continue
             }
             copyIds[id] = tghubCopyId(cloudId)
-            copies.append(self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true)))
+            let copy = self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
+            copies.append(copy)
+            made[id] = copy
             peerIds.insert(id.peerId)
             let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
         }
         self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
         return tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { id in
-            return copyIds[id].map { transaction.messageExists(id: $0) } ?? false
+            guard let copyId = copyIds[id] else {
+                return false
+            }
+            return made[id].map { self.storedCopy(copyId, holds: $0, transaction: transaction) } ?? transaction.messageExists(id: copyId)
+        })
+    }
+
+    /// Whether the copy stored under this id holds what `made` does. It may be one of before, which stays: with another text, as
+    /// the message was edited since, or without the file, as its media was erased or is no longer here.
+    private func storedCopy(_ id: MessageId, holds made: StoreMessage, transaction: Transaction) -> Bool {
+        guard let stored = transaction.getMessage(id), stored.text == made.text else {
+            return false
+        }
+        if made.media.allSatisfy({ tghubLocalResources($0).isEmpty }) {
+            return true
+        }
+        return stored.media.contains(where: { media in
+            if media.id?.namespace == Namespaces.Media.TGHubSync {
+                return true
+            }
+            guard let resource = (tghubMainResource(media) as? LocalFileMediaResource) ?? tghubLocalResources(media).first else {
+                return false
+            }
+            return self.postbox.mediaBox.completedResourceStoragePath(id: resource.id) != nil
         })
     }
 
     /// Keeps copies of these messages and deletes them for everyone, in one transaction: if the app is closed meanwhile,
-    /// either both are done or neither, and no copy stands beside its message, here or, by Sync, on another device. Telegram
+    /// the database has both or neither, and no copy stands beside its message, here or, by Sync, on another device. Telegram
     /// sends the deletion from its own queue, also after a restart. Returns how many messages had to stay.
     func deleteKeepingCopies(of ids: [MessageId], stateManager: AccountStateManager, transaction: Transaction) -> Int {
         let result = self.keepCopies(of: ids, transaction: transaction)
@@ -1595,7 +1621,7 @@ public final class TGHubMessageHistoryContext {
 
 public extension TelegramEngine.Messages {
     /// TGHub: "Delete for everyone, keep for me": the messages go for everyone, and copies of them stay here with the
-    /// deleted mark (TGHubMessageHistoryContext.keepCopies). Copies among them stay as they are, and so do the messages no
+    /// deleted mark (TGHubMessageHistoryContext.deleteKeepingCopies). Copies among them stay as they are, and so do the messages no
     /// copy could be made of: the signal gives their number, for `tghubDeleteKeepingCopies` (UndoUI) to tell.
     func tghubDeleteMessagesKeepingCopies(messageIds: [EngineMessage.Id]) -> Signal<Int, NoError> {
         let account = self.account

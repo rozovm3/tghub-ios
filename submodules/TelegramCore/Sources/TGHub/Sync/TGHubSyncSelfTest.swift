@@ -1061,9 +1061,9 @@ private final class TGHubSyncSelfTest {
         self.check("nothing goes without a copy", lost.deleted.isEmpty && lost.left == [sent, secret])
         let cloud = Namespaces.Message.Cloud
         let local = Namespaces.Message.Local
-        self.check("what is kept", tghubKeepingWay(namespace: cloud, isService: false, isSent: false) == .copy && tghubKeepingWay(namespace: local, isService: false, isSent: true) == .copy)
-        self.check("what goes without a copy", tghubKeepingWay(namespace: cloud, isService: true, isSent: false) == .withoutCopy && tghubKeepingWay(namespace: local, isService: false, isSent: false) == .withoutCopy)
-        self.check("what stays", tghubKeepingWay(namespace: Namespaces.Message.ScheduledCloud, isService: false, isSent: false) == .stays)
+        self.check("what is kept", tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isRich: false) == .copy && tghubKeepingWay(namespace: local, isService: false, isSent: true, isRich: false) == .copy)
+        self.check("what goes without a copy", tghubKeepingWay(namespace: cloud, isService: true, isSent: false, isRich: false) == .withoutCopy && tghubKeepingWay(namespace: local, isService: false, isSent: false, isRich: false) == .withoutCopy)
+        self.check("what stays", tghubKeepingWay(namespace: Namespaces.Message.ScheduledCloud, isService: false, isSent: false, isRich: false) == .stays && tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isRich: true) == .stays)
         self.check("a file was copied whole", tghubIsWholeCopy(5, of: 5) && !tghubIsWholeCopy(3, of: 5) && !tghubIsWholeCopy(nil, of: 5) && !tghubIsWholeCopy(nil, of: nil))
         self.check("a copy is complete enough", tghubIsCompleteEnough([]) && tghubIsCompleteEnough([.copied, .notHere]) && !tghubIsCompleteEnough([.copied, .failed]))
 

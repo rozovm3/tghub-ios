@@ -672,18 +672,20 @@ enum TGHubKeepingWay {
     /// It is kept and then deleted: the server or the other side of a secret chat has it.
     case copy
     /// It is just deleted: a service message, which is never kept, or one that nobody else has, as it failed to send or is
-    /// still being sent. Telegram's own deletion cancels the latter.
+    /// still being sent. Telegram's own deletion cancels the latter, also if the server has just taken it.
     case withoutCopy
+    /// It is not deleted: a copy would not hold it.
     case stays
 }
 
-/// `isSent`: a Local message that went out, in a secret chat or just now, while it waits for its Cloud id.
-func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bool) -> TGHubKeepingWay {
+/// `isSent`: a Local message that went out, in a secret chat or just now, while it waits for its Cloud id. `isRich`: its
+/// text and media are in a `RichTextMessageAttribute`, which a copy does not keep: it would be empty.
+func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bool, isRich: Bool) -> TGHubKeepingWay {
     switch namespace {
     case Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming:
-        return isService ? .withoutCopy : .copy
+        return isService ? .withoutCopy : (isRich ? .stays : .copy)
     case Namespaces.Message.Local:
-        return isSent && !isService ? .copy : .withoutCopy
+        return isSent && !isService ? (isRich ? .stays : .copy) : .withoutCopy
     default:
         return .stays
     }
@@ -692,7 +694,7 @@ func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bo
 private func tghubKeepingWay(_ message: Message) -> TGHubKeepingWay {
     // The attribute: DeferredCloudIds.swift.
     let isSent = tghubIsSentSecretChatMessage(message) || message.attributes.contains(where: { $0 is DeferredCloudIdMessageAttribute })
-    return tghubKeepingWay(namespace: message.id.namespace, isService: message.media.contains(where: { $0 is TelegramMediaAction }), isSent: isSent)
+    return tghubKeepingWay(namespace: message.id.namespace, isService: message.media.contains(where: { $0 is TelegramMediaAction }), isSent: isSent, isRich: message.attributes.contains(where: { $0 is RichTextMessageAttribute }))
 }
 
 /// Whether "Delete for everyone, keep for me" can keep this message.

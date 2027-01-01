@@ -1306,7 +1306,9 @@ public final class TGHubMessageHistoryContext {
         let size = self.keptFileSize(own)
         return before.media.contains(where: { media in
             if media.id?.namespace == Namespaces.Media.TGHubSync {
-                return true
+                // From another device: the same file, or a smaller one, which this one takes the place of.
+                let shownSize = tghubLocalResources(media).first?.size
+                return shownSize == nil || shownSize == size || self.smallerServerMedium(before.media, than: own) != nil
             }
             if media is TelegramMediaExpiredContent {
                 return !self.isMediaErased(ofCopy: before, transaction: transaction)
@@ -1315,12 +1317,12 @@ public final class TGHubMessageHistoryContext {
         })
     }
 
-    /// The size on the disk of the file a copy has for this medium; nil when it is not there.
+    /// The size of the file a copy has for this medium; nil when it is not there.
     private func keptFileSize(_ media: Media) -> Int64? {
         guard let resource = (tghubMainResource(media) as? LocalFileMediaResource) ?? tghubLocalResources(media).first else {
             return nil
         }
-        return self.postbox.mediaBox.completedResourceStoragePath(id: resource.id).flatMap { fileSize($0) }
+        return self.postbox.mediaBox.completedResourceStoragePath(id: resource.id).flatMap { MediaBoxContent.contentSize(path: $0) }
     }
 
     private func hasRoomForKeeping() -> Bool {
@@ -1639,10 +1641,17 @@ public final class TGHubMessageHistoryContext {
             return copy
         } else if let file = media as? TelegramMediaFile {
             // One sent as a file of a secret chat is in no set, and its file goes with the message.
-            if (file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji) && (!(file.resource is SecretFileMediaResource) || self.postbox.mediaBox.completedResourceStoragePath(id: file.resource.id) == nil) {
+            // Not here, it keeps its resource, with a preview of its own: the message's goes with the message.
+            let isSticker = file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji
+            if isSticker && !(file.resource is SecretFileMediaResource) {
                 return file
             }
-            guard let resource = self.copyResource(file.resource) else {
+            let resource: TelegramMediaResource
+            if isSticker && self.postbox.mediaBox.completedResourceStoragePath(id: file.resource.id) == nil {
+                resource = file.resource
+            } else if let copied = self.copyResource(file.resource) {
+                resource = copied
+            } else {
                 return tghubExpiredPlaceholder(file)
             }
             let videoCover = file.videoCover.flatMap(self.copyPhoto)

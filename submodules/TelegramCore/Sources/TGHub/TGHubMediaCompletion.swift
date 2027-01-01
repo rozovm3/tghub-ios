@@ -227,7 +227,7 @@ extension TGHubMessageHistoryContext {
         return shown.firstIndex(where: { $0 is TelegramMediaExpiredContent }) ?? self.smallerServerMedium(shown, than: media)
     }
 
-    /// Whether the user has erased the media of this kept copy, here or on another device.
+    /// Whether the media of this kept copy were erased from another device.
     func isMediaErased(ofCopy copy: Message, transaction: Transaction) -> Bool {
         guard let applier = self.rowsApplier(transaction: transaction), let key = tghubSyncMessageKey(id: copy.tghubOriginalId, timestamp: copy.timestamp, accountPeerId: self.accountPeerId) else {
             return false

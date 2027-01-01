@@ -640,7 +640,8 @@ func tghubKeepingDeletion(_ ids: [MessageId], needsNoCopy: (MessageId) -> Bool, 
 enum TGHubCopiedFile {
     /// Copied, or there is none to copy.
     case copied
-    /// Not downloaded: the copy has a placeholder, which a download may still fill.
+    /// Not downloaded: the copy has a placeholder, which a download may still fill. Or only Telegram's server has it: what paid
+    /// media and a poll show is not copied.
     case notHere
     /// On this device, but it could not be copied (a full disk).
     case failed
@@ -1566,6 +1567,12 @@ public final class TGHubMessageHistoryContext {
 
     /// What became of the file of `media` in `kept`, what `copyMedia` has just made of it.
     private func copiedFile(of media: Media, kept: Media?) -> TGHubCopiedFile {
+        if media is TelegramMediaPaidContent {
+            return .notHere
+        }
+        if let poll = media as? TelegramMediaPoll {
+            return poll.attachedMedia != nil || poll.options.contains(where: { $0.media != nil }) ? .notHere : .copied
+        }
         if !(kept is TelegramMediaExpiredContent) || media is TelegramMediaExpiredContent {
             return .copied
         }

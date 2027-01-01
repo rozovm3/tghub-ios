@@ -162,6 +162,8 @@ public struct ChatAvailableMessageActionOptions: OptionSet {
     public static let editScheduledTime = ChatAvailableMessageActionOptions(rawValue: 1 << 9)
     public static let externalShare = ChatAvailableMessageActionOptions(rawValue: 1 << 10)
     public static let sendGift = ChatAvailableMessageActionOptions(rawValue: 1 << 11)
+    /// TGHub: "Delete for everyone, keep for me": something among the messages can be kept. Far from Telegram's own.
+    public static let tghubKeepForMe = ChatAvailableMessageActionOptions(rawValue: 1 << 30)
 }
 
 public struct ChatAvailableMessageActions {

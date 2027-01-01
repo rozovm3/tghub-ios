@@ -959,7 +959,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                         })
                                     })))
                                     // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
-                                    if !tghubLiveMessageIds(messageIds).isEmpty {
+                                    if actions.options.contains(.tghubKeepForMe) {
                                         items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
                                             c?.dismiss(completion: {
                                                 if let strongSelf = self {
@@ -1093,7 +1093,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                                 })
                                             })))
                                             // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
-                                            if !tghubLiveMessageIds(messageIds).isEmpty {
+                                            if actions.options.contains(.tghubKeepForMe) {
                                                 items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: strongSelf.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
                                                     c?.dismiss(completion: {
                                                         if let strongSelf = self {

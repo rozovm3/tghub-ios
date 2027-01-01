@@ -217,7 +217,7 @@ final class ProfileSelection: ProfileActionHandler {
                     }
                 }))
                 // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
-                if case .deleteMessages(_, true)? = action, !tghubLiveMessageIds(messages.map(\.messageId)).isEmpty {
+                if case .deleteMessages(_, true)? = action, actions.options.contains(.tghubKeepForMe) {
                     alertActions.append(AlertScreen.Action(title: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: { [weak self] in
                         self?.router?.perform(.selectionDone)
                         tghubDeleteKeepingCopies(context: context, messageIds: messages.map(\.messageId))

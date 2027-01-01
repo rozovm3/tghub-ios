@@ -1689,7 +1689,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
                                             })
                                         })))
                                         // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
-                                        if !tghubLiveMessageIds(messageIds).isEmpty {
+                                        if actions.options.contains(.tghubKeepForMe) {
                                             items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
                                                 c?.dismiss(completion: {
                                                     tghubDeleteKeepingCopies(context: context, messageIds: messageIds)

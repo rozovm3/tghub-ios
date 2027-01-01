@@ -80,6 +80,8 @@ final class ProfileMessageActions: ProfileActionHandler {
         if let data = self.environment.data {
             isScreenCopyProtected = peerInfoIsCopyProtected(data: data, sharedMediaFromForumTopic: self.environment.controller?.sharedMediaFromForumTopic)
         }
+        // TGHub: read when Delete is tapped in this menu.
+        self.menuPresenter?.tghubKeepsForMe = actions.options.contains(.tghubKeepForMe)
         let rawMessage = message._asMessage()
         let deleteNaming: ProfileDeleteNaming?
         switch messagePeer {

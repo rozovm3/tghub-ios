@@ -109,6 +109,8 @@ final class ProfileRowExtractedContentSource: ContextExtractedContentSource {
 final class ProfileMenuPresenter {
     private let environment: ProfileActionEnvironment
     private let router: ProfileActionRouter
+    /// TGHub: whether the message whose menu is shown offers "Delete for everyone, keep for me".
+    var tghubKeepsForMe = false
 
     init(environment: ProfileActionEnvironment, router: ProfileActionRouter) {
         self.environment = environment
@@ -214,7 +216,7 @@ final class ProfileMenuPresenter {
                 }
                 // TGHub: "Delete for everyone, keep for me" after "Delete for everyone", as in the chat
                 // (ChatControllerAdminBanUsers.swift).
-                if case let .deleteMessages(messages, true)? = item.action, !tghubLiveMessageIds(messages.map(\.messageId)).isEmpty {
+                if case let .deleteMessages(messages, true)? = item.action, self.tghubKeepsForMe {
                     result.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { [weak self] c, _ in
                         c?.dismiss(completion: { [weak self] in
                             guard let self else {

@@ -1792,7 +1792,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                         }
                     })))
                     // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
-                    if !tghubLiveMessageIds(messages.map { $0.id }).isEmpty {
+                    if actions.options.contains(.tghubKeepForMe) {
                         items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: strongSelf.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
                         }, action: { _, f in

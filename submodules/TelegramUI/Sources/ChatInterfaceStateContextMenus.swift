@@ -2985,6 +2985,10 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
             if hadPersonalIncoming && optionsMap.values.contains(where: { $0.contains(.deleteGlobally) }) && !reducedOptions.contains(.deleteGlobally) {
                 reducedOptions.insert(.unsendPersonal)
             }
+            // TGHub: not for service messages and copies alone: there is nothing to keep.
+            if !reducedOptions.intersection([.deleteGlobally, .unsendPersonal]).isEmpty && messageIds.contains(where: { getMessage($0).map(tghubCanKeepCopy) ?? false }) {
+                reducedOptions.insert(.tghubKeepForMe)
+            }
             
             if !isPremium {
                 setTag = false

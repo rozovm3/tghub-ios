@@ -41,7 +41,7 @@ extension PeerInfoScreenNode {
                             }
                         }))
                         // TGHub: "Delete for everyone, keep for me", as in the chat (ChatControllerAdminBanUsers.swift).
-                        if !tghubLiveMessageIds(messageIds).isEmpty {
+                        if actions.options.contains(.tghubKeepForMe) {
                             items.append(AlertScreen.Action(title: TGHubStrings(languageCode: strongSelf.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: {
                                 if let strongSelf = self {
                                     strongSelf.performNavigationButtonAction?(.selectionDone, nil, nil)

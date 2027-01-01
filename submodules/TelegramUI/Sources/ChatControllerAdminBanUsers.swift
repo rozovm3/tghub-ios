@@ -605,7 +605,7 @@ extension ChatControllerImpl {
                 alertText = self.presentationData.strings.Chat_UnsendMyMessagesAlertTitle(personalPeerName ?? "").string
                 displayUnsendPersonalMessagesCheck = true
                 // TGHub: "Delete for everyone, keep for me" here too (TGHubMessageHistory.swift).
-                if !tghubLiveMessageIds(messageIds).isEmpty {
+                if options.contains(.tghubKeepForMe) {
                     alertActions.append(AlertScreen.Action(title: TGHubStrings(languageCode: self.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: { [weak self] in
                         guard let self else {
                             return
@@ -676,7 +676,7 @@ extension ChatControllerImpl {
                     }
                 }))
                 // TGHub: "Delete for everyone, keep for me" (TGHubMessageHistory.swift).
-                if !tghubLiveMessageIds(messageIds).isEmpty {
+                if options.contains(.tghubKeepForMe) {
                     let tghubKeepTitle = TGHubStrings(languageCode: self.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe
                     let tghubKeep: () -> Void = { [weak self] in
                         guard let self else {

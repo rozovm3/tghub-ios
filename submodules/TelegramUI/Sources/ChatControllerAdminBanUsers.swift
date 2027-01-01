@@ -611,7 +611,7 @@ extension ChatControllerImpl {
                             return
                         }
                         self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
-                        let _ = self.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                        tghubDeleteKeepingCopies(context: self.context, messageIds: Array(messageIds))
                     }))
                 }
             } else if options.contains(.deleteGlobally) {
@@ -683,7 +683,7 @@ extension ChatControllerImpl {
                             return
                         }
                         self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
-                        let _ = self.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                        tghubDeleteKeepingCopies(context: self.context, messageIds: Array(messageIds))
                     }
                     contextItems.append(.action(ContextMenuActionItem(text: tghubKeepTitle, textColor: .destructive, icon: { _ in nil }, action: { _, f in
                         f(.dismissWithoutContent)

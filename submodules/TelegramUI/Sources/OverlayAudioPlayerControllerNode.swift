@@ -1692,7 +1692,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
                                         if !tghubLiveMessageIds(messageIds).isEmpty {
                                             items.append(.action(ContextMenuActionItem(text: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, textColor: .destructive, icon: { _ in nil }, action: { c, _ in
                                                 c?.dismiss(completion: {
-                                                    let _ = context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: messageIds).startStandalone()
+                                                    tghubDeleteKeepingCopies(context: context, messageIds: messageIds)
                                                 })
                                             })))
                                         }

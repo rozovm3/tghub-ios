@@ -1053,6 +1053,12 @@ private final class TGHubSyncSelfTest {
         self.check("the id of a copy", tghubCloudId(ofCopy: tghubCopyId(sent)) == 77)
         self.check("the id of a secret copy", tghubCloudId(ofCopy: tghubCopyId(secret)) == nil && tghubCloudId(ofCopy: sent) == nil)
         self.check("no copies among what goes for everyone", tghubLiveMessageIds([tghubCopyId(sent), sent, tghubCopyId(secret), secret]) == [sent, secret] && tghubLiveMessageIds([tghubCopyId(sent)]).isEmpty)
+        let service = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: 78)
+        let unknown = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: 79)
+        let kept = tghubKeepingDeletion([tghubCopyId(unknown), sent, service, unknown, secret], isService: { $0 == service }, isSaved: { $0 == sent || $0 == secret })
+        self.check("only what is saved goes for everyone", kept.deleted == [sent, service, secret] && kept.left == [unknown])
+        let lost = tghubKeepingDeletion([sent, secret], isService: { _ in false }, isSaved: { _ in false })
+        self.check("nothing goes without a copy", lost.deleted.isEmpty && lost.left == [sent, secret])
 
         // The messages of one second stand by their ids, deleted or not, in whichever order the copies came.
         let index: (Int32, Bool, Int32) -> MessageIndex = { id, isCopy, timestamp in

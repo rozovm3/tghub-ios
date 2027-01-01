@@ -1505,7 +1505,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                             if !tghubLiveMessageIds(messageIds).isEmpty {
                                 alertActions.append(AlertScreen.Action(title: TGHubStrings(languageCode: strongSelf.presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: {
                                     if let strongSelf = self {
-                                        let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                                        tghubDeleteKeepingCopies(context: strongSelf.context, messageIds: Array(messageIds))
 
                                         strongSelf.updateState { state in
                                             return state.withUpdatedSelectedMessageIds(nil)

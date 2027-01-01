@@ -10,6 +10,7 @@ import ContextUI
 import PeerInfoCommon
 import ProfileModel
 import SettingsUI
+import UndoUI
 
 /// Where a menu opens from: a header button (a reference source, as today's buttons), a row taken into the menu (an
 /// extracted source, as today's rows), a tab's list row (a node, K §1.3), a preview controller (the grid's long press,
@@ -220,7 +221,7 @@ final class ProfileMenuPresenter {
                                 return
                             }
                             self.router.perform(.selectionDone, source: .none)
-                            let _ = self.environment.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: messages.map(\.messageId)).startStandalone()
+                            tghubDeleteKeepingCopies(context: self.environment.context, messageIds: messages.map(\.messageId))
                         })
                     })))
                 }

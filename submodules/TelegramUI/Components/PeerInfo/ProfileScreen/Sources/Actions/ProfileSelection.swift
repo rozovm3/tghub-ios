@@ -11,6 +11,7 @@ import AlertComponent
 import TooltipUI
 import PeerInfoPanes
 import ProfileModel
+import UndoUI
 
 /// The tabs' message selection and its panel (report K §5): today's `PeerInfoState.selectedMessageIds` with its toggle,
 /// Done, the panel's actions and the discard alert, ported over the environment; and (slice 4b) today's
@@ -219,7 +220,7 @@ final class ProfileSelection: ProfileActionHandler {
                 if case .deleteMessages(_, true)? = action, !tghubLiveMessageIds(messages.map(\.messageId)).isEmpty {
                     alertActions.append(AlertScreen.Action(title: TGHubStrings(languageCode: presentationData.strings.baseLanguageCode).deleteForEveryoneKeepForMe, type: .destructive, action: { [weak self] in
                         self?.router?.perform(.selectionDone)
-                        let _ = context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: messages.map(\.messageId)).startStandalone()
+                        tghubDeleteKeepingCopies(context: context, messageIds: messages.map(\.messageId))
                     }))
                 }
             }

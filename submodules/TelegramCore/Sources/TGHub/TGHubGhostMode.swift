@@ -422,6 +422,12 @@ public struct TGHubStrings {
     public func mediaCount(_ count: Int) -> String { return self.pick("Медиа: \(count)", "Media: \(count)") }
     public var deleteHere: String { return self.pick("Удалить у себя", "Delete here") }
     public var deleteForEveryoneKeepForMe: String { return self.pick("Удалить у всех, оставить у себя", "Delete for everyone, keep for me") }
+    public func notKept(_ count: Int) -> String {
+        if count == 1 {
+            return self.pick("Копию сохранить не удалось, поэтому сообщение не удалено.", "A copy could not be saved, so the message was not deleted.")
+        }
+        return self.pick("Копии сохранить не удалось, поэтому часть сообщений не удалена: \(count).", "Copies could not be saved, so some messages were not deleted: \(count).")
+    }
     public var storage: String { return self.pick("Хранение", "Storage") }
     public var retentionForever: String { return self.pick("Всегда", "Forever") }
     public var retentionYear: String { return self.pick("1 год", "1 year") }

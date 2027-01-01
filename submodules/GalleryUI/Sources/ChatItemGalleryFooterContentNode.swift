@@ -1798,7 +1798,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                         }, action: { _, f in
                             f(.default)
                             if let strongSelf = self {
-                                let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: messages.map { $0.id }).start()
+                                tghubDeleteKeepingCopies(context: strongSelf.context, messageIds: messages.map { $0.id })
                                 strongSelf.controllerInteraction?.dismissController()
                             }
                         })))

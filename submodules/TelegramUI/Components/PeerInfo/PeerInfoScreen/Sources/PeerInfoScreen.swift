@@ -964,7 +964,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                             c?.dismiss(completion: {
                                                 if let strongSelf = self {
                                                     strongSelf.performNavigationButtonAction?(.selectionDone, nil, nil)
-                                                    let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                                                    tghubDeleteKeepingCopies(context: strongSelf.context, messageIds: Array(messageIds))
                                                 }
                                             })
                                         })))
@@ -1098,7 +1098,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                                     c?.dismiss(completion: {
                                                         if let strongSelf = self {
                                                             strongSelf.performNavigationButtonAction?(.selectionDone, nil, nil)
-                                                            let _ = strongSelf.context.engine.messages.tghubDeleteMessagesKeepingCopies(messageIds: Array(messageIds)).startStandalone()
+                                                            tghubDeleteKeepingCopies(context: strongSelf.context, messageIds: Array(messageIds))
                                                         }
                                                     })
                                                 })))

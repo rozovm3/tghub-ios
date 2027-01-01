@@ -621,6 +621,38 @@ public func tghubLiveMessageIds<Ids: Sequence>(_ ids: Ids) -> [MessageId] where 
     return ids.filter { $0.namespace != Namespaces.Message.TGHubDeleted }
 }
 
+/// "Delete for everyone, keep for me": a message goes for everyone only once its copy is saved. Service messages are never
+/// kept and go without one. `left`: the messages that stay, as no copy of them could be made; copies stay without a word.
+func tghubKeepingDeletion(_ ids: [MessageId], isService: (MessageId) -> Bool, isSaved: (MessageId) -> Bool) -> (deleted: [MessageId], left: [MessageId]) {
+    var deleted: [MessageId] = []
+    var left: [MessageId] = []
+    for id in tghubLiveMessageIds(ids) {
+        if isService(id) || isSaved(id) {
+            deleted.append(id)
+        } else {
+            left.append(id)
+        }
+    }
+    return (deleted, left)
+}
+
+/// Whether "Delete for everyone, keep for me" can keep this message: one that the server or the other side of a secret chat
+/// has, no service message and no copy.
+public func tghubCanKeepCopy(of message: Message) -> Bool {
+    if message.media.contains(where: { $0 is TelegramMediaAction }) {
+        return false
+    }
+    switch message.id.namespace {
+    case Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming:
+        return true
+    case Namespaces.Message.Local:
+        // Just sent, it may still be waiting for its Cloud id (DeferredCloudIds.swift).
+        return tghubIsSentSecretChatMessage(message) || message.attributes.contains(where: { $0 is DeferredCloudIdMessageAttribute })
+    default:
+        return false
+    }
+}
+
 /// The id a kept copy of this message gets.
 func tghubCopyId(_ id: MessageId) -> MessageId {
     if id.namespace == Namespaces.Message.Local {
@@ -1133,29 +1165,50 @@ public final class TGHubMessageHistoryContext {
     }
 
     /// "Delete for everyone, keep for me": copies of these messages, made before they are deleted, whoever wrote them;
-    /// downloaded files are copied whatever the media settings say.
-    func keepCopies(of ids: [MessageId], transaction: Transaction) {
+    /// downloaded files are copied whatever the media settings say. Returns what may now be deleted for everyone and what
+    /// has to stay (`tghubKeepingDeletion`).
+    func keepCopies(of ids: [MessageId], transaction: Transaction) -> (deleted: [MessageId], left: [MessageId]) {
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
         let now = self.serverTime
         let opened = self.openedSelfDestructingMedia(transaction: transaction)
         var copies: [StoreMessage] = []
         var peerIds = Set<PeerId>()
-        for id in ids {
-            guard id.namespace == Namespaces.Message.Cloud || id.namespace == Namespaces.Message.SecretIncoming || id.namespace == Namespaces.Message.Local, let message = transaction.getMessage(id) else {
+        var serviceIds = Set<MessageId>()
+        var copyIds: [MessageId: MessageId] = [:]
+        var cloudIds: [MessageId] = []
+        for id in tghubLiveMessageIds(ids) {
+            guard let stored = transaction.getMessage(id) else {
+                // Deleted in the meantime, it may have been kept then.
+                if id.namespace == Namespaces.Message.Cloud || id.namespace == Namespaces.Message.SecretIncoming {
+                    copyIds[id] = tghubCopyId(id)
+                }
                 continue
             }
-            if id.namespace == Namespaces.Message.Local && !tghubIsSentSecretChatMessage(message) {
+            if stored.media.contains(where: { $0 is TelegramMediaAction }) {
+                serviceIds.insert(id)
                 continue
             }
-            if message.media.contains(where: { $0 is TelegramMediaAction }) {
+            guard tghubCanKeepCopy(of: stored) else {
                 continue
             }
+            // A message just sent is kept, and deleted, by the id the server has it under.
+            let cloudId = sentMessageReferenceId(transaction: transaction, messageId: id)
+            let message = cloudId == id ? stored : stored.withUpdatedId(id: cloudId)
+            if cloudId != id {
+                cloudIds.append(cloudId)
+            }
+            copyIds[id] = tghubCopyId(cloudId)
             let keptMedia = message.media.compactMap { self.copyMedia($0) }
             copies.append(self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true)))
             peerIds.insert(id.peerId)
-            let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(id)))
+            let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
         }
         self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
+        let result = tghubKeepingDeletion(ids, isService: { serviceIds.contains($0) }, isSaved: { id in
+            return copyIds[id].map { transaction.messageExists(id: $0) } ?? false
+        })
+        let savedCloudIds = cloudIds.filter { !result.deleted.contains($0) && transaction.messageExists(id: tghubCopyId($0)) }
+        return (result.deleted + savedCloudIds, result.left)
     }
 
     /// Self-destructing media (view-once, timed or a secret chat's) not opened yet, in a chat whose deleted messages
@@ -1443,17 +1496,24 @@ public final class TGHubMessageHistoryContext {
 
 public extension TelegramEngine.Messages {
     /// TGHub: "Delete for everyone, keep for me": the messages go for everyone, and copies of them stay here with the
-    /// deleted mark (TGHubMessageHistoryContext.keepCopies). Copies among them stay as they are.
-    func tghubDeleteMessagesKeepingCopies(messageIds: [EngineMessage.Id]) -> Signal<Never, NoError> {
+    /// deleted mark (TGHubMessageHistoryContext.keepCopies). Copies among them stay as they are, and so do the messages no
+    /// copy could be made of: the signal gives their number, for `tghubDeleteKeepingCopies` (UndoUI) to tell.
+    func tghubDeleteMessagesKeepingCopies(messageIds: [EngineMessage.Id]) -> Signal<Int, NoError> {
         let account = self.account
-        let messageIds = tghubLiveMessageIds(messageIds)
-        return account.postbox.transaction { transaction -> Void in
-            account.tghubMessageHistory.keepCopies(of: messageIds, transaction: transaction)
+        return account.postbox.transaction { transaction -> (deleted: [MessageId], left: [MessageId]) in
+            return account.tghubMessageHistory.keepCopies(of: messageIds, transaction: transaction)
         }
-        |> mapToSignal { _ -> Signal<Void, NoError> in
-            return _internal_deleteMessagesInteractively(account: account, messageIds: messageIds, type: .forEveryone)
+        |> mapToSignal { result -> Signal<Int, NoError> in
+            let left: Signal<Int, NoError> = .single(result.left.count)
+            if result.deleted.isEmpty {
+                return left
+            }
+            return left
+            |> then(_internal_deleteMessagesInteractively(account: account, messageIds: result.deleted, type: .forEveryone)
+            |> mapToSignal { _ -> Signal<Int, NoError> in
+                return .complete()
+            })
         }
-        |> ignoreValues
     }
 }
 

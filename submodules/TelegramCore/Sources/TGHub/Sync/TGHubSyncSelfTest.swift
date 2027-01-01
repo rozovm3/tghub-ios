@@ -1055,10 +1055,15 @@ private final class TGHubSyncSelfTest {
         self.check("no copies among what goes for everyone", tghubLiveMessageIds([tghubCopyId(sent), sent, tghubCopyId(secret), secret]) == [sent, secret] && tghubLiveMessageIds([tghubCopyId(sent)]).isEmpty)
         let service = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: 78)
         let unknown = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: 79)
-        let kept = tghubKeepingDeletion([tghubCopyId(unknown), sent, service, unknown, secret], isService: { $0 == service }, isSaved: { $0 == sent || $0 == secret })
+        let kept = tghubKeepingDeletion([tghubCopyId(unknown), sent, service, unknown, secret], needsNoCopy: { $0 == service }, isSaved: { $0 == sent || $0 == secret })
         self.check("only what is saved goes for everyone", kept.deleted == [sent, service, secret] && kept.left == [unknown])
-        let lost = tghubKeepingDeletion([sent, secret], isService: { _ in false }, isSaved: { _ in false })
+        let lost = tghubKeepingDeletion([sent, secret], needsNoCopy: { _ in false }, isSaved: { _ in false })
         self.check("nothing goes without a copy", lost.deleted.isEmpty && lost.left == [sent, secret])
+        let cloud = Namespaces.Message.Cloud
+        let local = Namespaces.Message.Local
+        self.check("what is kept", tghubKeepingWay(namespace: cloud, isService: false, isSent: false) == .copy && tghubKeepingWay(namespace: local, isService: false, isSent: true) == .copy)
+        self.check("what goes without a copy", tghubKeepingWay(namespace: cloud, isService: true, isSent: false) == .withoutCopy && tghubKeepingWay(namespace: local, isService: false, isSent: false) == .withoutCopy)
+        self.check("what stays", tghubKeepingWay(namespace: Namespaces.Message.ScheduledCloud, isService: false, isSent: false) == .stays)
         self.check("a file was copied whole", tghubIsWholeCopy(5, of: 5) && !tghubIsWholeCopy(3, of: 5) && !tghubIsWholeCopy(nil, of: 5) && !tghubIsWholeCopy(nil, of: nil))
         self.check("a copy is complete enough", tghubIsCompleteEnough([]) && tghubIsCompleteEnough([.copied, .notHere]) && !tghubIsCompleteEnough([.copied, .failed]))
 

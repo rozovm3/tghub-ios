@@ -621,13 +621,13 @@ public func tghubLiveMessageIds<Ids: Sequence>(_ ids: Ids) -> [MessageId] where 
     return ids.filter { $0.namespace != Namespaces.Message.TGHubDeleted }
 }
 
-/// "Delete for everyone, keep for me": a message goes for everyone only once its copy is saved. Service messages are never
-/// kept and go without one. `left`: the messages that stay, as no copy of them could be made; copies stay without a word.
-func tghubKeepingDeletion(_ ids: [MessageId], isService: (MessageId) -> Bool, isSaved: (MessageId) -> Bool) -> (deleted: [MessageId], left: [MessageId]) {
+/// "Delete for everyone, keep for me": a message goes for everyone only once its copy is saved; some need none
+/// (`TGHubKeepingWay`). `left`: the messages that stay, as no copy of them could be made; copies stay without a word.
+func tghubKeepingDeletion(_ ids: [MessageId], needsNoCopy: (MessageId) -> Bool, isSaved: (MessageId) -> Bool) -> (deleted: [MessageId], left: [MessageId]) {
     var deleted: [MessageId] = []
     var left: [MessageId] = []
     for id in tghubLiveMessageIds(ids) {
-        if isService(id) || isSaved(id) {
+        if needsNoCopy(id) || isSaved(id) {
             deleted.append(id)
         } else {
             left.append(id)
@@ -667,21 +667,37 @@ func tghubIsWholeCopy(_ copied: Int64?, of source: Int64?) -> Bool {
     return copied == source
 }
 
-/// Whether "Delete for everyone, keep for me" can keep this message: one that the server or the other side of a secret chat
-/// has, no service message and no copy.
-public func tghubCanKeepCopy(of message: Message) -> Bool {
-    if message.media.contains(where: { $0 is TelegramMediaAction }) {
-        return false
-    }
-    switch message.id.namespace {
+/// What "Delete for everyone, keep for me" does with a message stored here.
+enum TGHubKeepingWay {
+    /// It is kept and then deleted: the server or the other side of a secret chat has it.
+    case copy
+    /// It is just deleted: a service message, which is never kept, or one that nobody else has, as it failed to send or is
+    /// still being sent. Telegram's own deletion cancels the latter.
+    case withoutCopy
+    case stays
+}
+
+/// `isSent`: a Local message that went out, in a secret chat or just now, while it waits for its Cloud id.
+func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bool) -> TGHubKeepingWay {
+    switch namespace {
     case Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming:
-        return true
+        return isService ? .withoutCopy : .copy
     case Namespaces.Message.Local:
-        // Just sent, it may still be waiting for its Cloud id (DeferredCloudIds.swift).
-        return tghubIsSentSecretChatMessage(message) || message.attributes.contains(where: { $0 is DeferredCloudIdMessageAttribute })
+        return isSent && !isService ? .copy : .withoutCopy
     default:
-        return false
+        return .stays
     }
+}
+
+private func tghubKeepingWay(_ message: Message) -> TGHubKeepingWay {
+    // The attribute: DeferredCloudIds.swift.
+    let isSent = tghubIsSentSecretChatMessage(message) || message.attributes.contains(where: { $0 is DeferredCloudIdMessageAttribute })
+    return tghubKeepingWay(namespace: message.id.namespace, isService: message.media.contains(where: { $0 is TelegramMediaAction }), isSent: isSent)
+}
+
+/// Whether "Delete for everyone, keep for me" can keep this message.
+public func tghubCanKeepCopy(of message: Message) -> Bool {
+    return tghubKeepingWay(message) == .copy
 }
 
 /// The id a kept copy of this message gets.
@@ -1204,7 +1220,7 @@ public final class TGHubMessageHistoryContext {
         let opened = self.openedSelfDestructingMedia(transaction: transaction)
         var copies: [StoreMessage] = []
         var peerIds = Set<PeerId>()
-        var serviceIds = Set<MessageId>()
+        var withoutCopy = Set<MessageId>()
         var copyIds: [MessageId: MessageId] = [:]
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
@@ -1214,11 +1230,13 @@ public final class TGHubMessageHistoryContext {
                 }
                 continue
             }
-            if stored.media.contains(where: { $0 is TelegramMediaAction }) {
-                serviceIds.insert(id)
+            switch tghubKeepingWay(stored) {
+            case .copy:
+                break
+            case .withoutCopy:
+                withoutCopy.insert(id)
                 continue
-            }
-            guard tghubCanKeepCopy(of: stored) else {
+            case .stays:
                 continue
             }
             // A message just sent is kept, and deleted, by the id the server has it under.
@@ -1243,7 +1261,7 @@ public final class TGHubMessageHistoryContext {
             let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
         }
         self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
-        return tghubKeepingDeletion(ids, isService: { serviceIds.contains($0) }, isSaved: { id in
+        return tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { id in
             return copyIds[id].map { transaction.messageExists(id: $0) } ?? false
         })
     }

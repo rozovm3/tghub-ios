@@ -1065,6 +1065,8 @@ private final class TGHubSyncSelfTest {
         self.check("what goes without a copy", tghubKeepingWay(namespace: cloud, isService: true, isSent: false, isRich: false) == .withoutCopy && tghubKeepingWay(namespace: local, isService: false, isSent: false, isRich: false) == .withoutCopy)
         self.check("what stays", tghubKeepingWay(namespace: Namespaces.Message.ScheduledCloud, isService: false, isSent: false, isRich: false) == .stays && tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isRich: true) == .stays)
         self.check("a file was copied whole", tghubIsWholeCopy(5, of: 5) && !tghubIsWholeCopy(3, of: 5) && !tghubIsWholeCopy(nil, of: 5) && !tghubIsWholeCopy(nil, of: nil))
+        let placeholder = TelegramMediaExpiredContent(data: .file)
+        self.check("a copy lacks the file", tghubLacksFile([placeholder], of: []) && !tghubLacksFile([placeholder], of: [placeholder]) && !tghubLacksFile([], of: [placeholder]))
         self.check("room for a copy", tghubHasRoomForKeeping(freeSpace: nil) && tghubHasRoomForKeeping(freeSpace: 1 << 30) && !tghubHasRoomForKeeping(freeSpace: 1 << 20))
         self.check("a copy is complete enough", tghubIsCompleteEnough([]) && tghubIsCompleteEnough([.copied, .notHere]) && !tghubIsCompleteEnough([.copied, .failed]))
 

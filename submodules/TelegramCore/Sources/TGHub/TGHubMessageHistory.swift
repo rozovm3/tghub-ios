@@ -667,6 +667,11 @@ func tghubHasRoomForKeeping(freeSpace: Int64?) -> Bool {
     return freeSpace.map { $0 >= tghubMinFreeSpaceForKeeping } ?? true
 }
 
+/// Whether a copy with the media `kept` has only a placeholder where another with `media` has more.
+func tghubLacksFile(_ kept: [Media], of media: [Media]) -> Bool {
+    return kept.contains(where: { $0 is TelegramMediaExpiredContent }) && !media.contains(where: { $0 is TelegramMediaExpiredContent })
+}
+
 /// Whether a file was copied whole: `copied`, `source` are the sizes on the disk, nil for a file that is not there.
 func tghubIsWholeCopy(_ copied: Int64?, of source: Int64?) -> Bool {
     guard let copied, let source else {
@@ -1235,8 +1240,6 @@ public final class TGHubMessageHistoryContext {
         var withoutCopy = Set<MessageId>()
         var copyIds: [MessageId: MessageId] = [:]
         var made: [MessageId: StoreMessage] = [:]
-        let freeSpace = ((try? FileManager.default.attributesOfFileSystem(forPath: self.postbox.mediaBox.basePath))?[FileAttributeKey.systemFreeSize] as? NSNumber)?.int64Value
-        let hasRoom = tghubHasRoomForKeeping(freeSpace: freeSpace)
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
@@ -1254,9 +1257,6 @@ public final class TGHubMessageHistoryContext {
             case .stays:
                 continue
             }
-            if !hasRoom {
-                continue
-            }
             // A message just sent is kept, and deleted, by the id the server has it under.
             let cloudId = sentMessageReferenceId(transaction: transaction, messageId: id)
             let message = cloudId == id ? stored : stored.withUpdatedId(id: cloudId)
@@ -1269,12 +1269,14 @@ public final class TGHubMessageHistoryContext {
                     keptMedia.append(kept)
                 }
             }
-            if !tghubIsCompleteEnough(files) {
-                self.removeResources(keptMedia.flatMap(tghubLocalResources).map(\.id))
+            let copy = self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
+            let copyCanStand = transaction.getMessage(tghubCopyId(cloudId)).map { self.canStand($0, for: copy, transaction: transaction) } ?? true
+            // The room is looked at after the files were copied: the database needs some as well.
+            if !tghubIsCompleteEnough(files) || !copyCanStand || !self.hasRoomForKeeping() {
+                self.removeFiles(of: [copy])
                 continue
             }
             copyIds[id] = tghubCopyId(cloudId)
-            let copy = self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
             copies.append(copy)
             made[id] = copy
             peerIds.insert(id.peerId)
@@ -1285,28 +1287,45 @@ public final class TGHubMessageHistoryContext {
             guard let copyId = copyIds[id] else {
                 return false
             }
-            return made[id].map { self.storedCopy(copyId, holds: $0, transaction: transaction) } ?? transaction.messageExists(id: copyId)
+            guard let stored = transaction.getMessage(copyId) else {
+                return false
+            }
+            return made[id].map { !tghubLacksFile(stored.media, of: $0.media) } ?? true
         })
     }
 
-    /// Whether the copy stored under this id holds what `made` does. It may be one of before, which stays: with another text, as
-    /// the message was edited since, or without the file, as its media was erased or is no longer here.
-    private func storedCopy(_ id: MessageId, holds made: StoreMessage, transaction: Transaction) -> Bool {
-        guard let stored = transaction.getMessage(id), stored.text == made.text else {
+    /// Whether the copy kept before can stand for `made`, the copy of the message as it is now: the first copy stays. Not with
+    /// another text or file, as the message was edited since, nor without the file, unless `made` can give it.
+    private func canStand(_ before: Message, for made: StoreMessage, transaction: Transaction) -> Bool {
+        if before.text != made.text {
             return false
         }
-        if made.media.allSatisfy({ tghubLocalResources($0).isEmpty }) {
-            return true
+        guard let own = made.media.first(where: { !tghubLocalResources($0).isEmpty }) else {
+            return !tghubLacksFile(before.media, of: made.media)
         }
-        return stored.media.contains(where: { media in
+        let size = self.keptFileSize(own)
+        return before.media.contains(where: { media in
             if media.id?.namespace == Namespaces.Media.TGHubSync {
                 return true
             }
-            guard let resource = (tghubMainResource(media) as? LocalFileMediaResource) ?? tghubLocalResources(media).first else {
-                return false
+            if media is TelegramMediaExpiredContent {
+                return !self.isMediaErased(ofCopy: before, transaction: transaction)
             }
-            return self.postbox.mediaBox.completedResourceStoragePath(id: resource.id) != nil
+            return size != nil && self.keptFileSize(media) == size
         })
+    }
+
+    /// The size on the disk of the file a copy has for this medium; nil when it is not there.
+    private func keptFileSize(_ media: Media) -> Int64? {
+        guard let resource = (tghubMainResource(media) as? LocalFileMediaResource) ?? tghubLocalResources(media).first else {
+            return nil
+        }
+        return self.postbox.mediaBox.completedResourceStoragePath(id: resource.id).flatMap { fileSize($0) }
+    }
+
+    private func hasRoomForKeeping() -> Bool {
+        let attributes = try? FileManager.default.attributesOfFileSystem(forPath: self.postbox.mediaBox.basePath)
+        return tghubHasRoomForKeeping(freeSpace: (attributes?[FileAttributeKey.systemFreeSize] as? NSNumber)?.int64Value)
     }
 
     /// Keeps copies of these messages and deletes them for everyone, in one transaction: if the app is closed meanwhile,
@@ -1573,6 +1592,9 @@ public final class TGHubMessageHistoryContext {
         if let poll = media as? TelegramMediaPoll {
             return poll.attachedMedia != nil || poll.options.contains(where: { $0.media != nil }) ? .notHere : .copied
         }
+        if let file = kept as? TelegramMediaFile, file.resource is SecretFileMediaResource {
+            return .notHere
+        }
         if !(kept is TelegramMediaExpiredContent) || media is TelegramMediaExpiredContent {
             return .copied
         }
@@ -1617,7 +1639,7 @@ public final class TGHubMessageHistoryContext {
             return copy
         } else if let file = media as? TelegramMediaFile {
             // One sent as a file of a secret chat is in no set, and its file goes with the message.
-            if (file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji) && !(file.resource is SecretFileMediaResource) {
+            if (file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji) && (!(file.resource is SecretFileMediaResource) || self.postbox.mediaBox.completedResourceStoragePath(id: file.resource.id) == nil) {
                 return file
             }
             guard let resource = self.copyResource(file.resource) else {

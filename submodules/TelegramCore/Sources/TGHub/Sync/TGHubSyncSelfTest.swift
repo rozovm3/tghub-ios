@@ -1059,6 +1059,8 @@ private final class TGHubSyncSelfTest {
         self.check("only what is saved goes for everyone", kept.deleted == [sent, service, secret] && kept.left == [unknown])
         let lost = tghubKeepingDeletion([sent, secret], isService: { _ in false }, isSaved: { _ in false })
         self.check("nothing goes without a copy", lost.deleted.isEmpty && lost.left == [sent, secret])
+        self.check("a file was copied whole", tghubIsWholeCopy(5, of: 5) && !tghubIsWholeCopy(3, of: 5) && !tghubIsWholeCopy(nil, of: 5) && !tghubIsWholeCopy(nil, of: nil))
+        self.check("a copy is complete enough", tghubIsCompleteEnough([]) && tghubIsCompleteEnough([.copied, .notHere]) && !tghubIsCompleteEnough([.copied, .failed]))
 
         // The messages of one second stand by their ids, deleted or not, in whichever order the copies came.
         let index: (Int32, Bool, Int32) -> MessageIndex = { id, isCopy, timestamp in

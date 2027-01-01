@@ -636,6 +636,37 @@ func tghubKeepingDeletion(_ ids: [MessageId], isService: (MessageId) -> Bool, is
     return (deleted, left)
 }
 
+/// What became of the file of a message's medium in its copy.
+enum TGHubCopiedFile {
+    /// Copied, or there is none to copy.
+    case copied
+    /// Not downloaded: the copy has a placeholder, which a download may still fill.
+    case notHere
+    /// On this device, but it could not be copied (a full disk).
+    case failed
+}
+
+/// "Delete for everyone, keep for me": whether a copy with these files is complete enough for its message to go for everyone.
+/// The only place that decides it.
+func tghubIsCompleteEnough(_ files: [TGHubCopiedFile]) -> Bool {
+    return files.allSatisfy { file in
+        switch file {
+        case .copied, .notHere:
+            return true
+        case .failed:
+            return false
+        }
+    }
+}
+
+/// Whether a file was copied whole: `copied`, `source` are the sizes on the disk, nil for a file that is not there.
+func tghubIsWholeCopy(_ copied: Int64?, of source: Int64?) -> Bool {
+    guard let copied, let source else {
+        return false
+    }
+    return copied == source
+}
+
 /// Whether "Delete for everyone, keep for me" can keep this message: one that the server or the other side of a secret chat
 /// has, no service message and no copy.
 public func tghubCanKeepCopy(of message: Message) -> Bool {
@@ -1194,11 +1225,23 @@ public final class TGHubMessageHistoryContext {
             // A message just sent is kept, and deleted, by the id the server has it under.
             let cloudId = sentMessageReferenceId(transaction: transaction, messageId: id)
             let message = cloudId == id ? stored : stored.withUpdatedId(id: cloudId)
+            var keptMedia: [Media] = []
+            var files: [TGHubCopiedFile] = []
+            for media in message.media {
+                let kept = self.copyMedia(media)
+                files.append(self.copiedFile(of: media, kept: kept))
+                if let kept {
+                    keptMedia.append(kept)
+                }
+            }
+            if !tghubIsCompleteEnough(files) {
+                self.removeResources(keptMedia.flatMap(tghubLocalResources).map(\.id))
+                continue
+            }
             if cloudId != id {
                 cloudIds.append(cloudId)
             }
             copyIds[id] = tghubCopyId(cloudId)
-            let keptMedia = message.media.compactMap { self.copyMedia($0) }
             copies.append(self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true)))
             peerIds.insert(id.peerId)
             let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
@@ -1439,15 +1482,40 @@ public final class TGHubMessageHistoryContext {
 
     // MARK: - Media
 
-    /// A copy of a resource already downloaded, under a new local resource; nil when it is not here.
+    /// A copy of a resource already downloaded, under a new local resource; nil when it is not here or could not be copied.
     private func copyResource(_ resource: TelegramMediaResource) -> TelegramMediaResource? {
         let mediaBox = self.postbox.mediaBox
-        if mediaBox.completedResourcePath(resource) == nil {
+        guard let path = mediaBox.completedResourceStoragePath(id: resource.id) else {
             return nil
         }
+        let size = fileSize(path)
         let copy = LocalFileMediaResource(fileId: Int64.random(in: 1 ... Int64.max), size: resource.size)
         mediaBox.copyResourceData(from: resource.id, to: copy.id, synchronous: true)
+        // The copying does not tell of an error, such as a full disk.
+        if !tghubIsWholeCopy(mediaBox.completedResourceStoragePath(id: copy.id).flatMap { fileSize($0) }, of: size) {
+            self.removeResources([copy.id])
+            return nil
+        }
         return copy
+    }
+
+    /// What became of the file of `media` in `kept`, what `copyMedia` has just made of it.
+    private func copiedFile(of media: Media, kept: Media?) -> TGHubCopiedFile {
+        if !(kept is TelegramMediaExpiredContent) || media is TelegramMediaExpiredContent {
+            return .copied
+        }
+        if let image = media as? TelegramMediaImage {
+            return self.isHere(image) ? .failed : .notHere
+        }
+        if let file = media as? TelegramMediaFile {
+            return self.postbox.mediaBox.completedResourceStoragePath(id: file.resource.id) != nil ? .failed : .notHere
+        }
+        return .notHere
+    }
+
+    /// Whether the photo is here, not only a preview of it.
+    private func isHere(_ image: TelegramMediaImage) -> Bool {
+        return tghubWholeRepresentations(of: image, among: image.representations).contains(where: { self.postbox.mediaBox.completedResourceStoragePath(id: $0.resource.id) != nil })
     }
 
     /// nil when its file was not downloaded.
@@ -1467,10 +1535,14 @@ public final class TGHubMessageHistoryContext {
             return nil
         } else if let image = media as? TelegramMediaImage {
             // With only a preview here it is not the photo: a placeholder, not a small picture taken for the whole.
-            if let main = tghubMainRepresentation(image), !image.representations.contains(where: { $0.dimensions.width >= main.dimensions.width && $0.dimensions.height >= main.dimensions.height && self.postbox.mediaBox.completedResourcePath($0.resource) != nil }) {
+            guard self.isHere(image), let copy = self.copyPhoto(image) else {
                 return tghubExpiredPlaceholder(image)
             }
-            return self.copyPhoto(image) ?? tghubExpiredPlaceholder(image)
+            if tghubWholeRepresentations(of: image, among: copy.representations).isEmpty {
+                self.removeResources(tghubLocalResources(copy).map(\.id))
+                return tghubExpiredPlaceholder(image)
+            }
+            return copy
         } else if let file = media as? TelegramMediaFile {
             if file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji {
                 return file

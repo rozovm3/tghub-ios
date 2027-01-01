@@ -13,6 +13,14 @@ func tghubMainRepresentation(_ image: TelegramMediaImage) -> TelegramMediaImageR
     return progressiveImageRepresentation(image.representations) ?? image.representationForDisplayAtSize(PixelDimensions(width: 1280, height: 1280))
 }
 
+/// Those of `representations` that are the photo itself, at least as large as its main representation.
+func tghubWholeRepresentations(of image: TelegramMediaImage, among representations: [TelegramMediaImageRepresentation]) -> [TelegramMediaImageRepresentation] {
+    guard let main = tghubMainRepresentation(image) else {
+        return representations
+    }
+    return representations.filter { $0.dimensions.width >= main.dimensions.width && $0.dimensions.height >= main.dimensions.height }
+}
+
 /// The resource without which a photo or file is not saved; nil for what the history does not copy.
 func tghubMainResource(_ media: Media) -> TelegramMediaResource? {
     if tghubSavedKind(media) == nil {

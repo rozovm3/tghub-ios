@@ -69,6 +69,9 @@ func tghubLocalResources(_ media: Media) -> [LocalFileMediaResource] {
                 result.append(resource)
             }
         }
+        if let cover = file.videoCover {
+            result.append(contentsOf: tghubLocalResources(cover))
+        }
     }
     return result
 }

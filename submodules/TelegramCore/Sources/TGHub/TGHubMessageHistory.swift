@@ -659,6 +659,13 @@ func tghubIsCompleteEnough(_ files: [TGHubCopiedFile]) -> Bool {
     }
 }
 
+/// Below this much free space nothing is kept in order to be deleted for everyone: the database could fail to store the copy.
+private let tghubMinFreeSpaceForKeeping: Int64 = 20 * 1024 * 1024
+
+func tghubHasRoomForKeeping(freeSpace: Int64?) -> Bool {
+    return freeSpace.map { $0 >= tghubMinFreeSpaceForKeeping } ?? true
+}
+
 /// Whether a file was copied whole: `copied`, `source` are the sizes on the disk, nil for a file that is not there.
 func tghubIsWholeCopy(_ copied: Int64?, of source: Int64?) -> Bool {
     guard let copied, let source else {
@@ -1227,6 +1234,8 @@ public final class TGHubMessageHistoryContext {
         var withoutCopy = Set<MessageId>()
         var copyIds: [MessageId: MessageId] = [:]
         var made: [MessageId: StoreMessage] = [:]
+        let freeSpace = ((try? FileManager.default.attributesOfFileSystem(forPath: self.postbox.mediaBox.basePath))?[FileAttributeKey.systemFreeSize] as? NSNumber)?.int64Value
+        let hasRoom = tghubHasRoomForKeeping(freeSpace: freeSpace)
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
@@ -1242,6 +1251,9 @@ public final class TGHubMessageHistoryContext {
                 withoutCopy.insert(id)
                 continue
             case .stays:
+                continue
+            }
+            if !hasRoom {
                 continue
             }
             // A message just sent is kept, and deleted, by the id the server has it under.
@@ -1597,7 +1609,8 @@ public final class TGHubMessageHistoryContext {
             }
             return copy
         } else if let file = media as? TelegramMediaFile {
-            if file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji {
+            // One sent as a file of a secret chat is in no set, and its file goes with the message.
+            if (file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isCustomEmoji) && !(file.resource is SecretFileMediaResource) {
                 return file
             }
             guard let resource = self.copyResource(file.resource) else {

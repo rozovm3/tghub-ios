@@ -52,7 +52,7 @@ private func tghubAskAboutUnsaved(context: AccountContext, messageIds: [EngineMe
         })
     ]
     if canGoWithoutMedia {
-        actions.append(AlertScreen.Action(title: strings.deleteWithoutMedia, type: .destructive, action: {
+        actions.append(AlertScreen.Action(title: strings.deleteWithoutMedia(reason), type: .destructive, action: {
             tghubDeleteSaved(context: context, messageIds: messageIds, withoutMedia: true, reason: nil)
         }))
     }
@@ -60,7 +60,7 @@ private func tghubAskAboutUnsaved(context: AccountContext, messageIds: [EngineMe
     context.sharedContext.presentGlobalController(AlertScreen(
         context: context,
         configuration: AlertScreen.Configuration(actionAlignment: .vertical, dismissOnOutsideTap: false),
-        title: strings.mediaNotSaved,
+        title: strings.mediaNotSaved(reason),
         text: ([strings.mediaNotSavedInfo(messageIds.count, reason: reason)] + notes).joined(separator: "\n\n"),
         actions: actions
     ), nil)

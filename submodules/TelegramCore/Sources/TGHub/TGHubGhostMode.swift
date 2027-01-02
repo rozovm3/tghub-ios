@@ -435,7 +435,12 @@ public struct TGHubStrings {
     public func keepingProgress(received: String, total: String) -> String { return self.pick("\(received) из \(total)", "\(received) of \(total)") }
     public var keepingDownloadInfo: String { return self.pick("Сообщения удалятся у всех, когда их медиа сохранится на этом устройстве.", "The messages will be deleted for everyone once their media is saved on this device.") }
     public var keepingInterrupted: String { return self.pick("Загрузка прервана. У всех ничего не удалено.", "The download was interrupted. Nothing was deleted for everyone.") }
-    public var mediaNotSaved: String { return self.pick("Не удалось сохранить медиа", "Media Could Not Be Saved") }
+    public func mediaNotSaved(_ reason: TGHubUnsavedReason) -> String {
+        if case .otherCopy = reason {
+            return self.pick("Не всё удалось сохранить", "Not Everything Could Be Saved")
+        }
+        return self.pick("Не удалось сохранить медиа", "Media Could Not Be Saved")
+    }
     public func mediaNotSavedInfo(_ count: Int, reason: TGHubUnsavedReason) -> String {
         let text: String
         switch reason {
@@ -445,11 +450,18 @@ public struct TGHubStrings {
             text = self.pick("На устройстве мало места.", "Not enough space on this device.")
         case .unavailable:
             text = self.pick("Файл недоступен.", "The file is unavailable.")
+        case .otherCopy:
+            return self.pick("Часть сообщений не удалось сохранить, пока ничего не удалено.", "Some of the messages could not be saved. Nothing has been deleted yet.")
         }
         return text + " " + self.pick("Сообщений: \(count). У всех они пока не удалены.", "Messages not deleted for everyone yet: \(count).")
     }
     public var retryKeeping: String { return self.pick("Повторить", "Retry") }
-    public var deleteWithoutMedia: String { return self.pick("Удалить без медиа", "Delete Without Media") }
+    public func deleteWithoutMedia(_ reason: TGHubUnsavedReason) -> String {
+        if case .otherCopy = reason {
+            return self.pick("Удалить остальные", "Delete the Others")
+        }
+        return self.pick("Удалить без медиа", "Delete Without Media")
+    }
     public var storage: String { return self.pick("Хранение", "Storage") }
     public var retentionForever: String { return self.pick("Всегда", "Forever") }
     public var retentionYear: String { return self.pick("1 год", "1 year") }

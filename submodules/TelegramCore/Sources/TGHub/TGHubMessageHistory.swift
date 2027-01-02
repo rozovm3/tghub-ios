@@ -1437,8 +1437,8 @@ public final class TGHubMessageHistoryContext {
         let ready = tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { copyIds[$0] != nil })
         if tghubAsksBeforeDeleting(isConnected: isConnected, withoutMedia: withoutMedia, ready: ready.deleted.count, left: ready.left.count) {
             self.removeFiles(of: copies)
+            result.unsavedReason = result.lacksRoom ? .noRoom : (unsavedMedia.isEmpty ? .otherCopy : nil)
             result.unsavedMedia = tghubLiveMessageIds(ids)
-            result.unsavedReason = result.lacksRoom ? .noRoom : nil
             result.canGoWithoutMedia = true
             return []
         }

@@ -13,6 +13,8 @@ public enum TGHubUnsavedReason {
     case noRoom
     /// The server does not give it, or it would have to be opened or paid for.
     case unavailable
+    /// Nothing is missing of their media: a copy kept before stands in the way.
+    case otherCopy
 }
 
 public enum TGHubKeepingDownload {

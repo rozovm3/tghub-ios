@@ -93,6 +93,28 @@ func tghubPaidMedia(_ media: Media) -> [Media] {
     }
 }
 
+/// What is left of a kept medium when its files of these kinds are cleared; nil when it has none of them. Paid media keeps
+/// what is of other kinds.
+func tghubCleared(_ media: Media, kinds: Set<TGHubSavedKind>) -> Media? {
+    let isCleared: (Media) -> Bool = { item in
+        return tghubSavedKind(item).map { kinds.contains($0) } ?? false
+    }
+    if isCleared(media) {
+        return tghubExpiredPlaceholder(media)
+    }
+    // What was not copied has no file of its own here.
+    guard let paid = media as? TelegramMediaPaidContent, let first = tghubPaidMedia(paid).first(where: isCleared), !tghubLocalResources(paid).isEmpty else {
+        return nil
+    }
+    let left = paid.extendedMedia.filter { item -> Bool in
+        if case let .full(media) = item {
+            return !isCleared(media)
+        }
+        return true
+    }
+    return left.isEmpty ? tghubExpiredPlaceholder(first) : paid.withUpdatedExtendedMedia(left)
+}
+
 func tghubExpiredPlaceholder(_ media: Media) -> Media {
     if let file = media as? TelegramMediaFile {
         if file.isInstantVideo {
@@ -547,9 +569,9 @@ extension TGHubMessageHistoryContext {
                     }
                     var changed = false
                     let media = version.media.map { item -> Media in
-                        if let kind = tghubSavedKind(item), kinds.contains(kind) {
+                        if let cleared = tghubCleared(item, kinds: kinds) {
                             changed = true
-                            return tghubExpiredPlaceholder(item)
+                            return cleared
                         }
                         return item
                     }
@@ -567,9 +589,9 @@ extension TGHubMessageHistoryContext {
                     var changed = false
                     var media: [Media] = []
                     for item in message.media {
-                        if let kind = tghubSavedKind(item), kinds.contains(kind) {
-                            resourceIds.append(contentsOf: tghubLocalResources(item).map(\.id))
-                            media.append(tghubExpiredPlaceholder(item))
+                        if let cleared = tghubCleared(item, kinds: kinds) {
+                            resourceIds.append(contentsOf: Set(tghubLocalResources(item).map(\.id)).subtracting(tghubLocalResources(cleared).map(\.id)))
+                            media.append(cleared)
                             changed = true
                         } else {
                             media.append(item)

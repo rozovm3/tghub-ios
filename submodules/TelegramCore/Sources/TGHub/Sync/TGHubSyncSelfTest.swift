@@ -1113,6 +1113,10 @@ private final class TGHubSyncSelfTest {
             return [TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: 0 ..< 2, type: .Bold), MessageTextEntity(range: 0 ..< 2, type: .TextUrl(url: url))])]
         }
         self.check("a hidden link was changed", tghubHiddenLinks(link("a")) == tghubHiddenLinks(link("a")) && tghubHiddenLinks(link("a")) != tghubHiddenLinks(link("b")) && tghubHiddenLinks([]).isEmpty)
+        let a = tghubHiddenLinks(link("a"))
+        let b = tghubHiddenLinks(link("b"))
+        self.check("a copy takes over the links it lacks", tghubLinksCompletion(kept: [], now: a, made: a) == .links && tghubLinksCompletion(kept: a, now: a, made: a) == [] && tghubLinksCompletion(kept: a, now: a, made: []) == [] && tghubLinksCompletion(kept: [], now: a, made: []) == [])
+        self.check("a copy of before the edit", tghubLinksCompletion(kept: a, now: b, made: b) == nil && tghubLinksCompletion(kept: a, now: [], made: []) == nil)
         let megabyte: Int64 = 1 << 20
         self.check("room for the downloads", tghubFittingDownloads([30 * megabyte, 50 * megabyte, 10 * megabyte], freeSpace: 65 * megabyte) == [true, false, true] && tghubFittingDownloads([5], freeSpace: nil) == [true] && tghubFittingDownloads([0], freeSpace: megabyte) == [false])
         let large = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 7), partialReference: nil, resource: LocalFileMediaResource(fileId: 7), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/zip", size: nil, attributes: [], alternativeRepresentations: [])

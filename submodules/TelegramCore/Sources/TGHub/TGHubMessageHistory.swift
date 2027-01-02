@@ -702,6 +702,26 @@ func tghubHiddenLinks(_ attributes: [MessageAttribute]) -> [MessageTextEntity] {
     }.sorted(by: { $0.range.lowerBound < $1.range.lowerBound })
 }
 
+/// What a copy kept before takes over from the one just made of the same message, so that the message may go for everyone.
+struct TGHubCopyCompletion: OptionSet {
+    let rawValue: Int32
+
+    static let links = TGHubCopyCompletion(rawValue: 1)
+    static let media = TGHubCopyCompletion(rawValue: 2)
+}
+
+/// The links of a copy kept before (`kept`), of the message as it is now and of its new copy (`made`), which has none if
+/// formatting is not saved. nil: the message was edited since.
+func tghubLinksCompletion(kept: [MessageTextEntity], now: [MessageTextEntity], made: [MessageTextEntity]) -> TGHubCopyCompletion? {
+    if kept == now {
+        return []
+    }
+    if !kept.isEmpty {
+        return nil
+    }
+    return made.isEmpty ? [] : .links
+}
+
 /// Below this much free space nothing is kept in order to be deleted for everyone: the database could fail to store the copy.
 private let tghubMinFreeSpaceForKeeping: Int64 = 20 * 1024 * 1024
 
@@ -1214,7 +1234,8 @@ public final class TGHubMessageHistoryContext {
         return TGHubDeletedMessageAttribute(deletedAt: timestamp, originalNamespace: message.id.namespace, burnt: burnt, viewed: viewed, isDeleted: true, noForwards: message.isCopyProtected(), selfDestruct: message.containsSecretMedia, keptByMe: keptByMe, isExpired: isExpired)
     }
 
-    private func storeCopies(_ copies: [StoreMessage], peerIds: Set<PeerId>, transaction: Transaction) {
+    /// `completions`: by the id of a copy kept before, what it takes over.
+    private func storeCopies(_ copies: [StoreMessage], peerIds: Set<PeerId>, completions: [MessageId: TGHubCopyCompletion] = [:], transaction: Transaction) {
         if copies.isEmpty {
             return
         }
@@ -1243,7 +1264,13 @@ public final class TGHubMessageHistoryContext {
             // Or it is kept by me now, and the copy of before has a placeholder: the message may go for everyone with its file.
             // What came with TGHub Sync has a rich message in words; the page takes their place.
             let isKeptByMe = copy.attributes.contains(where: { ($0 as? TGHubDeletedMessageAttribute)?.keptByMe == true })
-            if let richText = tghubRichText(copy.attributes), let current = transaction.getMessage(id), tghubHasOnlyWords(current) {
+            let completion = completions[id] ?? []
+            if !completion.isEmpty {
+                self.complete(id, with: copy, completion, transaction: transaction)
+            }
+            if completion.contains(.media) {
+                // Its files are those of the copy kept before now.
+            } else if let richText = tghubRichText(copy.attributes), let current = transaction.getMessage(id), tghubHasOnlyWords(current) {
                 transaction.updateMessage(id, update: { current in
                     let attributes = current.attributes.filter { !($0 is TextEntitiesMessageAttribute) } + [richText]
                     return .update(tghubStoreMessage(current, text: copy.text, media: current.media, attributes: attributes))
@@ -1281,6 +1308,42 @@ public final class TGHubMessageHistoryContext {
         })
     }
 
+    /// Gives the copy kept before what it lacks and `copy`, just made of the same message, has. The files it had go.
+    private func complete(_ id: MessageId, with copy: StoreMessage, _ completion: TGHubCopyCompletion, transaction: Transaction) {
+        guard let before = transaction.getMessage(id) else {
+            return
+        }
+        var media = before.media
+        var attributes = before.attributes
+        if completion.contains(.links), let entities = copy.attributes.first(where: { $0 is TextEntitiesMessageAttribute }) {
+            attributes = attributes.filter { !($0 is TextEntitiesMessageAttribute) } + [entities]
+        }
+        if completion.contains(.media) {
+            media = copy.media
+            let made = copy.attributes.compactMap { $0 as? TGHubDeletedMessageAttribute }.first
+            attributes = attributes.map { attribute -> MessageAttribute in
+                if let facts = attribute as? TGHubDeletedMessageAttribute {
+                    return facts.with(mediaInfo: made?.mediaInfo)
+                }
+                return attribute
+            }
+            if let richText = tghubRichText(copy.attributes) {
+                attributes = attributes.filter { !($0 is RichTextMessageAttribute) } + [richText.tghubAdding(before.richText)]
+            }
+        }
+        transaction.updateMessage(id, update: { current in
+            return .update(tghubStoreMessage(current, media: media, attributes: attributes))
+        })
+        guard completion.contains(.media), let after = transaction.getMessage(id) else {
+            return
+        }
+        if tghubSyncOwnResource(media) != nil, let shown = before.media.first(where: { !($0 is TelegramMediaWebpage) }), let applier = self.rowsApplier(transaction: transaction), let key = tghubSyncMessageKey(id: before.tghubOriginalId, timestamp: before.timestamp, accountPeerId: self.accountPeerId) {
+            applier.ownFileCame(.copy(key), insteadOf: shown)
+        }
+        let kept = Set(after.tghubFiles.flatMap(tghubLocalResources).map(\.id))
+        self.removeResources(before.tghubFiles.flatMap(tghubLocalResources).map(\.id).filter { !kept.contains($0) })
+    }
+
     /// "Delete for everyone, keep for me": copies of these messages, made before they are deleted, whoever wrote them;
     /// downloaded files are copied whatever the media settings say. Returns what may now be deleted for everyone
     /// (`tghubKeepingDeletion`); what has to stay, and why, is in `result`.
@@ -1294,6 +1357,7 @@ public final class TGHubMessageHistoryContext {
         var copyIds: [MessageId: MessageId] = [:]
         var made: [MessageId: StoreMessage] = [:]
         var unsavedMedia = Set<MessageId>()
+        var completions: [MessageId: TGHubCopyCompletion] = [:]
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
@@ -1332,7 +1396,9 @@ public final class TGHubMessageHistoryContext {
                 files.append(.notHere)
             }
             let copy = self.copy(of: message, keptMedia: keptMedia, keptRichText: keptRichText, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
-            let copyCanStand = transaction.getMessage(tghubCopyId(cloudId)).map { self.canStand($0, for: copy, transaction: transaction) } ?? true
+            let before = transaction.getMessage(tghubCopyId(cloudId))
+            let completion = before.flatMap { self.completion(of: $0, by: copy, links: tghubHiddenLinks(message.attributes), transaction: transaction) }
+            let copyCanStand = before == nil || completion != nil
             // The room is looked at after the files were copied: the database needs some as well.
             let hasRoom = tghubHasRoomForKeeping(freeSpace: self.freeSpaceForKeeping)
             let isWholePage = tghubRichText(copy.attributes)?.tghubPage.isComplete ?? true
@@ -1349,12 +1415,13 @@ public final class TGHubMessageHistoryContext {
                 continue
             }
             copyIds[id] = tghubCopyId(cloudId)
+            completions[tghubCopyId(cloudId)] = completion
             copies.append(copy)
             made[id] = copy
             peerIds.insert(id.peerId)
             let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
         }
-        self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
+        self.storeCopies(copies, peerIds: peerIds, completions: completions, transaction: transaction)
         let deletion = tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { id in
             guard let copyId = copyIds[id] else {
                 return false
@@ -1369,44 +1436,73 @@ public final class TGHubMessageHistoryContext {
         return deletion.deleted
     }
 
-    /// Whether the copy kept before can stand for `made`, the copy of the message as it is now: the first copy stays. Not with
-    /// another text or file, as the message was edited since, nor without the file, unless `made` can give it.
-    private func canStand(_ before: Message, for made: StoreMessage, transaction: Transaction) -> Bool {
+    /// Whether the copy kept before can stand for `made`, the copy of the message as it is now, and what it takes over from it
+    /// for that. nil if it cannot: the message has another text, link or file, so it was edited since, or its media was erased
+    /// from another device. `links`: the message's own.
+    private func completion(of before: Message, by made: StoreMessage, links: [MessageTextEntity], transaction: Transaction) -> TGHubCopyCompletion? {
         let richText = tghubRichText(made.attributes)
         if richText != nil && tghubHasOnlyWords(before) {
             // The page takes their place.
-            return true
+            return []
         }
         // A link the text does not show may have been changed since.
-        if before.text != made.text || tghubHiddenLinks(before.attributes) != tghubHiddenLinks(made.attributes) || !tghubIsSamePage(before.richText, richText) {
-            return false
+        guard before.text == made.text, tghubIsSamePage(before.richText, richText), var result = tghubLinksCompletion(kept: tghubHiddenLinks(before.attributes), now: links, made: tghubHiddenLinks(made.attributes)) else {
+            return nil
         }
         if let richText {
             let media = before.richText?.tghubPage.rawMedia ?? [:]
-            return richText.tghubPage.rawMedia.allSatisfy { id, item in
+            let hasAll = richText.tghubPage.rawMedia.allSatisfy { id, item in
                 return media[id].map { tghubLocalResources(item).isEmpty || self.keptFileSize($0) != nil } ?? false
             }
+            if !hasAll {
+                result.insert(.media)
+            }
+            return result
         }
         guard let own = made.media.first(where: { !tghubLocalResources($0).isEmpty }) else {
-            return !tghubLacksFile(before.media, of: made.media)
+            return tghubLacksFile(before.media, of: made.media) ? nil : result
         }
         let size = self.keptFileSize(own)
-        let isLive = (own as? TelegramMediaImage)?.video != nil
-        return before.media.contains(where: { media in
-            if isLive, let image = media as? TelegramMediaImage, image.video == nil {
-                // Without what moves in it, or from another device, which passes on only the photo.
-                return false
+        let isErased = self.isMediaErased(ofCopy: before, transaction: transaction)
+        var canTakeOver = false
+        for media in before.media {
+            if media is TelegramMediaExpiredContent {
+                if !isErased {
+                    return result
+                }
+                continue
             }
+            if tghubLocalResources(media).isEmpty && type(of: media) != type(of: own) {
+                continue
+            }
+            // A live photo of before without what moves in it, or from another device, which passes on only the photo.
+            let isOnlyPhoto = (own as? TelegramMediaImage)?.video != nil && (media as? TelegramMediaImage).map { $0.video == nil } ?? false
+            let isSameFile: Bool
             if media.id?.namespace == Namespaces.Media.TGHubSync {
                 // From another device: the same file, or a smaller one, which this one takes the place of.
                 let shownSize = tghubLocalResources(media).first?.size
-                return shownSize == nil || shownSize == size || self.smallerServerMedium(before.media, than: own) != nil
+                isSameFile = shownSize == nil || shownSize == size || self.smallerServerMedium(before.media, than: own) != nil
+            } else {
+                let keptSize = self.keptFileSize(media)
+                if keptSize == nil && type(of: media) == type(of: own) {
+                    // Its file is gone, or never was copied.
+                    canTakeOver = true
+                    continue
+                }
+                isSameFile = size != nil && keptSize == size
             }
-            if media is TelegramMediaExpiredContent {
-                return !self.isMediaErased(ofCopy: before, transaction: transaction)
+            if isSameFile && !isOnlyPhoto {
+                return result
             }
-            return size != nil && self.keptFileSize(media) == size
-        })
+            if isSameFile {
+                canTakeOver = true
+            }
+        }
+        if canTakeOver && !isErased {
+            result.insert(.media)
+            return result
+        }
+        return nil
     }
 
     /// The size of the file a copy has for this medium; nil when it is not there.

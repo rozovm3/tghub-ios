@@ -24,6 +24,15 @@ extension RichTextMessageAttribute {
         return RichTextMessageAttribute(instantPage: page.tghubWith(blocks: page.blocks, rawMedia: media), fullInstantPage: nil)
     }
 
+    /// With the files of `other`, a copy of the same page, that this one has not.
+    func tghubAdding(_ other: RichTextMessageAttribute?) -> RichTextMessageAttribute {
+        guard let other else {
+            return self
+        }
+        let page = self.tghubPage
+        return RichTextMessageAttribute(instantPage: page.tghubWith(blocks: page.blocks, rawMedia: page.rawMedia.merging(other.tghubPage.rawMedia, uniquingKeysWith: { own, _ in own })), fullInstantPage: nil)
+    }
+
     /// Without the media of these kinds; nil when it has none of them.
     func tghubRemoving(_ kinds: Set<TGHubSavedKind>) -> (attribute: RichTextMessageAttribute, removed: [Media])? {
         var removed: [Media] = []

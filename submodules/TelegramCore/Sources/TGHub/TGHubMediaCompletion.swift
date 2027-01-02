@@ -32,6 +32,12 @@ func tghubMainResource(_ media: Media) -> TelegramMediaResource? {
     return (media as? TelegramMediaFile)?.resource
 }
 
+/// Whether the file comes from Telegram's server. One just sent from here may still point at a file or a photo outside the
+/// app's storage, which may have been changed since: that is not what was sent.
+func tghubIsFromServer(_ resource: TelegramMediaResource) -> Bool {
+    return resource is TelegramMultipartFetchableResource
+}
+
 /// A placeholder that waits for its file.
 struct TGHubUnfinishedMedia {
     enum Target: Equatable {
@@ -160,7 +166,7 @@ extension TGHubMessageHistoryContext {
             return false
         }
         for media in message.media {
-            if let resource = tghubMainResource(media) {
+            if let resource = tghubMainResource(media), tghubIsFromServer(resource) {
                 self.mediaCompletion?.add(TGHubUnfinishedMedia(target: target, media: media, resource: resource, originalIds: originalIds, mayBegin: self.beginsForDeleted(message)))
                 return true
             }

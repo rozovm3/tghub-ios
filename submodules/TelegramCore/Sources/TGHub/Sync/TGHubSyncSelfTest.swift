@@ -1130,6 +1130,7 @@ private final class TGHubSyncSelfTest {
         let bought = TelegramMediaPaidContent(amount: 1, extendedMedia: [.full(media: large), .full(media: video)])
         self.check("paid media cleared by kind", tghubCleared(bought, kinds: [.videos]).map { tghubLocalResources($0).map(\.fileId) == [7] } ?? false)
         self.check("paid media cleared whole", tghubCleared(bought, kinds: [.videos, .files]) is TelegramMediaExpiredContent && tghubCleared(bought, kinds: [.photos]) == nil)
+        self.check("only Telegram's server is asked", !tghubIsFromServer(LocalFileReferenceMediaResource(localFilePath: "", randomId: 1)) && !tghubIsFromServer(LocalFileMediaResource(fileId: 1)) && tghubIsFromServer(CloudDocumentMediaResource(datacenterId: 1, fileId: 1, accessHash: 1, size: 1, fileReference: nil, fileName: nil)))
         self.check("what is still to come of a file", tghubMissingSize(10, stored: 4) == 6 && tghubMissingSize(10, stored: 0) == 10 && tghubMissingSize(10, stored: 16) == 0)
         self.check("the files of paid media", tghubPaidMedia(paid).count == 1 && tghubLocalResources(paid).count == 1 && tghubPaidMedia(large).isEmpty)
 

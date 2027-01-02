@@ -1358,6 +1358,7 @@ public final class TGHubMessageHistoryContext {
         var made: [MessageId: StoreMessage] = [:]
         var unsavedMedia = Set<MessageId>()
         var completions: [MessageId: TGHubCopyCompletion] = [:]
+        var lastPath: String?
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
@@ -1396,6 +1397,10 @@ public final class TGHubMessageHistoryContext {
                 files.append(.notHere)
             }
             let copy = self.copy(of: message, keptMedia: keptMedia, keptRichText: keptRichText, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
+            let paths = self.paths(of: copy)
+            if !paths.allSatisfy({ tghubFlush(path: $0, toDisk: false) }) {
+                files.append(.failed)
+            }
             let before = transaction.getMessage(tghubCopyId(cloudId))
             let completion = before.flatMap { self.completion(of: $0, by: copy, links: tghubHiddenLinks(message.attributes), transaction: transaction) }
             let copyCanStand = before == nil || completion != nil
@@ -1416,10 +1421,15 @@ public final class TGHubMessageHistoryContext {
             }
             copyIds[id] = tghubCopyId(cloudId)
             completions[tghubCopyId(cloudId)] = completion
+            lastPath = paths.last ?? lastPath
             copies.append(copy)
             made[id] = copy
             peerIds.insert(id.peerId)
             let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
+        }
+        if let lastPath {
+            // The disk writes out all it was given before, not only this file.
+            let _ = tghubFlush(path: lastPath, toDisk: true)
         }
         self.storeCopies(copies, peerIds: peerIds, completions: completions, transaction: transaction)
         let deletion = tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { id in
@@ -1503,6 +1513,11 @@ public final class TGHubMessageHistoryContext {
             return result
         }
         return nil
+    }
+
+    /// The files of a copy just made that are here.
+    private func paths(of copy: StoreMessage) -> [String] {
+        return copy.tghubFiles.flatMap(tghubLocalResources).compactMap { self.postbox.mediaBox.completedResourceStoragePath(id: $0.id) }
     }
 
     /// The size of the file a copy has for this medium; nil when it is not there.

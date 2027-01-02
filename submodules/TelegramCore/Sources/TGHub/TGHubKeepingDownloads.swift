@@ -97,7 +97,7 @@ extension TGHubMessageHistoryContext {
             for media in message.tghubFiles {
                 // Of a live photo also what moves in it.
                 for resource in [tghubResourceToKeep(media), (media as? TelegramMediaImage)?.video?.resource] {
-                    guard let resource, self.postbox.mediaBox.completedResourceStoragePath(id: resource.id) == nil, resourceIds.insert(resource.id).inserted else {
+                    guard let resource, tghubIsFromServer(resource), self.postbox.mediaBox.completedResourceStoragePath(id: resource.id) == nil, resourceIds.insert(resource.id).inserted else {
                         continue
                     }
                     let size = TGHubFileToKeep.size(of: resource, in: media)
@@ -107,6 +107,21 @@ extension TGHubMessageHistoryContext {
         }
         return result
     }
+}
+
+/// Has the system write out what it still holds back of this file. `toDisk`: the disk too.
+func tghubFlush(path: String, toDisk: Bool) -> Bool {
+    let file = open(path, O_RDONLY)
+    if file < 0 {
+        return false
+    }
+    defer {
+        close(file)
+    }
+    if toDisk && fcntl(file, F_FULLFSYNC) == 0 {
+        return true
+    }
+    return fsync(file) == 0
 }
 
 /// Telegram's own download of one file: the bytes that are here, and whether it has ended well once it has ended.
@@ -136,7 +151,15 @@ private func tghubDownload(_ file: TGHubFileToKeep, mediaBox: MediaBox) -> Signa
         return .single(false)
     }
     let ended = Signal<Bool?, NoError>.single(nil)
-    |> then(fetched |> map(Optional.init))
+    |> then(fetched
+    |> deliverOn(Queue.concurrentDefaultQueue())
+    |> map { isHere -> Bool? in
+        if isHere, let path = mediaBox.completedResourceStoragePath(id: file.resource.id) {
+            // Here, so that little is left to write out while the database waits for the copies.
+            let _ = tghubFlush(path: path, toDisk: false)
+        }
+        return isHere
+    })
     return combineLatest(received, ended)
     |> map { received, isHere -> (received: Int64, isHere: Bool?) in
         return (received, isHere)

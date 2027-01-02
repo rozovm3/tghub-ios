@@ -1121,6 +1121,11 @@ private final class TGHubSyncSelfTest {
         let page: ([InstantPageBlock]) -> InstantPage = { InstantPage(blocks: $0, rawMedia: [:], isComplete: true, rtl: false, url: "", views: nil) }
         self.check("a page with an unknown part", page([.details(title: .empty, blocks: [.unsupported], expanded: true)]).tghubHasUnknownParts && !page([.divider]).tghubHasUnknownParts)
         let paid = TelegramMediaPaidContent(amount: 1, extendedMedia: [.full(media: large), .preview(dimensions: nil, immediateThumbnailData: nil, videoDuration: nil)])
+        let video = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 8), partialReference: nil, resource: LocalFileMediaResource(fileId: 8), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "video/mp4", size: nil, attributes: [.Video(duration: 1.0, size: PixelDimensions(width: 1, height: 1), flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: [])
+        let bought = TelegramMediaPaidContent(amount: 1, extendedMedia: [.full(media: large), .full(media: video)])
+        self.check("paid media cleared by kind", tghubCleared(bought, kinds: [.videos]).map { tghubLocalResources($0).map(\.fileId) == [7] } ?? false)
+        self.check("paid media cleared whole", tghubCleared(bought, kinds: [.videos, .files]) is TelegramMediaExpiredContent && tghubCleared(bought, kinds: [.photos]) == nil)
+        self.check("what is still to come of a file", tghubMissingSize(10, stored: 4) == 6 && tghubMissingSize(10, stored: 0) == 10 && tghubMissingSize(10, stored: 16) == 0)
         self.check("the files of paid media", tghubPaidMedia(paid).count == 1 && tghubLocalResources(paid).count == 1 && tghubPaidMedia(large).isEmpty)
 
         // The messages of one second stand by their ids, deleted or not, in whichever order the copies came.

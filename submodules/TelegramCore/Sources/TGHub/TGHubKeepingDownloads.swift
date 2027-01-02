@@ -39,10 +39,21 @@ private struct TGHubFileToKeep {
     let message: Message
     let media: Media
     let resource: TelegramMediaResource
+    /// What is here of it already takes up its room.
+    let missing: Int64
 
     var size: Int64 {
-        return max(0, self.resource.size ?? (self.media as? TelegramMediaFile)?.size ?? 0)
+        return TGHubFileToKeep.size(of: self.resource, in: self.media)
     }
+
+    static func size(of resource: TelegramMediaResource, in media: Media) -> Int64 {
+        return max(0, resource.size ?? (media as? TelegramMediaFile)?.size ?? 0)
+    }
+}
+
+/// What is still to come of a file of which `stored` bytes are here; the system may have given them some more room.
+func tghubMissingSize(_ size: Int64, stored: Int64) -> Int64 {
+    return max(0, size - max(0, stored))
 }
 
 /// What to download so that the copy is complete; nil for what a copy does not take the file of.
@@ -54,8 +65,8 @@ private func tghubResourceToKeep(_ media: Media) -> TelegramMediaResource? {
     return (media as? TelegramMediaFile)?.resource as? SecretFileMediaResource
 }
 
-/// Which files there is room for, taken in order, when `freeSpace` is what the device has. A copy made by the system takes
-/// no room of its own.
+/// Which files there is room for, taken in order, when `freeSpace` is what the device has; `sizes`: what is still to come of
+/// each. The copies need no room: on the file system of iOS a copy shares the bytes of its file.
 func tghubFittingDownloads(_ sizes: [Int64], freeSpace: Int64?) -> [Bool] {
     var total: Int64 = 0
     return sizes.map { size -> Bool in
@@ -89,7 +100,8 @@ extension TGHubMessageHistoryContext {
                     guard let resource, self.postbox.mediaBox.completedResourceStoragePath(id: resource.id) == nil, resourceIds.insert(resource.id).inserted else {
                         continue
                     }
-                    result.append(TGHubFileToKeep(message: message, media: media, resource: resource))
+                    let size = TGHubFileToKeep.size(of: resource, in: media)
+                    result.append(TGHubFileToKeep(message: message, media: media, resource: resource, missing: tghubMissingSize(size, stored: self.postbox.mediaBox.fileSizeForId(resource.id))))
                 }
             }
         }
@@ -165,7 +177,7 @@ public extension TelegramEngine.Messages {
             return history.filesToKeep(messageIds, transaction: transaction)
         }
         |> mapToSignal { wanted -> Signal<TGHubKeepingDownload, NoError> in
-            let fits = tghubFittingDownloads(wanted.map(\.size), freeSpace: history.freeSpaceForKeeping)
+            let fits = tghubFittingDownloads(wanted.map(\.missing), freeSpace: history.freeSpaceForKeeping)
             let files = zip(wanted, fits).filter { $0.1 }.map { $0.0 }
             let lacksRoom = files.count < wanted.count
             if files.isEmpty {

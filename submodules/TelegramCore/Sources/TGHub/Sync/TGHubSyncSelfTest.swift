@@ -1097,14 +1097,25 @@ private final class TGHubSyncSelfTest {
         self.check("nothing goes without a copy", lost.deleted.isEmpty && lost.left == [sent, secret])
         let cloud = Namespaces.Message.Cloud
         let local = Namespaces.Message.Local
-        self.check("what is kept", tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isPartial: false) == .copy && tghubKeepingWay(namespace: local, isService: false, isSent: true, isPartial: false) == .copy)
-        self.check("what goes without a copy", tghubKeepingWay(namespace: cloud, isService: true, isSent: false, isPartial: false) == .withoutCopy && tghubKeepingWay(namespace: local, isService: false, isSent: false, isPartial: false) == .withoutCopy)
-        self.check("what stays", tghubKeepingWay(namespace: Namespaces.Message.ScheduledCloud, isService: false, isSent: false, isPartial: false) == .stays && tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isPartial: true) == .stays)
+        self.check("what is kept", tghubKeepingWay(namespace: cloud, isService: false, isSent: false) == .copy && tghubKeepingWay(namespace: local, isService: false, isSent: true) == .copy)
+        self.check("what goes without a copy", tghubKeepingWay(namespace: cloud, isService: true, isSent: false) == .withoutCopy && tghubKeepingWay(namespace: local, isService: false, isSent: false) == .withoutCopy)
+        self.check("what stays", tghubKeepingWay(namespace: Namespaces.Message.ScheduledCloud, isService: false, isSent: false) == .stays)
         self.check("a file was copied whole", tghubIsWholeCopy(5, of: 5) && !tghubIsWholeCopy(3, of: 5) && !tghubIsWholeCopy(nil, of: 5) && !tghubIsWholeCopy(nil, of: nil))
         let placeholder = TelegramMediaExpiredContent(data: .file)
         self.check("a copy lacks the file", tghubLacksFile([placeholder], of: []) && !tghubLacksFile([placeholder], of: [placeholder]) && !tghubLacksFile([], of: [placeholder]))
         self.check("room for a copy", tghubHasRoomForKeeping(freeSpace: nil) && tghubHasRoomForKeeping(freeSpace: 1 << 30) && !tghubHasRoomForKeeping(freeSpace: 1 << 20))
-        self.check("a copy is complete enough", tghubIsCompleteEnough([]) && tghubIsCompleteEnough([.copied, .notHere]) && !tghubIsCompleteEnough([.copied, .failed]))
+        self.check("a copy is complete enough", tghubIsCompleteEnough([], withoutMedia: false) && tghubIsCompleteEnough([.copied], withoutMedia: false) && !tghubIsCompleteEnough([.copied, .notHere], withoutMedia: false) && !tghubIsCompleteEnough([.copied, .failed], withoutMedia: false))
+        self.check("the user does without the media", tghubIsCompleteEnough([.copied, .notHere, .failed], withoutMedia: true))
+        let link: (String) -> [MessageAttribute] = { url in
+            return [TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: 0 ..< 2, type: .Bold), MessageTextEntity(range: 0 ..< 2, type: .TextUrl(url: url))])]
+        }
+        self.check("a hidden link was changed", tghubHiddenLinks(link("a")) == tghubHiddenLinks(link("a")) && tghubHiddenLinks(link("a")) != tghubHiddenLinks(link("b")) && tghubHiddenLinks([]).isEmpty)
+        let megabyte: Int64 = 1 << 20
+        self.check("room for the downloads", tghubFittingDownloads([30 * megabyte, 50 * megabyte, 10 * megabyte], freeSpace: 65 * megabyte) == [true, false, true] && tghubFittingDownloads([5], freeSpace: nil) == [true] && tghubFittingDownloads([0], freeSpace: megabyte) == [false])
+        let large = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 7), partialReference: nil, resource: LocalFileMediaResource(fileId: 7), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/zip", size: nil, attributes: [], alternativeRepresentations: [])
+        self.check("over the limit of Sync", tghubIsOverSyncLimit(large, size: 2048 * megabyte) && !tghubIsOverSyncLimit(large, size: megabyte) && !tghubIsOverSyncLimit(placeholder, size: 2048 * megabyte))
+        let paid = TelegramMediaPaidContent(amount: 1, extendedMedia: [.full(media: large), .preview(dimensions: nil, immediateThumbnailData: nil, videoDuration: nil)])
+        self.check("the files of paid media", tghubPaidMedia(paid).count == 1 && tghubLocalResources(paid).count == 1 && tghubPaidMedia(large).isEmpty)
 
         // The messages of one second stand by their ids, deleted or not, in whichever order the copies came.
         let index: (Int32, Bool, Int32) -> MessageIndex = { id, isCopy, timestamp in

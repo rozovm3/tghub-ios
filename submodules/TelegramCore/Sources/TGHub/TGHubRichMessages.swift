@@ -61,14 +61,12 @@ func tghubRichText(_ attributes: [MessageAttribute]) -> RichTextMessageAttribute
 }
 
 private func tghubFilesOf(media: [Media], richText: RichTextMessageAttribute?) -> [Media] {
-    guard let richText else {
-        return media
-    }
-    return media + Array(richText.tghubPage.rawMedia.values)
+    let media = media + (richText.map { Array($0.tghubPage.rawMedia.values) } ?? [])
+    return media + media.flatMap(tghubPaidMedia)
 }
 
 extension Message {
-    /// Of a kept copy: its media and those of its page.
+    /// Its media, those of its page if it is a rich message, and what is in paid media.
     var tghubFiles: [Media] {
         return tghubFilesOf(media: self.media, richText: self.richText)
     }

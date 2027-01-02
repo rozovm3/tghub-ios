@@ -422,12 +422,35 @@ public struct TGHubStrings {
     public func mediaCount(_ count: Int) -> String { return self.pick("Медиа: \(count)", "Media: \(count)") }
     public var deleteHere: String { return self.pick("Удалить у себя", "Delete here") }
     public var deleteForEveryoneKeepForMe: String { return self.pick("Удалить у всех, оставить у себя", "Delete for everyone, keep for me") }
-    public func notKept(_ count: Int) -> String {
+    public func notKept(_ count: Int, lacksRoom: Bool) -> String {
+        if lacksRoom {
+            return self.pick("На устройстве мало места. Не удалось сохранить сообщений: \(count). У всех они не удалены.", "Not enough space on this device. Messages that could not be kept and were not deleted for everyone: \(count).")
+        }
         if count == 1 {
             return self.pick("Одно сообщение не удалось сохранить, поэтому у всех оно не удалено.", "One message could not be kept, so it was not deleted for everyone.")
         }
         return self.pick("Не удалось сохранить сообщений: \(count). У всех они не удалены.", "\(count) messages could not be kept, so they were not deleted for everyone.")
     }
+    public var keepingDownload: String { return self.pick("Загрузка медиа", "Downloading Media") }
+    public func keepingProgress(received: String, total: String) -> String { return self.pick("\(received) из \(total)", "\(received) of \(total)") }
+    public var keepingDownloadInfo: String { return self.pick("Сообщения удалятся у всех, когда их медиа сохранится на этом устройстве.", "The messages will be deleted for everyone once their media is saved on this device.") }
+    public var overSyncLimit: String { return self.pick("Файл больше предела Sync останется только на этом устройстве.", "A file over the Sync limit stays on this device only.") }
+    public var keepingInterrupted: String { return self.pick("Загрузка прервана. У всех ничего не удалено.", "The download was interrupted. Nothing was deleted for everyone.") }
+    public var mediaNotSaved: String { return self.pick("Не удалось сохранить медиа", "Media Could Not Be Saved") }
+    public func mediaNotSavedInfo(_ count: Int, reason: TGHubUnsavedReason) -> String {
+        let text: String
+        switch reason {
+        case .noNetwork:
+            text = self.pick("Нет сети.", "No network.")
+        case .noRoom:
+            text = self.pick("На устройстве мало места.", "Not enough space on this device.")
+        case .unavailable:
+            text = self.pick("Файл недоступен.", "The file is unavailable.")
+        }
+        return text + " " + self.pick("Сообщений: \(count). У всех они пока не удалены.", "Messages not deleted for everyone yet: \(count).")
+    }
+    public var retryKeeping: String { return self.pick("Повторить", "Retry") }
+    public var deleteWithoutMedia: String { return self.pick("Удалить без медиа", "Delete Without Media") }
     public var storage: String { return self.pick("Хранение", "Storage") }
     public var retentionForever: String { return self.pick("Всегда", "Forever") }
     public var retentionYear: String { return self.pick("1 год", "1 year") }

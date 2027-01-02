@@ -653,24 +653,28 @@ func tghubKeepingDeletion(_ ids: [MessageId], needsNoCopy: (MessageId) -> Bool, 
 enum TGHubCopiedFile {
     /// Copied, or there is none to copy.
     case copied
-    /// Not downloaded: the copy has a placeholder, which a download may still fill. Or only Telegram's server has it: what paid
-    /// media and a poll show is not copied.
+    /// Not downloaded: the copy has a placeholder, which a download may still fill. Or only Telegram's server has it: what a poll
+    /// and paid media that is not paid for show is not copied.
     case notHere
     /// On this device, but it could not be copied (a full disk).
     case failed
 }
 
 /// "Delete for everyone, keep for me": whether a copy with these files is complete enough for its message to go for everyone.
-/// The only place that decides it.
-func tghubIsCompleteEnough(_ files: [TGHubCopiedFile]) -> Bool {
-    return files.allSatisfy { file in
-        switch file {
-        case .copied, .notHere:
+/// The only place that decides it. `withoutMedia`: the user has been asked, and does without what could not be saved.
+func tghubIsCompleteEnough(_ files: [TGHubCopiedFile], withoutMedia: Bool) -> Bool {
+    return withoutMedia || files.allSatisfy { $0 == .copied }
+}
+
+/// The links a text does not show, by which two messages may differ that read the same.
+func tghubHiddenLinks(_ attributes: [MessageAttribute]) -> [MessageTextEntity] {
+    let entities = attributes.compactMap { $0 as? TextEntitiesMessageAttribute }.first?.entities ?? []
+    return entities.filter { entity in
+        if case .TextUrl = entity.type {
             return true
-        case .failed:
-            return false
         }
-    }
+        return false
+    }.sorted(by: { $0.range.lowerBound < $1.range.lowerBound })
 }
 
 /// Below this much free space nothing is kept in order to be deleted for everyone: the database could fail to store the copy.
@@ -704,14 +708,13 @@ enum TGHubKeepingWay {
     case stays
 }
 
-/// `isSent`: a Local message that went out, in a secret chat or just now, while it waits for its Cloud id. `isPartial`:
-/// only the beginning of a long rich message is here, and a copy would have no more.
-func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bool, isPartial: Bool) -> TGHubKeepingWay {
+/// `isSent`: a Local message that went out, in a secret chat or just now, while it waits for its Cloud id.
+func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bool) -> TGHubKeepingWay {
     switch namespace {
     case Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming:
-        return isService ? .withoutCopy : (isPartial ? .stays : .copy)
+        return isService ? .withoutCopy : .copy
     case Namespaces.Message.Local:
-        return isSent && !isService ? (isPartial ? .stays : .copy) : .withoutCopy
+        return isSent && !isService ? .copy : .withoutCopy
     default:
         return .stays
     }
@@ -720,7 +723,7 @@ func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bo
 private func tghubKeepingWay(_ message: Message) -> TGHubKeepingWay {
     // The attribute: DeferredCloudIds.swift.
     let isSent = tghubIsSentSecretChatMessage(message) || message.attributes.contains(where: { $0 is DeferredCloudIdMessageAttribute })
-    return tghubKeepingWay(namespace: message.id.namespace, isService: message.media.contains(where: { $0 is TelegramMediaAction }), isSent: isSent, isPartial: message.richText.map { !$0.tghubPage.isComplete } ?? false)
+    return tghubKeepingWay(namespace: message.id.namespace, isService: message.media.contains(where: { $0 is TelegramMediaAction }), isSent: isSent)
 }
 
 /// Whether "Delete for everyone, keep for me" can keep this message.
@@ -1074,7 +1077,7 @@ public final class TGHubMessageHistoryContext {
             media = media.filter { !($0 is TelegramMediaWebpage) }
         }
         let keep: (Media) -> Media? = { item in
-            if TGHubMediaKinds(item) != nil && !kinds.settings.savesMedia(item, in: kinds.mediaKind) {
+            if ([item] + tghubPaidMedia(item)).contains(where: { TGHubMediaKinds($0) != nil && !kinds.settings.savesMedia($0, in: kinds.mediaKind) }) {
                 return tghubUnkeptMedia(item)
             }
             return self.copyMedia(item)
@@ -1254,9 +1257,9 @@ public final class TGHubMessageHistoryContext {
     }
 
     /// "Delete for everyone, keep for me": copies of these messages, made before they are deleted, whoever wrote them;
-    /// downloaded files are copied whatever the media settings say. Returns what may now be deleted for everyone and what
-    /// has to stay (`tghubKeepingDeletion`).
-    private func keepCopies(of ids: [MessageId], transaction: Transaction) -> (deleted: [MessageId], left: [MessageId]) {
+    /// downloaded files are copied whatever the media settings say. Returns what may now be deleted for everyone
+    /// (`tghubKeepingDeletion`); what has to stay, and why, is in `result`.
+    private func keepCopies(of ids: [MessageId], withoutMedia: Bool, result: inout TGHubKeepingResult, transaction: Transaction) -> [MessageId] {
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
         let now = self.serverTime
         let opened = self.openedSelfDestructingMedia(transaction: transaction)
@@ -1265,6 +1268,9 @@ public final class TGHubMessageHistoryContext {
         var withoutCopy = Set<MessageId>()
         var copyIds: [MessageId: MessageId] = [:]
         var made: [MessageId: StoreMessage] = [:]
+        var unsavedMedia = Set<MessageId>()
+        var largeFiles = Set<MessageId>()
+        let isSyncOn = self.syncApplier(transaction: transaction) != nil
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
@@ -1302,9 +1308,19 @@ public final class TGHubMessageHistoryContext {
             let copy = self.copy(of: message, keptMedia: keptMedia, keptRichText: keptRichText, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
             let copyCanStand = transaction.getMessage(tghubCopyId(cloudId)).map { self.canStand($0, for: copy, transaction: transaction) } ?? true
             // The room is looked at after the files were copied: the database needs some as well.
-            if !tghubIsCompleteEnough(files) || !copyCanStand || !self.hasRoomForKeeping() {
+            let hasRoom = tghubHasRoomForKeeping(freeSpace: self.freeSpaceForKeeping)
+            let isWholePage = tghubRichText(copy.attributes)?.tghubPage.isComplete ?? true
+            if !hasRoom || !isWholePage || !copyCanStand || !tghubIsCompleteEnough(files, withoutMedia: withoutMedia) {
+                if !hasRoom {
+                    result.lacksRoom = true
+                } else if isWholePage && copyCanStand {
+                    unsavedMedia.insert(id)
+                }
                 self.removeFiles(of: [copy])
                 continue
+            }
+            if isSyncOn && copy.media.contains(where: { media in self.keptFileSize(media).map { tghubIsOverSyncLimit(media, size: $0) } ?? false }) {
+                largeFiles.insert(id)
             }
             copyIds[id] = tghubCopyId(cloudId)
             copies.append(copy)
@@ -1313,7 +1329,7 @@ public final class TGHubMessageHistoryContext {
             let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
         }
         self.storeCopies(copies, peerIds: peerIds, transaction: transaction)
-        return tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { id in
+        let deletion = tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { id in
             guard let copyId = copyIds[id] else {
                 return false
             }
@@ -1322,6 +1338,10 @@ public final class TGHubMessageHistoryContext {
             }
             return made[id].map { !tghubLacksFile(stored.media, of: $0.media) && (stored.richText != nil || tghubRichText($0.attributes) == nil) } ?? true
         })
+        result.unsavedMedia = deletion.left.filter { unsavedMedia.contains($0) }
+        result.leftCount = deletion.left.count - result.unsavedMedia.count
+        result.isOverSyncLimit = deletion.deleted.contains(where: { largeFiles.contains($0) })
+        return deletion.deleted
     }
 
     /// Whether the copy kept before can stand for `made`, the copy of the message as it is now: the first copy stays. Not with
@@ -1332,7 +1352,8 @@ public final class TGHubMessageHistoryContext {
             // The page takes their place.
             return true
         }
-        if before.text != made.text || !tghubIsSamePage(before.richText, richText) {
+        // A link the text does not show may have been changed since.
+        if before.text != made.text || tghubHiddenLinks(before.attributes) != tghubHiddenLinks(made.attributes) || !tghubIsSamePage(before.richText, richText) {
             return false
         }
         if let richText {
@@ -1366,20 +1387,16 @@ public final class TGHubMessageHistoryContext {
         return self.postbox.mediaBox.completedResourceStoragePath(id: resource.id).flatMap { MediaBoxContent.contentSize(path: $0) }
     }
 
-    private func hasRoomForKeeping() -> Bool {
-        let attributes = try? FileManager.default.attributesOfFileSystem(forPath: self.postbox.mediaBox.basePath)
-        return tghubHasRoomForKeeping(freeSpace: (attributes?[FileAttributeKey.systemFreeSize] as? NSNumber)?.int64Value)
-    }
-
     /// Keeps copies of these messages and deletes them for everyone, in one transaction: if the app is closed meanwhile,
     /// the database has both or neither, and no copy stands beside its message, here or, by Sync, on another device. Telegram
-    /// sends the deletion from its own queue, also after a restart. Returns how many messages had to stay.
-    func deleteKeepingCopies(of ids: [MessageId], stateManager: AccountStateManager, transaction: Transaction) -> Int {
-        let result = self.keepCopies(of: ids, transaction: transaction)
-        if !result.deleted.isEmpty {
-            deleteMessagesInteractively(transaction: transaction, stateManager: stateManager, postbox: self.postbox, messageIds: result.deleted, type: .forEveryone, removeIfPossiblyDelivered: true)
+    /// sends the deletion from its own queue, also after a restart.
+    func deleteKeepingCopies(of ids: [MessageId], withoutMedia: Bool, stateManager: AccountStateManager, transaction: Transaction) -> TGHubKeepingResult {
+        var result = TGHubKeepingResult()
+        let deleted = self.keepCopies(of: ids, withoutMedia: withoutMedia, result: &result, transaction: transaction)
+        if !deleted.isEmpty {
+            deleteMessagesInteractively(transaction: transaction, stateManager: stateManager, postbox: self.postbox, messageIds: deleted, type: .forEveryone, removeIfPossiblyDelivered: true)
         }
-        return result.left.count
+        return result
     }
 
     /// Self-destructing media (view-once, timed or a secret chat's) not opened yet, in a chat whose deleted messages
@@ -1646,7 +1663,7 @@ public final class TGHubMessageHistoryContext {
     /// What became of the file of `media` in `kept`, what `copyMedia` has just made of it.
     private func copiedFile(of media: Media, kept: Media?) -> TGHubCopiedFile {
         if media is TelegramMediaPaidContent {
-            return .notHere
+            return kept.map { !tghubLocalResources($0).isEmpty } ?? false ? .copied : .notHere
         }
         if let poll = media as? TelegramMediaPoll {
             return poll.attachedMedia != nil || poll.options.contains(where: { $0.media != nil }) ? .notHere : .copied
@@ -1714,7 +1731,21 @@ public final class TGHubMessageHistoryContext {
             let videoCover = file.videoCover.flatMap(self.copyPhoto)
             return TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: 1 ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: file.previewRepresentations.compactMap(self.copyRepresentation), videoThumbnails: [], videoCover: videoCover, immediateThumbnailData: file.immediateThumbnailData, mimeType: file.mimeType, size: file.size, attributes: file.attributes, alternativeRepresentations: [])
         }
+        if let paid = media as? TelegramMediaPaidContent {
+            return self.copyPaidMedia(paid) ?? paid
+        }
         return media
+    }
+
+    /// Paid media that is paid for; nil if some of it is not here: then it stays as it is.
+    private func copyPaidMedia(_ paid: TelegramMediaPaidContent) -> TelegramMediaPaidContent? {
+        let media = tghubPaidMedia(paid)
+        let kept = media.count == paid.extendedMedia.count ? media.compactMap { self.copyMedia($0) } : []
+        if kept.isEmpty || kept.count < media.count || kept.contains(where: { $0 is TelegramMediaExpiredContent }) {
+            self.removeResources(kept.flatMap(tghubLocalResources).map(\.id))
+            return nil
+        }
+        return paid.withUpdatedExtendedMedia(kept.map { .full(media: $0) })
     }
 
     /// A photo, or a video's cover, with those of its representations that are here; nil when none is.
@@ -1724,18 +1755,6 @@ public final class TGHubMessageHistoryContext {
             return nil
         }
         return TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: 1 ... Int64.max)), representations: representations, videoRepresentations: [], immediateThumbnailData: image.immediateThumbnailData, reference: nil, partialReference: nil, flags: image.flags)
-    }
-}
-
-public extension TelegramEngine.Messages {
-    /// TGHub: "Delete for everyone, keep for me": the messages go for everyone, and copies of them stay here with the
-    /// deleted mark (TGHubMessageHistoryContext.deleteKeepingCopies). Copies among them stay as they are, and so do the messages no
-    /// copy could be made of: the signal gives their number, for `tghubDeleteKeepingCopies` (UndoUI) to tell.
-    func tghubDeleteMessagesKeepingCopies(messageIds: [EngineMessage.Id]) -> Signal<Int, NoError> {
-        let account = self.account
-        return account.postbox.transaction { transaction -> Int in
-            return account.tghubMessageHistory.deleteKeepingCopies(of: messageIds, stateManager: account.stateManager, transaction: transaction)
-        }
     }
 }
 

@@ -36,6 +36,8 @@ swift_library(
         "//submodules/TelegramUI/Components/AnimatedTextComponent",
         "//submodules/Components/ComponentDisplayAdapters",
         "//submodules/PhotoResources",
+        "//submodules/TelegramUI/Components/AlertComponent",
+        "//submodules/TelegramStringFormatting",
     ],
     visibility = [
         "//visibility:public",

@@ -72,8 +72,22 @@ func tghubLocalResources(_ media: Media) -> [LocalFileMediaResource] {
         if let cover = file.videoCover {
             result.append(contentsOf: tghubLocalResources(cover))
         }
+    } else {
+        for item in tghubPaidMedia(media) {
+            result.append(contentsOf: tghubLocalResources(item))
+        }
     }
     return result
+}
+
+/// The media in paid media, as far as it is paid for.
+func tghubPaidMedia(_ media: Media) -> [Media] {
+    return ((media as? TelegramMediaPaidContent)?.extendedMedia ?? []).compactMap { item -> Media? in
+        if case let .full(media) = item {
+            return media
+        }
+        return nil
+    }
 }
 
 func tghubExpiredPlaceholder(_ media: Media) -> Media {

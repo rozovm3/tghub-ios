@@ -77,6 +77,9 @@ enum TGHubSyncRow {
     static let timesContact = Data([0x18])
     /// + person: when their account was created and the country of their number (TGHubRegistration.swift).
     static let registration = Data([0x19])
+    /// + target: the user has cleared its file on this device, and the server has it (TGHubSyncClearing.swift). It is not
+    /// loaded by itself any more. Sync's again, like all above the times.
+    static let cleared = Data([0x1a])
 
     static func key(_ prefix: Data, _ value: TGHubSyncCodable) -> Data {
         return prefix + value.tghubSyncEncoded()
@@ -115,7 +118,7 @@ enum TGHubSyncRow {
     /// The engine's own rows and what only makes sense with them. What was saved stays, also what is hidden or waits for its
     /// chat.
     static func removeConnection(_ rows: TGHubSyncRows, keepingEngine: Bool = false) {
-        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own, self.replacement, self.wanted, self.seenCopies] {
+        for prefix in [Data([0x02]), self.outbox, self.file, self.seen, self.ghostOff, self.common, self.captured, self.own, self.replacement, self.wanted, self.seenCopies, self.cleared] {
             rows.removeAll(prefix: prefix)
         }
         if !keepingEngine {

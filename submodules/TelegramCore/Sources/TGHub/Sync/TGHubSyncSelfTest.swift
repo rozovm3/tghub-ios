@@ -50,6 +50,7 @@ private final class TGHubSyncSelfTest {
         self.checkErasedKinds()
         self.checkOwnFiles()
         self.checkReplacedFiles()
+        self.checkClearingHere()
         self.checkCopyIds()
         self.checkEngine()
     }
@@ -1055,6 +1056,23 @@ private final class TGHubSyncSelfTest {
         self.check("own file passed instead of a smaller one", tghubSyncPasses(own: 100, server: 40, isNew: true) && !tghubSyncPasses(own: 100, server: 100, isNew: true) && !tghubSyncPasses(own: 40, server: 100, isNew: true))
         // It was on the server and was taken off: a smaller one of another device does not bring it back.
         self.check("own file not passed again", !tghubSyncPasses(own: 100, server: 40, isNew: false))
+    }
+
+    /// "Clear on This Device": only what the server has for certain.
+    private func checkClearingHere() {
+        self.check("cleared here: on the server", tghubSyncFileState(own: 100, server: 100, isRecorded: true, limit: 1000) == .onServer && tghubSyncFileState(own: 40, server: 100, isRecorded: true, limit: 1000) == .onServer)
+        self.check("cleared here: the record is not there", tghubSyncFileState(own: 100, server: 100, isRecorded: false, limit: 1000) == .notYet)
+        self.check("cleared here: a smaller one is there", tghubSyncFileState(own: 100, server: 40, isRecorded: true, limit: 1000) == .notYet && tghubSyncFileState(own: 100, server: 40, isRecorded: true, limit: 50) == .never)
+        self.check("cleared here: none is there", tghubSyncFileState(own: 100, server: nil, isRecorded: false, limit: 1000) == .notYet && tghubSyncFileState(own: 100, server: 0, isRecorded: true, limit: 1000) == .notYet)
+        self.check("cleared here: never there", tghubSyncFileState(own: 100, server: nil, isRecorded: false, limit: 0) == .never)
+        let row = Data([1]) + TGHubSyncBody.file(self.file).tghubSyncEncoded()
+        self.check("cleared here: queued record", tghubSyncQueuedBlobs([Data(), row]).contains(self.file.blob) && !tghubSyncQueuedBlobs([row]).contains(Data(repeating: 8, count: 16)) && tghubSyncQueuedBlobs([Data(repeating: 0x50, count: 16)]).isEmpty)
+        var result = TGHubClearedHere()
+        let id = MessageId(peerId: PeerId(1), namespace: Namespaces.Message.Cloud, id: 1)
+        result.add(.onServer, size: 100, at: .copy(id))
+        result.add(.notYet, size: 40, at: .version(id, date: 1, text: "a"))
+        result.add(.never, size: 4, at: .version(id, date: 2, text: "a"))
+        self.check("cleared here: counted", result.count == 1 && result.bytes == 100 && result.leftCount == 2 && result.left == Set<TGHubKeptFilePlace>([.version(id, date: 1, text: "a"), .version(id, date: 2, text: "a")]))
     }
 
     /// The server has another file than the one that is shown.

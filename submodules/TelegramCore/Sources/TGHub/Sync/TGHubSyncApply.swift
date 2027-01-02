@@ -501,6 +501,7 @@ struct TGHubSyncApplier {
             self.deleteFiles([shown])
         }
         self.dropReplacement(target)
+        self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.cleared, target))
         self.noteOwnFile(target)
     }
 
@@ -561,7 +562,7 @@ struct TGHubSyncApplier {
         guard let file = self.file(target), self.rows.get(TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target)) == nil, !self.isMediaHiddenHere(target, info.kind, captured: captured), let remote = self.remoteMedia(target, info: info, file: file) else {
             return [tghubSyncPlaceholder(info)]
         }
-        if self.downloadsMedia, let chat = self.chat(peerId), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind) {
+        if self.downloadsMedia, !self.isClearedHere(target), let chat = self.chat(peerId), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind) {
             self.downloads.append(remote.resource)
         }
         return [remote.media]
@@ -661,7 +662,7 @@ struct TGHubSyncApplier {
             self.rows.set(TGHubSyncRow.key(TGHubSyncRow.resource, number: resource.fileId), target.tghubSyncEncoded())
             self.rows.set(TGHubSyncRow.key(TGHubSyncRow.replacement, target), TGHubSyncReplacement(fileId: resource.fileId, blob: file.blob).data)
         }
-        if self.downloadsMedia, let chat = self.chat(id.peerId), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind) {
+        if self.downloadsMedia, !self.isClearedHere(target), let chat = self.chat(id.peerId), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind) {
             self.downloads.append(resource)
         }
     }
@@ -1140,7 +1141,7 @@ struct TGHubSyncApplier {
     }
 
     private func forgetTarget(_ target: TGHubSyncTarget) {
-        for prefix in [TGHubSyncRow.file, TGHubSyncRow.hidden, TGHubSyncRow.waiting, TGHubSyncRow.waitingAside, TGHubSyncRow.gone, TGHubSyncRow.captured, TGHubSyncRow.own] {
+        for prefix in [TGHubSyncRow.file, TGHubSyncRow.hidden, TGHubSyncRow.waiting, TGHubSyncRow.waitingAside, TGHubSyncRow.gone, TGHubSyncRow.captured, TGHubSyncRow.own, TGHubSyncRow.cleared] {
             self.rows.remove(TGHubSyncRow.key(prefix, target))
         }
         self.dropReplacement(target)
@@ -1253,6 +1254,7 @@ struct TGHubSyncApplier {
             }
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.file, target))
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.own, target))
+            self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.cleared, target))
             self.dropReplacement(target)
             self.forgetGone(target, file: true)
         }
@@ -2278,7 +2280,7 @@ struct TGHubSyncApplier {
             guard let target = try? TGHubSyncTarget.tghubSyncDecoded(row.value), let id = tghubSyncMessageId(target.message, accountPeerId: self.accountPeerId), let chat = self.chat(id.peerId) else {
                 continue
             }
-            guard let info = tghubSyncMedia(self.media(target), spoiler: false), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind), let resource = self.awaitedResource(target), resource.fileId == TGHubSyncRow.number(row.key) else {
+            guard !self.isClearedHere(target), let info = tghubSyncMedia(self.media(target), spoiler: false), chat.settings.downloadsSynced(info.kind, in: chat.mediaKind), let resource = self.awaitedResource(target), resource.fileId == TGHubSyncRow.number(row.key) else {
                 continue
             }
             result.append((date: target.message.date, resource: resource))
@@ -2519,6 +2521,133 @@ struct TGHubSyncApplier {
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.gone, target))
             self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.stashedMedia, target))
         }
+    }
+
+    // MARK: - Cleared on this device, kept on the server
+
+    /// The user has cleared the file here: it is loaded again on a tap, not by itself.
+    private func isClearedHere(_ target: TGHubSyncTarget) -> Bool {
+        return self.rows.get(TGHubSyncRow.key(TGHubSyncRow.cleared, target)) != nil
+    }
+
+    /// The size of the file of these media that is here, whether this device has saved it or loaded it.
+    private func sizeHere(_ media: Media) -> Int64? {
+        guard let resource = tghubSyncOwnResource([media]) ?? self.remoteResource([media]), let path = self.history.postbox.mediaBox.completedResourceStoragePath(id: resource.id) else {
+            return nil
+        }
+        return MediaBoxContent.contentSize(path: path)
+    }
+
+    private func state(_ target: TGHubSyncTarget?, media: Media, size: Int64, queued: Set<Data>) -> TGHubSyncFileState {
+        guard let target, let info = tghubSyncMedia([media], spoiler: false) else {
+            return .never
+        }
+        // What is hidden with a disconnected device may be undone on the server as well.
+        let server = self.gone(target) == nil ? self.file(target) : nil
+        return tghubSyncFileState(own: size, server: server?.size, isRecorded: server.map { !queued.contains($0.blob) } ?? false, limit: TGHubSyncFiles.uploadLimit(info.kind))
+    }
+
+    /// The names of the files whose records the server has not taken yet.
+    private func queuedBlobs() -> Set<Data> {
+        return tghubSyncQueuedBlobs(self.rows.rows(prefix: TGHubSyncRow.engineQueue).map(\.value))
+    }
+
+    /// What is kept in these chats with a file of the chosen kinds that is here. Of a target only the medium Sync knows.
+    private func forEachFileHere(peerIds: [PeerId], kinds: Set<TGHubSavedKind>, _ f: (TGHubKeptFilePlace, TGHubSyncTarget?, Media, Int64) -> Void) {
+        let isChosen: (Media) -> Bool = { media in
+            return tghubSavedKind(media).map { kinds.contains($0) } ?? false
+        }
+        for peerId in peerIds {
+            for copy in self.history.keptCopies(peerId: peerId, transaction: self.transaction) {
+                let place = TGHubKeptFilePlace.copy(copy.id)
+                if let item = copy.media.first(where: isChosen), let size = self.sizeHere(item) {
+                    f(place, tghubSyncMessageKey(id: copy.tghubOriginalId, timestamp: copy.timestamp, accountPeerId: self.accountPeerId).map { .copy($0) }, item, size)
+                }
+                // The files of a rich message are not shared.
+                for item in copy.richText?.tghubRemoving(kinds)?.removed ?? [] {
+                    if let size = self.sizeHere(item) {
+                        f(place, nil, item, size)
+                    }
+                }
+            }
+            for (id, versions) in self.history.keptVersions(peerId: peerId, transaction: self.transaction) {
+                for version in versions where version.hiding == 0 {
+                    let place = TGHubKeptFilePlace.version(id, date: version.date, text: version.text)
+                    if let item = version.media.first(where: isChosen), let size = self.sizeHere(item) {
+                        f(place, self.key(of: version, id: id).map { .version($0) }, item, size)
+                    }
+                    for item in version.richText?.tghubRemoving(kinds)?.removed ?? [] {
+                        if let size = self.sizeHere(item) {
+                            f(place, nil, item, size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Shows the server's files in place of those that are here. The files themselves, which are returned, go once this is
+    /// saved. With `isCounting` nothing changes.
+    func clearHere(peerIds: [PeerId], kinds: Set<TGHubSavedKind>, isCounting: Bool) -> (result: TGHubClearedHere, resourceIds: [MediaResourceId]) {
+        let queued = self.queuedBlobs()
+        var result = TGHubClearedHere()
+        var resourceIds: [MediaResourceId] = []
+        self.forEachFileHere(peerIds: peerIds, kinds: kinds) { place, target, item, size in
+            var state = self.state(target, media: item, size: size, queued: queued)
+            if !isCounting, state == .onServer {
+                let resources = target.flatMap { self.showServerFile($0, insteadOf: item) }
+                if let resources {
+                    resourceIds.append(contentsOf: resources)
+                } else {
+                    state = .notYet
+                }
+            }
+            result.add(state, size: size, at: place)
+        }
+        return (result: result, resourceIds: resourceIds)
+    }
+
+    /// Returns the files that are not needed any more; nil if it could not be done.
+    private func showServerFile(_ target: TGHubSyncTarget, insteadOf shown: Media) -> [MediaResourceId]? {
+        guard let file = self.file(target), let info = tghubSyncMedia([shown], spoiler: false), let remote = self.remoteMedia(target, info: info, file: file) else {
+            return nil
+        }
+        self.dropReplacement(target)
+        self.rows.set(TGHubSyncRow.key(TGHubSyncRow.cleared, target), Data([1]))
+        for prefix in [TGHubSyncRow.own, TGHubSyncRow.wanted] {
+            self.rows.remove(TGHubSyncRow.key(prefix, target))
+        }
+        self.replaceMedia(target, self.media(target).map { item -> Media in
+            return item.isEqual(to: shown) ? remote.media : item
+        }, info: info.tghubSyncEncoded())
+        let resources = tghubLocalResources(shown)
+        for resource in resources {
+            self.rows.remove(TGHubSyncRow.key(TGHubSyncRow.resource, number: resource.fileId))
+        }
+        return resources.map(\.id)
+    }
+
+    /// Deletes the files at these places for good, on this device only; not those the server has by now.
+    func deleteLeft(_ places: Set<TGHubKeptFilePlace>, kinds: Set<TGHubSavedKind>) {
+        let queued = self.queuedBlobs()
+        var chosen = Set<TGHubKeptFilePlace>()
+        self.forEachFileHere(peerIds: Array(Set(places.map(\.peerId))), kinds: kinds) { place, target, item, size in
+            guard places.contains(place), self.state(target, media: item, size: size, queued: queued) != .onServer else {
+                return
+            }
+            chosen.insert(place)
+            if let target {
+                if self.rows.get(TGHubSyncRow.key(TGHubSyncRow.hidden, target)) == nil {
+                    // What another device passes on for it does not come back either.
+                    self.rows.set(TGHubSyncRow.key(TGHubSyncRow.hidden, target), TGHubSyncHiddenTarget.media)
+                }
+                self.dropReplacement(target)
+                for prefix in [TGHubSyncRow.own, TGHubSyncRow.wanted] {
+                    self.rows.remove(TGHubSyncRow.key(prefix, target))
+                }
+            }
+        }
+        self.history.deleteMedia(at: chosen, kinds: kinds, transaction: self.transaction)
     }
 
     // MARK: - Erased by the user on this device

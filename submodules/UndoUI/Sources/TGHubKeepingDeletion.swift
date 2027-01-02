@@ -60,7 +60,7 @@ private func tghubAskAboutUnsaved(context: AccountContext, messageIds: [EngineMe
     context.sharedContext.presentGlobalController(AlertScreen(
         context: context,
         configuration: AlertScreen.Configuration(actionAlignment: .vertical, dismissOnOutsideTap: false),
-        title: strings.mediaNotSaved(reason),
+        title: strings.unsavedTitle(reason),
         text: ([strings.mediaNotSavedInfo(messageIds.count, reason: reason)] + notes).joined(separator: "\n\n"),
         actions: actions
     ), nil)

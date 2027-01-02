@@ -435,7 +435,7 @@ public struct TGHubStrings {
     public func keepingProgress(received: String, total: String) -> String { return self.pick("\(received) из \(total)", "\(received) of \(total)") }
     public var keepingDownloadInfo: String { return self.pick("Сообщения удалятся у всех, когда их медиа сохранится на этом устройстве.", "The messages will be deleted for everyone once their media is saved on this device.") }
     public var keepingInterrupted: String { return self.pick("Загрузка прервана. У всех ничего не удалено.", "The download was interrupted. Nothing was deleted for everyone.") }
-    public func mediaNotSaved(_ reason: TGHubUnsavedReason) -> String {
+    public func unsavedTitle(_ reason: TGHubUnsavedReason) -> String {
         if case .otherCopy = reason {
             return self.pick("Не всё удалось сохранить", "Not Everything Could Be Saved")
         }

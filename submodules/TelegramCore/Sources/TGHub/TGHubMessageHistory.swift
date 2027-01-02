@@ -478,6 +478,14 @@ func tghubMayBeEdit(previous: () -> [MessageAttribute], attributes: [MessageAttr
     return attribute.date > (edited(previous())?.date ?? 0)
 }
 
+/// Whether the server dates the last edit the same in both.
+func tghubHasSameEditDate(_ lhs: [MessageAttribute], _ rhs: [MessageAttribute]) -> Bool {
+    func date(_ attributes: [MessageAttribute]) -> Int32? {
+        return (attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute)?.date
+    }
+    return date(lhs) == date(rhs)
+}
+
 /// Whether an overwrite of a message of mine whose text, formatting or media differ is an edit: the server says so by the
 /// date of the edit. Without one it is the message as the server has stored it (links it has marked, a file with its new
 /// id). An edit made here is written with its answer and once more with the updates: the second time nothing differs.
@@ -1311,8 +1319,11 @@ public final class TGHubMessageHistoryContext {
             if !hasRoom || !isWholePage || !copyCanStand || !tghubIsCompleteEnough(files, withoutMedia: withoutMedia) {
                 if !hasRoom {
                     result.lacksRoom = true
-                } else if isWholePage && copyCanStand {
+                } else if copyCanStand && (isWholePage || !withoutMedia) {
                     unsavedMedia.insert(id)
+                    if isWholePage {
+                        result.canGoWithoutMedia = true
+                    }
                 }
                 self.removeFiles(of: [copy])
                 continue
@@ -1360,7 +1371,12 @@ public final class TGHubMessageHistoryContext {
             return !tghubLacksFile(before.media, of: made.media)
         }
         let size = self.keptFileSize(own)
+        let isLive = (own as? TelegramMediaImage)?.video != nil
         return before.media.contains(where: { media in
+            if isLive, let image = media as? TelegramMediaImage, image.video == nil {
+                // Without what moves in it, or from another device, which passes on only the photo.
+                return false
+            }
             if media.id?.namespace == Namespaces.Media.TGHubSync {
                 // From another device: the same file, or a smaller one, which this one takes the place of.
                 let shownSize = tghubLocalResources(media).first?.size
@@ -1660,7 +1676,17 @@ public final class TGHubMessageHistoryContext {
             return kept.map { !tghubLocalResources($0).isEmpty } ?? false ? .copied : .notHere
         }
         if let poll = media as? TelegramMediaPoll {
-            return poll.attachedMedia != nil || poll.options.contains(where: { $0.media != nil }) ? .notHere : .copied
+            return poll.attachedMedia != nil || poll.results.solution?.media != nil || poll.options.contains(where: { $0.media != nil }) ? .notHere : .copied
+        }
+        if let game = media as? TelegramMediaGame {
+            return game.image != nil || game.file != nil ? .notHere : .copied
+        }
+        if let invoice = media as? TelegramMediaInvoice {
+            return invoice.photo != nil || invoice.extendedMedia != nil ? .notHere : .copied
+        }
+        if let video = (media as? TelegramMediaImage)?.video, let image = kept as? TelegramMediaImage, image.video == nil {
+            // The photo is kept, but not what moves in it.
+            return self.postbox.mediaBox.completedResourceStoragePath(id: video.resource.id) != nil ? .failed : .notHere
         }
         if let file = kept as? TelegramMediaFile, file.resource is SecretFileMediaResource {
             return .notHere
@@ -1726,7 +1752,11 @@ public final class TGHubMessageHistoryContext {
             return TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: 1 ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: file.previewRepresentations.compactMap(self.copyRepresentation), videoThumbnails: [], videoCover: videoCover, immediateThumbnailData: file.immediateThumbnailData, mimeType: file.mimeType, size: file.size, attributes: file.attributes, alternativeRepresentations: [])
         }
         if let paid = media as? TelegramMediaPaidContent {
-            return self.copyPaidMedia(paid) ?? paid
+            if let copy = self.copyPaidMedia(paid) {
+                return copy
+            }
+            // One just sent from here still has the files it was sent with: they are not the copy's.
+            return tghubLocalResources(paid).isEmpty ? paid : tghubExpiredPlaceholder(paid)
         }
         return media
     }
@@ -1748,7 +1778,9 @@ public final class TGHubMessageHistoryContext {
         if representations.isEmpty {
             return nil
         }
-        return TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: 1 ... Int64.max)), representations: representations, videoRepresentations: [], immediateThumbnailData: image.immediateThumbnailData, reference: nil, partialReference: nil, flags: image.flags)
+        // What moves in a live photo; without its file it is a photo.
+        let video = image.video.flatMap { self.copyMedia($0) as? TelegramMediaFile }
+        return TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: 1 ... Int64.max)), representations: representations, videoRepresentations: [], immediateThumbnailData: image.immediateThumbnailData, reference: nil, partialReference: nil, flags: image.flags, video: video)
     }
 }
 

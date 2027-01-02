@@ -1105,6 +1105,8 @@ private final class TGHubSyncSelfTest {
         self.check("a copy lacks the file", tghubLacksFile([placeholder], of: []) && !tghubLacksFile([placeholder], of: [placeholder]) && !tghubLacksFile([], of: [placeholder]))
         self.check("room for a copy", tghubHasRoomForKeeping(freeSpace: nil) && tghubHasRoomForKeeping(freeSpace: 1 << 30) && !tghubHasRoomForKeeping(freeSpace: 1 << 20))
         self.check("a copy is complete enough", tghubIsCompleteEnough([], withoutMedia: false) && tghubIsCompleteEnough([.copied], withoutMedia: false) && !tghubIsCompleteEnough([.copied, .notHere], withoutMedia: false) && !tghubIsCompleteEnough([.copied, .failed], withoutMedia: false))
+        let edit: (Int32) -> [MessageAttribute] = { [EditedMessageAttribute(date: $0, isHidden: false)] }
+        self.check("the rest of a page is of this edit", tghubHasSameEditDate([], []) && tghubHasSameEditDate(edit(5), edit(5)) && !tghubHasSameEditDate([], edit(5)) && !tghubHasSameEditDate(edit(4), edit(5)))
         self.check("the user does without the media", tghubIsCompleteEnough([.copied, .notHere, .failed], withoutMedia: true))
         let link: (String) -> [MessageAttribute] = { url in
             return [TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: 0 ..< 2, type: .Bold), MessageTextEntity(range: 0 ..< 2, type: .TextUrl(url: url))])]

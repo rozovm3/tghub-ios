@@ -60,6 +60,9 @@ func tghubLocalResources(_ media: Media) -> [LocalFileMediaResource] {
                 result.append(resource)
             }
         }
+        if let video = image.video {
+            result.append(contentsOf: tghubLocalResources(video))
+        }
     } else if let file = media as? TelegramMediaFile {
         if let resource = file.resource as? LocalFileMediaResource {
             result.append(resource)

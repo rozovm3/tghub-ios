@@ -24,8 +24,10 @@ public enum TGHubKeepingDownload {
 
 /// What became of the messages to be deleted for everyone and kept here. Those not named here are deleted.
 public struct TGHubKeepingResult {
-    /// Not deleted: their media could not be saved. The user may have them deleted without.
+    /// Not deleted: their media, or the rest of a long rich message, could not be saved.
     public internal(set) var unsavedMedia: [EngineMessage.Id] = []
+    /// The user may have some of them deleted without their media. Never one whose text is not whole.
+    public internal(set) var canGoWithoutMedia: Bool = false
     /// Not deleted: no copy could be made.
     public internal(set) var leftCount: Int = 0
     /// For want of space.
@@ -82,10 +84,13 @@ extension TGHubMessageHistoryContext {
                 continue
             }
             for media in message.tghubFiles {
-                guard let resource = tghubResourceToKeep(media), self.postbox.mediaBox.completedResourceStoragePath(id: resource.id) == nil, resourceIds.insert(resource.id).inserted else {
-                    continue
+                // Of a live photo also what moves in it.
+                for resource in [tghubResourceToKeep(media), (media as? TelegramMediaImage)?.video?.resource] {
+                    guard let resource, self.postbox.mediaBox.completedResourceStoragePath(id: resource.id) == nil, resourceIds.insert(resource.id).inserted else {
+                        continue
+                    }
+                    result.append(TGHubFileToKeep(message: message, media: media, resource: resource))
                 }
-                result.append(TGHubFileToKeep(message: message, media: media, resource: resource))
             }
         }
         return result
@@ -156,24 +161,8 @@ public extension TelegramEngine.Messages {
     func tghubDownloadForKeeping(messageIds: [EngineMessage.Id]) -> Signal<TGHubKeepingDownload, NoError> {
         let account = self.account
         let history = account.tghubMessageHistory
-        // Of a long rich message Telegram sends the beginning. The rest is asked for as "Show more" does.
-        let pages = account.postbox.transaction { transaction -> [MessageId] in
-            return tghubLiveMessageIds(messageIds).filter { id in
-                return transaction.getMessage(id)?.richText.map { !$0.tghubPage.isComplete } ?? false
-            }
-        }
-        |> mapToSignal { ids -> Signal<Void, NoError> in
-            if ids.isEmpty {
-                return .single(Void())
-            }
-            return combineLatest(ids.map { self.requestFullRichText(id: $0) |> take(1) })
-            |> map { _ -> Void in }
-        }
-        let files = pages
-        |> mapToSignal { _ -> Signal<[TGHubFileToKeep], NoError> in
-            return account.postbox.transaction { transaction -> [TGHubFileToKeep] in
-                return history.filesToKeep(messageIds, transaction: transaction)
-            }
+        let downloads = account.postbox.transaction { transaction -> [TGHubFileToKeep] in
+            return history.filesToKeep(messageIds, transaction: transaction)
         }
         |> mapToSignal { wanted -> Signal<TGHubKeepingDownload, NoError> in
             let fits = tghubFittingDownloads(wanted.map(\.size), freeSpace: history.freeSpaceForKeeping)
@@ -196,6 +185,27 @@ public extension TelegramEngine.Messages {
                 }
                 return .ended(tghubHasRoomForKeeping(freeSpace: history.freeSpaceForKeeping) ? .unavailable : .noRoom)
             }
+        }
+        // Of a long rich message Telegram sends the beginning. The rest is asked for as "Show more" does.
+        let pages = account.postbox.transaction { transaction -> [MessageId] in
+            return tghubLiveMessageIds(messageIds).filter { id in
+                return transaction.getMessage(id)?.richText.map { !$0.tghubPage.isComplete } ?? false
+            }
+        }
+        |> mapToSignal { ids -> Signal<Bool, NoError> in
+            if ids.isEmpty {
+                return .single(true)
+            }
+            // Nothing to count yet: the window shows that something is going on, and can be cancelled.
+            return .single(false)
+            |> then(combineLatest(ids.map { self.requestFullRichText(id: $0) |> take(1) })
+            |> map { _ -> Bool in
+                return true
+            })
+        }
+        let files = pages
+        |> mapToSignal { arePagesHere -> Signal<TGHubKeepingDownload, NoError> in
+            return arePagesHere ? downloads : .single(.progress(received: 0, total: 0))
         }
         return combineLatest(
             Signal<TGHubKeepingDownload?, NoError>.single(nil) |> then(files |> map(Optional.init)),

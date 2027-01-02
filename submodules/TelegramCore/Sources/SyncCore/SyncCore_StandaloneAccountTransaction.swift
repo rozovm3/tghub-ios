@@ -175,7 +175,8 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
                 for i in 0 ..< updated.count {
                     if let attribute = updated[i] as? RichTextMessageAttribute {
                         if attribute.fullInstantPage == nil {
-                            if attribute.instantPage == previousRichText.instantPage {
+                            // TGHub: after an edit the rest may be another one while the beginning is the same.
+                            if attribute.instantPage == previousRichText.instantPage && tghubHasSameEditDate(previous, updated) {
                                 updated[i] = previousRichText
                             }
                         }

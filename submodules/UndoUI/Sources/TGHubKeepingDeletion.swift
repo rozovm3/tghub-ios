@@ -13,6 +13,11 @@ import AlertComponent
 /// whatever screen is open by then.
 public func tghubDeleteKeepingCopies(context: AccountContext, messageIds: [EngineMessage.Id]) {
     TGHubKeepingDownloadWindow(context: context, messageIds: messageIds, ended: { reason in
+        if case .noNetwork = reason {
+            // Nothing is deleted yet, not even what is saved already: it would go as soon as the network is back.
+            tghubAskAboutUnsaved(context: context, messageIds: messageIds, reason: .noNetwork, notes: [], canGoWithoutMedia: true)
+            return
+        }
         tghubDeleteSaved(context: context, messageIds: messageIds, withoutMedia: false, reason: reason)
     }).start()
 }
@@ -33,23 +38,32 @@ private func tghubDeleteSaved(context: AccountContext, messageIds: [EngineMessag
             }
             return
         }
-        let text = strings.mediaNotSavedInfo(result.unsavedMedia.count, reason: reason ?? .unavailable)
-        context.sharedContext.presentGlobalController(AlertScreen(
-            context: context,
-            configuration: AlertScreen.Configuration(actionAlignment: .vertical, dismissOnOutsideTap: false),
-            title: strings.mediaNotSaved,
-            text: ([text] + notes).joined(separator: "\n\n"),
-            actions: [
-                AlertScreen.Action(title: strings.retryKeeping, type: .default, action: {
-                    tghubDeleteKeepingCopies(context: context, messageIds: result.unsavedMedia)
-                }),
-                AlertScreen.Action(title: strings.deleteWithoutMedia, type: .destructive, action: {
-                    tghubDeleteSaved(context: context, messageIds: result.unsavedMedia, withoutMedia: true, reason: nil)
-                }),
-                AlertScreen.Action(title: presentationData.strings.Common_Cancel)
-            ]
-        ), nil)
+        tghubAskAboutUnsaved(context: context, messageIds: result.unsavedMedia, reason: reason ?? .unavailable, notes: notes, canGoWithoutMedia: result.canGoWithoutMedia)
     })
+}
+
+/// None of these messages has been deleted. `notes`: what became of others.
+private func tghubAskAboutUnsaved(context: AccountContext, messageIds: [EngineMessage.Id], reason: TGHubUnsavedReason, notes: [String], canGoWithoutMedia: Bool) {
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
+    var actions: [AlertScreen.Action] = [
+        AlertScreen.Action(title: strings.retryKeeping, type: .default, action: {
+            tghubDeleteKeepingCopies(context: context, messageIds: messageIds)
+        })
+    ]
+    if canGoWithoutMedia {
+        actions.append(AlertScreen.Action(title: strings.deleteWithoutMedia, type: .destructive, action: {
+            tghubDeleteSaved(context: context, messageIds: messageIds, withoutMedia: true, reason: nil)
+        }))
+    }
+    actions.append(AlertScreen.Action(title: presentationData.strings.Common_Cancel))
+    context.sharedContext.presentGlobalController(AlertScreen(
+        context: context,
+        configuration: AlertScreen.Configuration(actionAlignment: .vertical, dismissOnOutsideTap: false),
+        title: strings.mediaNotSaved,
+        text: ([strings.mediaNotSavedInfo(messageIds.count, reason: reason)] + notes).joined(separator: "\n\n"),
+        actions: actions
+    ), nil)
 }
 
 private func tghubShowKeepingNotice(context: AccountContext, text: String) {

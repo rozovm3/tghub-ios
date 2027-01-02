@@ -214,71 +214,6 @@ private enum TGHubStorageEntry: ItemListNodeEntry {
     }
 }
 
-/// With TGHub Sync on, clearing media: on this device alone, where the server keeps it, or everywhere. `peerIds`: nil for
-/// all chats. `updated`: something was cleared.
-private func tghubAskClearingMedia(context: AccountContext, peerIds: [EnginePeer.Id]?, kinds: Set<TGHubSavedKind>, present: @escaping (ViewController) -> Void, updated: @escaping () -> Void) {
-    let messageHistory = context.account.tghubMessageHistory!
-    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-    let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
-    let formatting = DataSizeStringFormatting(presentationData: presentationData)
-
-    let deleteLeft: (TGHubClearedHere) -> Void = { cleared in
-        present(tghubSyncQuestion(context: context, title: strings.syncDeleteLeft, text: strings.syncDeleteLeftText(cleared.leftCount), answer: presentationData.strings.Common_Delete, isDestructive: true, action: {
-            let _ = (messageHistory.deleteLeftOnThisDevice(cleared, kinds: kinds)
-            |> deliverOnMainQueue).start(completed: updated)
-        }))
-    }
-    let clearHere: () -> Void = {
-        let _ = (messageHistory.clearOnThisDevice(peerIds: peerIds, kinds: kinds, isCounting: false)
-        |> deliverOnMainQueue).start(next: { cleared in
-            updated()
-            if let cleared, let left = strings.syncClearHereLeft(notYet: cleared.notYet, never: cleared.never) {
-                present(textAlertController(context: context, title: nil, text: left, actions: [
-                    TextAlertAction(type: .destructiveAction, title: strings.syncDeleteLeft, action: {
-                        deleteLeft(cleared)
-                    }),
-                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
-                ], actionLayout: .vertical))
-            }
-        })
-    }
-
-    let _ = (messageHistory.clearOnThisDevice(peerIds: peerIds, kinds: kinds, isCounting: true)
-    |> deliverOnMainQueue).start(next: { found in
-        // What the server has is known for certain only while there is a connection to it.
-        let status = context.account.tghubSync?.currentState.status
-        let isReachable = status == .upToDate || status == .syncing
-        var lines: [String] = []
-        var actions: [TextAlertAction] = []
-        if !isReachable {
-            lines.append(strings.syncClearHereOffline)
-        } else if let found {
-            if found.count > 0 {
-                lines.append(strings.syncClearHereText(found.count, dataSizeString(found.bytes, formatting: formatting)))
-                actions.append(TextAlertAction(type: .genericAction, title: strings.syncClearHere, action: clearHere))
-            } else {
-                lines.append(strings.syncClearHereNothing)
-            }
-            if let left = strings.syncClearHereLeft(notYet: found.notYet, never: found.never) {
-                lines.append(left)
-                if found.count == 0 {
-                    actions.append(TextAlertAction(type: .destructiveAction, title: strings.syncDeleteLeft, action: {
-                        deleteLeft(found)
-                    }))
-                }
-            }
-        }
-        actions.append(TextAlertAction(type: .destructiveAction, title: strings.syncDeleteEverywhere, action: {
-            present(tghubSyncQuestion(context: context, title: strings.syncDeleteEverywhere, text: strings.syncDeleteEverywhereText, answer: presentationData.strings.Common_Delete, isDestructive: true, action: {
-                let _ = (messageHistory.clear(peerIds: peerIds, kinds: kinds, erasing: .everywhere)
-                |> deliverOnMainQueue).start(completed: updated)
-            }))
-        }))
-        actions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}))
-        present(textAlertController(context: context, title: strings.clearSelected, text: lines.joined(separator: "\n\n"), actions: actions, actionLayout: .vertical))
-    })
-}
-
 /// The storage screen: of everything TGHub kept when `peerId` is nil, of one chat otherwise.
 public func tghubMessageHistoryStorageController(context: AccountContext, peerId: EnginePeer.Id? = nil) -> ViewController {
     let messageHistory = context.account.tghubMessageHistory!
@@ -317,14 +252,6 @@ public func tghubMessageHistoryStorageController(context: AccountContext, peerId
         }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
-        if !selected.contains(.text), let sync = context.account.tghubSync, sync.currentState.connection == .connected {
-            tghubAskClearingMedia(context: context, peerIds: peerId.map { [$0] }, kinds: selected, present: { c in
-                presentControllerImpl?(c)
-            }, updated: {
-                reload()
-            })
-            return
-        }
         tghubAskErasing(context: context, text: strings.clearConfirmation(title), answer: strings.clearSelected, present: { c in
             presentControllerImpl?(c)
         }, action: { erasing in

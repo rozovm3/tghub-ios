@@ -177,27 +177,6 @@ public extension TGHubStrings {
     var syncEraseEverywhere: String { return self.pick("На всех устройствах", "On all devices") }
     var syncEraseHere: String { return self.pick("Только на этом", "Only on this one") }
 
-    // "Storage usage": what the server has is cleared on this device, or deleted everywhere
-    var syncClearHere: String { return self.pick("Очистить на устройстве", "Clear on This Device") }
-    var syncDeleteEverywhere: String { return self.pick("Удалить везде", "Delete Everywhere") }
-    var syncDeleteEverywhereText: String { return self.pick("Файлы будут удалены на сервере и на всех устройствах. Вернуть их нельзя.", "The files will be deleted on the server and on all devices. They cannot be brought back.") }
-    func syncClearHereText(_ count: Int, _ size: String) -> String { return self.pick("Есть на сервере Sync: \(self.syncFiles(count)), \(size). Их можно очистить на этом устройстве и загрузить снова нажатием. Если отключить Sync или если файлы сотрут с сервера, загрузить их будет нельзя.", "On the Sync server: \(self.syncFiles(count)), \(size). You can clear them on this device and load them again with a tap. If you disconnect Sync or the files are deleted from the server, they cannot be loaded any more.") }
-    var syncClearHereNothing: String { return self.pick("На этом устройстве нет файлов, которые есть и на сервере Sync.", "No files on this device are on the Sync server too.") }
-    var syncClearHereOffline: String { return self.pick("Нет связи с сервером Sync. Очистить на устройстве можно только то, что есть на сервере, а сейчас это не проверить.", "No connection to the Sync server. Only what is on the server can be cleared on this device, and that cannot be checked now.") }
-    /// Nil: nothing stays.
-    func syncClearHereLeft(notYet: Int, never: Int) -> String? {
-        var lines: [String] = []
-        if notYet > 0 {
-            lines.append(self.pick("Останутся здесь, на сервере их пока нет: \(self.syncFiles(notYet)).", "These stay here, they are not on the server yet: \(self.syncFiles(notYet))."))
-        }
-        if never > 0 {
-            lines.append(self.pick("Останутся здесь, Sync их не передаёт: \(self.syncFiles(never)).", "These stay here, Sync does not carry them: \(self.syncFiles(never))."))
-        }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
-    }
-    var syncDeleteLeft: String { return self.pick("Удалить и их", "Delete Them Too") }
-    func syncDeleteLeftText(_ count: Int) -> String { return self.pick("Будут удалены \(self.syncFiles(count)), которых нет на сервере. Возможно, это последняя копия. Вернуть их нельзя.", "This deletes \(self.syncFiles(count)) the server does not have. It may be the last copy. They cannot be brought back.") }
-
     // Hidden after a device was disconnected
     /// `devices`: which ones it was, if that is known. Nowhere that they had written the records: the user's own old ones
     /// can be among them.

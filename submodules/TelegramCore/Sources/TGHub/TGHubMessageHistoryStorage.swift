@@ -542,14 +542,47 @@ extension TGHubMessageHistoryContext {
                     if kinds.contains(.text) {
                         return nil
                     }
-                    return self.withoutMedia(version, kinds: kinds)
+                    var changed = false
+                    let media = version.media.map { item -> Media in
+                        if let kind = tghubSavedKind(item), kinds.contains(kind) {
+                            changed = true
+                            return tghubExpiredPlaceholder(item)
+                        }
+                        return item
+                    }
+                    let cleared = changed ? version.with(media: media, mediaInfo: nil) : version
+                    if let richText = version.richText?.tghubRemoving(kinds) {
+                        return cleared.with(richText: richText.attribute)
+                    }
+                    return cleared
                 }))
                 for message in self.keptCopies(peerId: peerId, transaction: transaction) {
                     if kinds.contains(.text) {
                         removed.append(message)
                         continue
                     }
-                    resourceIds.append(contentsOf: self.clearMedia(of: message, kinds: kinds, transaction: transaction))
+                    var changed = false
+                    var media: [Media] = []
+                    for item in message.media {
+                        if let kind = tghubSavedKind(item), kinds.contains(kind) {
+                            resourceIds.append(contentsOf: tghubLocalResources(item).map(\.id))
+                            media.append(tghubExpiredPlaceholder(item))
+                            changed = true
+                        } else {
+                            media.append(item)
+                        }
+                    }
+                    var attributes = message.attributes
+                    if let richText = message.richText?.tghubRemoving(kinds) {
+                        resourceIds.append(contentsOf: richText.removed.flatMap(tghubLocalResources).map(\.id))
+                        attributes = attributes.filter { !($0 is RichTextMessageAttribute) } + [richText.attribute]
+                        changed = true
+                    }
+                    if changed {
+                        transaction.updateMessage(message.id, update: { current in
+                            return .update(tghubStoreMessage(current, media: media, attributes: attributes))
+                        })
+                    }
                 }
             }
             self.removeResources(resourceIds)
@@ -557,67 +590,6 @@ extension TGHubMessageHistoryContext {
             self.pruneKeptPeers(Set(peers), transaction: transaction)
         }
         |> ignoreValues
-    }
-
-    /// The version with placeholders for its media of these kinds; the same one if it has none.
-    private func withoutMedia(_ version: TGHubMessageVersion, kinds: Set<TGHubSavedKind>) -> TGHubMessageVersion {
-        var changed = false
-        let media = version.media.map { item -> Media in
-            if let kind = tghubSavedKind(item), kinds.contains(kind) {
-                changed = true
-                return tghubExpiredPlaceholder(item)
-            }
-            return item
-        }
-        let cleared = changed ? version.with(media: media, mediaInfo: nil) : version
-        if let richText = version.richText?.tghubRemoving(kinds) {
-            return cleared.with(richText: richText.attribute)
-        }
-        return cleared
-    }
-
-    /// Puts placeholders in place of the copy's media of these kinds. Returns their files, for the caller to remove.
-    private func clearMedia(of message: Message, kinds: Set<TGHubSavedKind>, transaction: Transaction) -> [MediaResourceId] {
-        var resourceIds: [MediaResourceId] = []
-        var changed = false
-        var media: [Media] = []
-        for item in message.media {
-            if let kind = tghubSavedKind(item), kinds.contains(kind) {
-                resourceIds.append(contentsOf: tghubLocalResources(item).map(\.id))
-                media.append(tghubExpiredPlaceholder(item))
-                changed = true
-            } else {
-                media.append(item)
-            }
-        }
-        var attributes = message.attributes
-        if let richText = message.richText?.tghubRemoving(kinds) {
-            resourceIds.append(contentsOf: richText.removed.flatMap(tghubLocalResources).map(\.id))
-            attributes = attributes.filter { !($0 is RichTextMessageAttribute) } + [richText.attribute]
-            changed = true
-        }
-        if changed {
-            transaction.updateMessage(message.id, update: { current in
-                return .update(tghubStoreMessage(current, media: media, attributes: attributes))
-            })
-        }
-        return resourceIds
-    }
-
-    /// Clears the media of these kinds kept at these places alone.
-    func deleteMedia(at places: Set<TGHubKeptFilePlace>, kinds: Set<TGHubSavedKind>, transaction: Transaction) {
-        var resourceIds: [MediaResourceId] = []
-        for peerId in Set(places.map(\.peerId)) {
-            resourceIds.append(contentsOf: self.rewriteVersions(peerId: peerId, transaction: transaction, { id, version in
-                return places.contains(.version(id, date: version.date, text: version.text)) ? self.withoutMedia(version, kinds: kinds) : version
-            }))
-        }
-        for place in places {
-            if case let .copy(id) = place, let message = transaction.getMessage(id) {
-                resourceIds.append(contentsOf: self.clearMedia(of: message, kinds: kinds, transaction: transaction))
-            }
-        }
-        self.removeResources(resourceIds)
     }
 
     /// A chat's kept copies of deleted messages, newest first.

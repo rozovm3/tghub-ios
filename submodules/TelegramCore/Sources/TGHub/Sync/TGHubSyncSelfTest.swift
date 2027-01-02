@@ -1131,6 +1131,12 @@ private final class TGHubSyncSelfTest {
         self.check("paid media cleared by kind", tghubCleared(bought, kinds: [.videos]).map { tghubLocalResources($0).map(\.fileId) == [7] } ?? false)
         self.check("paid media cleared whole", tghubCleared(bought, kinds: [.videos, .files]) is TelegramMediaExpiredContent && tghubCleared(bought, kinds: [.photos]) == nil)
         self.check("only Telegram's server is asked", !tghubIsFromServer(LocalFileReferenceMediaResource(localFilePath: "", randomId: 1)) && !tghubIsFromServer(LocalFileMediaResource(fileId: 1)) && tghubIsFromServer(CloudDocumentMediaResource(datacenterId: 1, fileId: 1, accessHash: 1, size: 1, fileReference: nil, fileName: nil)))
+        let stored = NSTemporaryDirectory() + "tghub-self-test-\(Int64.random(in: 0 ... Int64.max))"
+        if FileManager.default.createFile(atPath: stored, contents: Data(count: 100_000)) {
+            self.check("the room a file takes up is not overrated", tghubStoredSize(path: stored) < 300_000)
+            let _ = try? FileManager.default.removeItem(atPath: stored)
+        }
+        self.check("no file takes no room", tghubStoredSize(path: stored) == 0)
         self.check("what is still to come of a file", tghubMissingSize(10, stored: 4) == 6 && tghubMissingSize(10, stored: 0) == 10 && tghubMissingSize(10, stored: 16) == 0)
         self.check("the files of paid media", tghubPaidMedia(paid).count == 1 && tghubLocalResources(paid).count == 1 && tghubPaidMedia(large).isEmpty)
 

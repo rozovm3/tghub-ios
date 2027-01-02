@@ -56,6 +56,13 @@ func tghubMissingSize(_ size: Int64, stored: Int64) -> Int64 {
     return max(0, size - max(0, stored))
 }
 
+/// The room a file downloaded in part takes up, whose length may already be that of the whole.
+func tghubStoredSize(path: String) -> Int64 {
+    var value = stat()
+    // Blocks of 512 bytes, whatever the file system's own are.
+    return lstat(path, &value) == 0 ? Int64(value.st_blocks) * 512 : 0
+}
+
 /// What to download so that the copy is complete; nil for what a copy does not take the file of.
 private func tghubResourceToKeep(_ media: Media) -> TelegramMediaResource? {
     if let resource = tghubMainResource(media) {
@@ -101,7 +108,7 @@ extension TGHubMessageHistoryContext {
                         continue
                     }
                     let size = TGHubFileToKeep.size(of: resource, in: media)
-                    result.append(TGHubFileToKeep(message: message, media: media, resource: resource, missing: tghubMissingSize(size, stored: self.postbox.mediaBox.fileSizeForId(resource.id))))
+                    result.append(TGHubFileToKeep(message: message, media: media, resource: resource, missing: tghubMissingSize(size, stored: tghubStoredSize(path: self.postbox.mediaBox.storePathsForId(resource.id).partial))))
                 }
             }
         }

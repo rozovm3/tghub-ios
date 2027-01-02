@@ -1365,6 +1365,7 @@ public final class TGHubMessageHistoryContext {
         var made: [MessageId: StoreMessage] = [:]
         var unsavedMedia = Set<MessageId>()
         var completions: [MessageId: TGHubCopyCompletion] = [:]
+        var unfinished: [(id: MessageId, message: Message, keptMedia: [Media])] = []
         var lastPath: String?
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
@@ -1432,7 +1433,7 @@ public final class TGHubMessageHistoryContext {
             copies.append(copy)
             made[id] = copy
             peerIds.insert(id.peerId)
-            let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
+            unfinished.append((id: id, message: message, keptMedia: keptMedia))
         }
         let ready = tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { copyIds[$0] != nil })
         if tghubAsksBeforeDeleting(isConnected: isConnected, withoutMedia: withoutMedia, ready: ready.deleted.count, left: ready.left.count) {
@@ -1456,6 +1457,11 @@ public final class TGHubMessageHistoryContext {
             }
             return made[id].map { !tghubLacksFile(stored.media, of: $0.media) && (stored.richText != nil || tghubRichText($0.attributes) == nil) } ?? true
         })
+        // Only now is it certain which are kept.
+        let deletedIds = Set(deletion.deleted)
+        for item in unfinished where deletedIds.contains(item.id) {
+            let _ = self.completeLater(item.message, keptMedia: item.keptMedia, target: .copy(tghubCopyId(item.message.id)))
+        }
         result.unsavedMedia = deletion.left.filter { unsavedMedia.contains($0) }
         result.leftCount = deletion.left.count - result.unsavedMedia.count
         return deletion.deleted

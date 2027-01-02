@@ -1117,6 +1117,9 @@ private final class TGHubSyncSelfTest {
         let large = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 7), partialReference: nil, resource: LocalFileMediaResource(fileId: 7), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/zip", size: nil, attributes: [], alternativeRepresentations: [])
         self.check("files earlier versions did not pass on", TGHubSyncFiles.wasTooLarge(.video, size: 1025 * megabyte) && !TGHubSyncFiles.wasTooLarge(.file, size: 1024 * megabyte) && TGHubSyncFiles.wasTooLarge(.photo, size: 101 * megabyte) && !TGHubSyncFiles.wasTooLarge(.voice, size: megabyte) && !TGHubSyncFiles.wasTooLarge(.sticker, size: 2048 * megabyte))
         self.check("all but stickers are passed on", TGHubSyncMediaKind.allCases.allSatisfy { TGHubSyncFiles.isPassedOn($0) == ($0 != .sticker) })
+        self.check("what a copy can hold", tghubIsKnown(large) && tghubIsKnown(placeholder) && !tghubIsKnown(TelegramMediaUnsupported()) && !tghubIsKnown(TelegramMediaStory(storyId: StoryId(peerId: peerId, id: 1), isMention: false)))
+        let page: ([InstantPageBlock]) -> InstantPage = { InstantPage(blocks: $0, rawMedia: [:], isComplete: true, rtl: false, url: "", views: nil) }
+        self.check("a page with an unknown part", page([.details(title: .empty, blocks: [.unsupported], expanded: true)]).tghubHasUnknownParts && !page([.divider]).tghubHasUnknownParts)
         let paid = TelegramMediaPaidContent(amount: 1, extendedMedia: [.full(media: large), .preview(dimensions: nil, immediateThumbnailData: nil, videoDuration: nil)])
         self.check("the files of paid media", tghubPaidMedia(paid).count == 1 && tghubLocalResources(paid).count == 1 && tghubPaidMedia(large).isEmpty)
 

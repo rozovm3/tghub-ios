@@ -121,6 +121,13 @@ extension InstantPage {
         return InstantPage(blocks: blocks, rawMedia: rawMedia, isComplete: self.isComplete, rtl: self.rtl, url: self.url, views: self.views)
     }
 
+    /// Whether the page has a part that this version does not know.
+    var tghubHasUnknownParts: Bool {
+        var reader = TGHubPageReader(media: self.rawMedia)
+        reader.read(self.blocks)
+        return reader.hasUnknownParts
+    }
+
     /// Whether the page names a photo or file it does not have.
     var tghubLacksMedia: Bool {
         var reader = TGHubPageReader(media: self.rawMedia)
@@ -150,6 +157,7 @@ private struct TGHubPageReader {
     var lines: [String] = []
     /// The photos and files the page shows.
     var mediaIds = Set<MediaId>()
+    var hasUnknownParts = false
 
     init(media: [MediaId: Media]) {
         self.media = media
@@ -234,7 +242,9 @@ private struct TGHubPageReader {
     mutating func read(_ blocks: [InstantPageBlock]) {
         for block in blocks {
             switch block {
-            case .unsupported, .divider, .anchor:
+            case .unsupported:
+                self.hasUnknownParts = true
+            case .divider, .anchor:
                 break
             case let .title(text), let .subtitle(text), let .header(text), let .subheader(text), let .paragraph(text), let .footer(text), let .kicker(text), let .thinking(text):
                 self.add(text)
@@ -251,7 +261,7 @@ private struct TGHubPageReader {
                     var checked: Bool?
                     switch item {
                     case .unknown:
-                        break
+                        self.hasUnknownParts = true
                     case let .text(text, itemNumber, isChecked):
                         number = itemNumber
                         checked = isChecked

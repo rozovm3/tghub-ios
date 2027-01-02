@@ -662,10 +662,21 @@ enum TGHubCopiedFile {
     /// Copied, or there is none to copy.
     case copied
     /// Not downloaded: the copy has a placeholder, which a download may still fill. Or only Telegram's server has it: what a poll
-    /// and paid media that is not paid for show is not copied.
+    /// and paid media that is not paid for show is not copied. Or this version does not know what it is.
     case notHere
     /// On this device, but it could not be copied (a full disk).
     case failed
+}
+
+/// Whether a copy can hold what this medium shows, its files aside. Not what this version does not know, nor what the message
+/// only points at, such as a story. What Telegram adds later counts as unknown until it is named here.
+func tghubIsKnown(_ media: Media) -> Bool {
+    switch media {
+    case is TelegramMediaImage, is TelegramMediaFile, is TelegramMediaPaidContent, is TelegramMediaPoll, is TelegramMediaGame, is TelegramMediaInvoice, is TelegramMediaWebpage, is TelegramMediaExpiredContent, is TelegramMediaMap, is TelegramMediaContact, is TelegramMediaDice, is TelegramMediaTodo, is TelegramMediaGiveaway, is TelegramMediaGiveawayResults, is TelegramMediaWidget:
+        return true
+    default:
+        return false
+    }
 }
 
 /// "Delete for everyone, keep for me": whether a copy with these files is complete enough for its message to go for everyone.
@@ -1311,6 +1322,9 @@ public final class TGHubMessageHistoryContext {
                 files.append(self.copiedFile(of: media, kept: kept))
                 return kept
             }
+            if message.richText?.tghubPage.tghubHasUnknownParts ?? false {
+                files.append(.notHere)
+            }
             let copy = self.copy(of: message, keptMedia: keptMedia, keptRichText: keptRichText, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
             let copyCanStand = transaction.getMessage(tghubCopyId(cloudId)).map { self.canStand($0, for: copy, transaction: transaction) } ?? true
             // The room is looked at after the files were copied: the database needs some as well.
@@ -1672,6 +1686,9 @@ public final class TGHubMessageHistoryContext {
 
     /// What became of the file of `media` in `kept`, what `copyMedia` has just made of it.
     private func copiedFile(of media: Media, kept: Media?) -> TGHubCopiedFile {
+        if !tghubIsKnown(media) {
+            return .notHere
+        }
         if media is TelegramMediaPaidContent {
             return kept.map { !tghubLocalResources($0).isEmpty } ?? false ? .copied : .notHere
         }

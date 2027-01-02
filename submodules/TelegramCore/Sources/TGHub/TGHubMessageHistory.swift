@@ -511,6 +511,8 @@ func tghubVersionDate(_ attributes: [MessageAttribute], timestamp: Int32) -> Int
 public final class TGHubMessageVersion {
     public let text: String
     public let entities: TextEntitiesMessageAttribute?
+    /// The page of a rich message, which has its text and media there.
+    public let richText: RichTextMessageAttribute?
     public let media: [Media]
     /// When this version was written: the message's date, or its edit date.
     public let date: Int32
@@ -530,9 +532,10 @@ public final class TGHubMessageVersion {
         return self.media.count
     }
 
-    init(text: String, entities: TextEntitiesMessageAttribute?, media: [Media], date: Int32, replacedAt: Int32, messageDate: Int32, isForeign: Bool = false, hiding: Int32 = 0, mediaInfo: Data? = nil) {
+    init(text: String, entities: TextEntitiesMessageAttribute?, richText: RichTextMessageAttribute? = nil, media: [Media], date: Int32, replacedAt: Int32, messageDate: Int32, isForeign: Bool = false, hiding: Int32 = 0, mediaInfo: Data? = nil) {
         self.text = text
         self.entities = entities
+        self.richText = richText
         self.media = media
         self.date = date
         self.replacedAt = replacedAt
@@ -543,21 +546,26 @@ public final class TGHubMessageVersion {
     }
 
     func with(media: [Media], mediaInfo: Data?) -> TGHubMessageVersion {
-        return TGHubMessageVersion(text: self.text, entities: self.entities, media: media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: self.isForeign, hiding: self.hiding, mediaInfo: mediaInfo)
+        return TGHubMessageVersion(text: self.text, entities: self.entities, richText: self.richText, media: media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: self.isForeign, hiding: self.hiding, mediaInfo: mediaInfo)
+    }
+
+    func with(richText: RichTextMessageAttribute) -> TGHubMessageVersion {
+        return TGHubMessageVersion(text: self.text, entities: self.entities, richText: richText, media: self.media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: self.isForeign, hiding: self.hiding, mediaInfo: self.mediaInfo)
     }
 
     func with(hiding: Int32) -> TGHubMessageVersion {
-        return TGHubMessageVersion(text: self.text, entities: self.entities, media: self.media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: self.isForeign, hiding: hiding, mediaInfo: self.mediaInfo)
+        return TGHubMessageVersion(text: self.text, entities: self.entities, richText: self.richText, media: self.media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: self.isForeign, hiding: hiding, mediaInfo: self.mediaInfo)
     }
 
     /// The same version as if this device had saved it itself.
     func savedHere() -> TGHubMessageVersion {
-        return TGHubMessageVersion(text: self.text, entities: self.entities, media: self.media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: false, hiding: self.hiding, mediaInfo: self.mediaInfo)
+        return TGHubMessageVersion(text: self.text, entities: self.entities, richText: self.richText, media: self.media, date: self.date, replacedAt: self.replacedAt, messageDate: self.messageDate, isForeign: false, hiding: self.hiding, mediaInfo: self.mediaInfo)
     }
 
     fileprivate init(decoder: PostboxDecoder) {
         self.text = decoder.decodeStringForKey("t", orElse: "")
         self.entities = decoder.decodeObjectForKey("e") as? TextEntitiesMessageAttribute
+        self.richText = decoder.decodeObjectForKey("rt") as? RichTextMessageAttribute
         self.media = decoder.decodeObjectArrayForKey("m").compactMap { $0 as? Media }
         self.date = decoder.decodeInt32ForKey("d", orElse: 0)
         self.replacedAt = decoder.decodeInt32ForKey("r", orElse: 0)
@@ -573,6 +581,11 @@ public final class TGHubMessageVersion {
             encoder.encodeObject(entities, forKey: "e")
         } else {
             encoder.encodeNil(forKey: "e")
+        }
+        if let richText = self.richText {
+            encoder.encodeObject(richText, forKey: "rt")
+        } else {
+            encoder.encodeNil(forKey: "rt")
         }
         encoder.encodeGenericObjectArray(self.media.map { $0 as PostboxCoding }, forKey: "m")
         encoder.encodeInt32(self.date, forKey: "d")
@@ -691,14 +704,14 @@ enum TGHubKeepingWay {
     case stays
 }
 
-/// `isSent`: a Local message that went out, in a secret chat or just now, while it waits for its Cloud id. `isRich`: its
-/// text and media are in a `RichTextMessageAttribute`, which a copy does not keep: it would be empty.
-func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bool, isRich: Bool) -> TGHubKeepingWay {
+/// `isSent`: a Local message that went out, in a secret chat or just now, while it waits for its Cloud id. `isPartial`:
+/// only the beginning of a long rich message is here, and a copy would have no more.
+func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bool, isPartial: Bool) -> TGHubKeepingWay {
     switch namespace {
     case Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming:
-        return isService ? .withoutCopy : (isRich ? .stays : .copy)
+        return isService ? .withoutCopy : (isPartial ? .stays : .copy)
     case Namespaces.Message.Local:
-        return isSent && !isService ? (isRich ? .stays : .copy) : .withoutCopy
+        return isSent && !isService ? (isPartial ? .stays : .copy) : .withoutCopy
     default:
         return .stays
     }
@@ -707,7 +720,7 @@ func tghubKeepingWay(namespace: MessageId.Namespace, isService: Bool, isSent: Bo
 private func tghubKeepingWay(_ message: Message) -> TGHubKeepingWay {
     // The attribute: DeferredCloudIds.swift.
     let isSent = tghubIsSentSecretChatMessage(message) || message.attributes.contains(where: { $0 is DeferredCloudIdMessageAttribute })
-    return tghubKeepingWay(namespace: message.id.namespace, isService: message.media.contains(where: { $0 is TelegramMediaAction }), isSent: isSent, isRich: message.attributes.contains(where: { $0 is RichTextMessageAttribute }))
+    return tghubKeepingWay(namespace: message.id.namespace, isService: message.media.contains(where: { $0 is TelegramMediaAction }), isSent: isSent, isPartial: message.richText.map { !$0.tghubPage.isComplete } ?? false)
 }
 
 /// Whether "Delete for everyone, keep for me" can keep this message.
@@ -982,7 +995,10 @@ public final class TGHubMessageHistoryContext {
                 if let entities = version.entities {
                     attributes.append(entities)
                 }
-                return EngineMessage(Message(stableId: UInt32(index + 1), stableVersion: 0, id: raw.id, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: raw.threadId, timestamp: version.replacedAt != 0 ? version.replacedAt : version.date, flags: raw.flags, tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: raw.forwardInfo, author: raw.author, text: version.text, attributes: attributes, media: version.media, peers: raw.peers, associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:]))
+                if let richText = version.richText {
+                    attributes.append(richText)
+                }
+                return EngineMessage(Message(stableId: UInt32(index + 1), stableVersion: UInt32(bitPattern: version.date), id: raw.id, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: raw.threadId, timestamp: version.replacedAt != 0 ? version.replacedAt : version.date, flags: raw.flags, tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: raw.forwardInfo, author: raw.author, text: version.text, attributes: attributes, media: version.media, peers: raw.peers, associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:]))
             }
         }
     }
@@ -1057,12 +1073,14 @@ public final class TGHubMessageHistoryContext {
         if case .replaced = change.kind {
             media = media.filter { !($0 is TelegramMediaWebpage) }
         }
-        change.keptMedia = media.compactMap { item -> Media? in
+        let keep: (Media) -> Media? = { item in
             if TGHubMediaKinds(item) != nil && !kinds.settings.savesMedia(item, in: kinds.mediaKind) {
                 return tghubUnkeptMedia(item)
             }
             return self.copyMedia(item)
         }
+        change.keptMedia = media.compactMap(keep)
+        change.keptAttribute = change.message.richText?.tghubKept(keep)
         return change
     }
 
@@ -1106,22 +1124,23 @@ public final class TGHubMessageHistoryContext {
                 continue
             }
             let settings = kinds.settings
+            let keptRichText = change.keptAttribute as? RichTextMessageAttribute
             // A placeholder of what is not to be saved stays one.
             let keptMedia = message.media.contains(where: { settings.savesMedia($0, in: kinds.mediaKind) }) ? change.keptMedia : nil
             switch change.kind {
             case .removed:
-                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
+                copies.append(self.copy(of: message, keptMedia: change.keptMedia, keptRichText: keptRichText, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now)))
                 deletedIds.append(tghubCopyId(message.id))
                 copiedPeerIds.insert(message.id.peerId)
                 if !self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)), originalIds: originalIds) {
                     secretResourceIds.append(contentsOf: originalIds)
                 }
             case .replaced where self.isBurning(change):
-                copies.append(self.copy(of: message, keptMedia: change.keptMedia, settings: settings, facts: TGHubDeletedMessageAttribute(deletedAt: now, originalNamespace: message.id.namespace, burnt: true, viewed: message.flags.contains(.Incoming), isDeleted: false, noForwards: message.isCopyProtected(), selfDestruct: true)))
+                copies.append(self.copy(of: message, keptMedia: change.keptMedia, keptRichText: keptRichText, settings: settings, facts: TGHubDeletedMessageAttribute(deletedAt: now, originalNamespace: message.id.namespace, burnt: true, viewed: message.flags.contains(.Incoming), isDeleted: false, noForwards: message.isCopyProtected(), selfDestruct: true)))
                 copiedPeerIds.insert(message.id.peerId)
                 let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
             case .replaced:
-                self.storeVersion(of: message, keptMedia: change.keptMedia, transaction: transaction, settings: settings, replacedAt: now)
+                self.storeVersion(of: message, keptMedia: change.keptMedia, keptRichText: keptRichText, transaction: transaction, settings: settings, replacedAt: now)
                 let _ = self.completeLater(message, keptMedia: keptMedia, target: .version(message.id, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), text: message.text))
             }
         }
@@ -1194,8 +1213,14 @@ public final class TGHubMessageHistoryContext {
         for (id, copy) in repeated {
             // Another device of mine has saved it first, without its file or with a smaller one, and this one has the file.
             // Or it is kept by me now, and the copy of before has a placeholder: the message may go for everyone with its file.
+            // What came with TGHub Sync has a rich message in words; the page takes their place.
             let isKeptByMe = copy.attributes.contains(where: { ($0 as? TGHubDeletedMessageAttribute)?.keptByMe == true })
-            if let current = transaction.getMessage(id), let facts = current.tghubDeleted, facts.isForeign || current.media.contains(where: { $0.id?.namespace == Namespaces.Media.TGHubSync || (isKeptByMe && $0 is TelegramMediaExpiredContent) }), let media = copy.media.first(where: { !tghubLocalResources($0).isEmpty }), self.fillCopy(id, with: media, transaction: transaction) {
+            if let richText = tghubRichText(copy.attributes), let current = transaction.getMessage(id), tghubHasOnlyWords(current) {
+                transaction.updateMessage(id, update: { current in
+                    let attributes = current.attributes.filter { !($0 is TextEntitiesMessageAttribute) } + [richText]
+                    return .update(tghubStoreMessage(current, text: copy.text, media: current.media, attributes: attributes))
+                })
+            } else if let current = transaction.getMessage(id), let facts = current.tghubDeleted, facts.isForeign || current.media.contains(where: { $0.id?.namespace == Namespaces.Media.TGHubSync || (isKeptByMe && $0 is TelegramMediaExpiredContent) }), let media = copy.media.first(where: { !tghubLocalResources($0).isEmpty }), self.fillCopy(id, with: media, transaction: transaction) {
             } else {
                 unused.append(copy)
             }
@@ -1269,7 +1294,12 @@ public final class TGHubMessageHistoryContext {
                     keptMedia.append(kept)
                 }
             }
-            let copy = self.copy(of: message, keptMedia: keptMedia, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
+            let keptRichText = message.richText?.tghubKept { media in
+                let kept = self.copyMedia(media)
+                files.append(self.copiedFile(of: media, kept: kept))
+                return kept
+            }
+            let copy = self.copy(of: message, keptMedia: keptMedia, keptRichText: keptRichText, settings: settings, facts: self.deletedFacts(message, opened: opened, at: now, keptByMe: true))
             let copyCanStand = transaction.getMessage(tghubCopyId(cloudId)).map { self.canStand($0, for: copy, transaction: transaction) } ?? true
             // The room is looked at after the files were copied: the database needs some as well.
             if !tghubIsCompleteEnough(files) || !copyCanStand || !self.hasRoomForKeeping() {
@@ -1290,15 +1320,26 @@ public final class TGHubMessageHistoryContext {
             guard let stored = transaction.getMessage(copyId) else {
                 return false
             }
-            return made[id].map { !tghubLacksFile(stored.media, of: $0.media) } ?? true
+            return made[id].map { !tghubLacksFile(stored.media, of: $0.media) && (stored.richText != nil || tghubRichText($0.attributes) == nil) } ?? true
         })
     }
 
     /// Whether the copy kept before can stand for `made`, the copy of the message as it is now: the first copy stays. Not with
     /// another text or file, as the message was edited since, nor without the file, unless `made` can give it.
     private func canStand(_ before: Message, for made: StoreMessage, transaction: Transaction) -> Bool {
-        if before.text != made.text {
+        let richText = tghubRichText(made.attributes)
+        if richText != nil && tghubHasOnlyWords(before) {
+            // The page takes their place.
+            return true
+        }
+        if before.text != made.text || !tghubIsSamePage(before.richText, richText) {
             return false
+        }
+        if let richText {
+            let media = before.richText?.tghubPage.rawMedia ?? [:]
+            return richText.tghubPage.rawMedia.allSatisfy { id, item in
+                return media[id].map { tghubLocalResources(item).isEmpty || self.keptFileSize($0) != nil } ?? false
+            }
         }
         guard let own = made.media.first(where: { !tghubLocalResources($0).isEmpty }) else {
             return !tghubLacksFile(before.media, of: made.media)
@@ -1477,6 +1518,14 @@ public final class TGHubMessageHistoryContext {
         if previousEntities != entities {
             return true
         }
+        let richText = tghubRichText(attributes)
+        if !tghubIsSamePage(previous.richText, richText) {
+            return true
+        }
+        if let richText, !richText.instantPage.isComplete, tghubMayBeEdit(previous: { previous.attributes }, attributes: attributes) {
+            // What is here of a long page is the same: the edit is further down.
+            return true
+        }
         // Media: a new photo or file, not a web page preview refreshed or a poll's votes.
         let previousIds = previous.media.filter { !($0 is TelegramMediaWebpage) && !($0 is TelegramMediaPoll) }.compactMap(\.id)
         let ids = media.filter { !($0 is TelegramMediaWebpage) && !($0 is TelegramMediaPoll) }.compactMap(\.id)
@@ -1502,8 +1551,12 @@ public final class TGHubMessageHistoryContext {
         return result
     }
 
-    private func copy(of message: Message, keptMedia: [Media]?, settings: TGHubMessageHistorySettings, facts: TGHubDeletedMessageAttribute) -> StoreMessage {
+    /// `keptRichText`: the page with copies of its files; without it, as `keptMedia`, none are kept.
+    private func copy(of message: Message, keptMedia: [Media]?, keptRichText: RichTextMessageAttribute?, settings: TGHubMessageHistorySettings, facts: TGHubDeletedMessageAttribute) -> StoreMessage {
         var attributes = self.keptAttributes(message, settings: settings)
+        if let richText = keptRichText ?? message.richText?.tghubKept(tghubUnkeptMedia) {
+            attributes.append(richText)
+        }
         let media = keptMedia ?? message.media.compactMap(tghubUnkeptMedia)
         attributes.append(facts.with(mediaInfo: tghubSyncMissingMediaInfo(message: message, keptMedia: media)))
         return StoreMessage(
@@ -1525,12 +1578,12 @@ public final class TGHubMessageHistoryContext {
         )
     }
 
-    private func storeVersion(of message: Message, keptMedia: [Media]?, transaction: Transaction, settings: TGHubMessageHistorySettings, replacedAt: Int32) {
+    private func storeVersion(of message: Message, keptMedia: [Media]?, keptRichText: RichTextMessageAttribute?, transaction: Transaction, settings: TGHubMessageHistorySettings, replacedAt: Int32) {
         let entryId = tghubVersionsEntryId(message.id)
         var versions = tghubDecodeVersions(transaction.retrieveItemCacheEntry(id: entryId))
         let media = keptMedia ?? message.media.compactMap(tghubUnkeptMedia)
         let entities = settings.saveFormatting ? message.textEntitiesAttribute : nil
-        let version = TGHubMessageVersion(text: message.text, entities: entities, media: media, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), replacedAt: replacedAt, messageDate: message.timestamp, mediaInfo: tghubSyncMissingMediaInfo(message: message, keptMedia: media))
+        let version = TGHubMessageVersion(text: message.text, entities: entities, richText: keptRichText ?? message.richText?.tghubKept(tghubUnkeptMedia), media: media, date: tghubVersionDate(message.attributes, timestamp: message.timestamp), replacedAt: replacedAt, messageDate: message.timestamp, mediaInfo: tghubSyncMissingMediaInfo(message: message, keptMedia: media))
         if let index = versions.firstIndex(where: { $0.date == version.date && $0.text == version.text }) {
             // Another device of mine has seen the edit before this one, and Sync has brought its version already.
             let known = versions[index]
@@ -1545,8 +1598,12 @@ public final class TGHubMessageHistoryContext {
             if let applier, let target, applier.isMediaErased(target) {
                 keepsKnown = true
             }
-            if keepsKnown || media.isEmpty || media.contains(where: { $0 is TelegramMediaExpiredContent }) {
-                unused = keptMedia ?? []
+            if version.richText != nil && known.richText == nil {
+                // Nothing but a page tells what a rich message was.
+                unused = known.media
+                versions[index] = version.with(hiding: known.hiding)
+            } else if keepsKnown || media.isEmpty || media.contains(where: { $0 is TelegramMediaExpiredContent }) {
+                unused = (keptMedia ?? []) + (keptRichText.map { Array($0.tghubPage.rawMedia.values) } ?? [])
                 versions[index] = known.savedHere()
             } else {
                 unused = known.media

@@ -21,11 +21,14 @@ public struct TGHubMessageChange {
     /// Media the observer's `prepare` kept while the message was still stored: removals start deleting a message's
     /// files in the same transaction, before the observer sees the batch.
     public var keptMedia: [Media]?
+    /// The same for a message that has its media in an attribute: the attribute with what was kept.
+    public var keptAttribute: MessageAttribute?
 
     init(message: Message, kind: Kind) {
         self.message = message
         self.kind = kind
         self.keptMedia = nil
+        self.keptAttribute = nil
     }
 }
 

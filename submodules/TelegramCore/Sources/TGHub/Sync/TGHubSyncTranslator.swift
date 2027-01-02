@@ -483,6 +483,37 @@ func tghubSyncDescription(_ media: [Media]) -> String? {
     return nil
 }
 
+/// The most a description takes. A record of more than 64 KB is refused.
+private let tghubSyncMaxDescriptionSize = 40 * 1024
+
+/// A rich message in words: no formatting, and no files, only signs for them.
+func tghubSyncDescription(_ richText: RichTextMessageAttribute) -> String {
+    let page = richText.tghubPage
+    let text = tghubSyncShortened(page.tghubText, maxSize: tghubSyncMaxDescriptionSize)
+    if text.isEmpty {
+        return "\u{2026}"
+    }
+    return page.isComplete || text.hasSuffix("\u{2026}") ? text : text + "\n\u{2026}"
+}
+
+/// The beginning of a text that takes at most `maxSize` bytes, with an ellipsis if something was cut off.
+func tghubSyncShortened(_ text: String, maxSize: Int) -> String {
+    if text.utf8.count <= maxSize {
+        return text
+    }
+    var size = 3
+    var end = text.startIndex
+    while end < text.endIndex {
+        let next = text.index(after: end)
+        size += text[end ..< next].utf8.count
+        if size > maxSize {
+            break
+        }
+        end = next
+    }
+    return String(text[..<end]) + "\u{2026}"
+}
+
 // MARK: - Copies
 
 /// The topic of a message in a forum. General, whose number is 1, goes without one.
@@ -556,7 +587,7 @@ func tghubSyncCopyRecord(_ message: Message, accountPeerId: PeerId, isForum: Boo
         }
     }
     content.media = tghubSyncMedia(message.media, spoiler: spoiler) ?? tghubSyncDecodedMedia(facts.mediaInfo)
-    content.described = tghubSyncDescription(message.media)
+    content.described = tghubSyncDescription(message.media) ?? message.richText.map(tghubSyncDescription)
     if let info = message.forwardInfo {
         let from = info.source?.id ?? info.author?.id
         var id: UInt32?

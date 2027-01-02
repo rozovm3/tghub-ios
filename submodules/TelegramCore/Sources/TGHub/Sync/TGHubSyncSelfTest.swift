@@ -36,6 +36,7 @@ private final class TGHubSyncSelfTest {
         self.checkGhostMode()
         self.checkOwnEdits()
         self.checkShownCopies()
+        self.checkRichMessages()
         self.checkSeenMarks()
         self.checkShownFirst()
         self.checkHiddenBadges()
@@ -859,6 +860,41 @@ private final class TGHubSyncSelfTest {
         self.check("absent media", stored.tghubAbsentMedia == .removed && copy(deleted, "", [TGHubDeletedMessageAttribute(deletedAt: 5, originalNamespace: Namespaces.Message.Cloud, mediaInfo: Data([1]))], [absent]).tghubAbsentMedia == .notHere && live.tghubAbsentMedia == nil)
     }
 
+    /// A rich message: kept whole, compared, and told in words.
+    private func checkRichMessages() {
+        let photo = MediaId(namespace: Namespaces.Media.CloudImage, id: 1)
+        let lost = MediaId(namespace: Namespaces.Media.CloudFile, id: 2)
+        let none = InstantPageCaption(text: .empty, credit: .empty)
+        let blocks: [InstantPageBlock] = [
+            .heading(text: .plain("Title"), level: 1),
+            .paragraph(.concat([.plain("See "), .bold(.url(text: .plain("here"), url: "https://example.org/", webpageId: nil)), .textCustomEmoji(fileId: 5, alt: "!")])),
+            .list(items: [.text(.plain("one"), nil, nil), .blocks([.paragraph(.plain("two")), .paragraph(.plain("more"))], nil, true)], ordered: true),
+            .image(id: photo, caption: InstantPageCaption(text: .plain("Caption"), credit: .empty), url: nil, webpageId: nil, spoiler: false),
+            .divider,
+            .document(id: lost, caption: none)
+        ]
+        let words = "Title\nSee here (https://example.org/)!\n1. one\n\u{2611} two\nmore\n\u{1F5BC}\nCaption\n\u{1F4CE}"
+        let image = TelegramMediaImage(imageId: photo, representations: [], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+        let page: ([InstantPageBlock], Bool) -> RichTextMessageAttribute = { blocks, isComplete in
+            return RichTextMessageAttribute(instantPage: InstantPage(blocks: blocks, rawMedia: [photo: image], isComplete: isComplete, rtl: false, url: "", views: nil), fullInstantPage: nil)
+        }
+        let rich = page(blocks, true)
+        self.check("rich message in words", rich.tghubPage.tghubText == words && tghubSyncDescription(rich) == words)
+        self.check("rich message, the beginning", tghubSyncDescription(page(blocks, false)) == words + "\n\u{2026}" && tghubSyncDescription(page([], true)) == "\u{2026}")
+        self.check("long description", tghubSyncShortened("abcdef", maxSize: 6) == "abcdef" && tghubSyncShortened("abcdefg", maxSize: 6) == "abc\u{2026}" && tghubSyncShortened("\u{1F4CE}\u{1F4CE}\u{1F4CE}", maxSize: 9) == "\u{1F4CE}\u{2026}")
+        self.check("same rich message", tghubIsSamePage(rich, page(blocks, true)) && tghubIsSamePage(nil, nil))
+        self.check("other rich message", !tghubIsSamePage(rich, page([.paragraph(.plain("Title"))], true)) && !tghubIsSamePage(rich, nil))
+        let loaded = RichTextMessageAttribute(instantPage: page([.divider], false).instantPage, fullInstantPage: rich.instantPage)
+        self.check("rich message loaded since", tghubIsSamePage(loaded, page([.divider], false)) && loaded.tghubKept({ $0 }).instantPage.blocks == blocks && loaded.tghubKept({ $0 }).fullInstantPage == nil)
+        let without = rich.tghubKept(tghubUnkeptMedia)
+        self.check("rich message without its files", without.instantPage.rawMedia.isEmpty && without.instantPage.blocks == blocks && without.instantPage.tghubLacksMedia)
+        self.check("clearing the photos of a rich message", rich.tghubRemoving([.photos])?.removed.count == 1 && rich.tghubRemoving([.videos]) == nil)
+        let whole = page([.image(id: photo, caption: none, url: nil, webpageId: nil, spoiler: false)], true)
+        self.check("rich message shown as it is", tghubShownPage(whole, languageCode: "en") == nil)
+        let shown = tghubShownPage(rich, languageCode: "en")
+        self.check("rich message shown with a note", shown?.instantPage.blocks.count == blocks.count + 1 && shown === tghubShownPage(rich, languageCode: "en"))
+    }
+
     /// A read mark of another device against the one here.
     private func checkSeenMarks() {
         self.check("mark where there is none", !tghubSyncKeepsOwnMark(nil, told: nil, received: 10))
@@ -1061,9 +1097,9 @@ private final class TGHubSyncSelfTest {
         self.check("nothing goes without a copy", lost.deleted.isEmpty && lost.left == [sent, secret])
         let cloud = Namespaces.Message.Cloud
         let local = Namespaces.Message.Local
-        self.check("what is kept", tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isRich: false) == .copy && tghubKeepingWay(namespace: local, isService: false, isSent: true, isRich: false) == .copy)
-        self.check("what goes without a copy", tghubKeepingWay(namespace: cloud, isService: true, isSent: false, isRich: false) == .withoutCopy && tghubKeepingWay(namespace: local, isService: false, isSent: false, isRich: false) == .withoutCopy)
-        self.check("what stays", tghubKeepingWay(namespace: Namespaces.Message.ScheduledCloud, isService: false, isSent: false, isRich: false) == .stays && tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isRich: true) == .stays)
+        self.check("what is kept", tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isPartial: false) == .copy && tghubKeepingWay(namespace: local, isService: false, isSent: true, isPartial: false) == .copy)
+        self.check("what goes without a copy", tghubKeepingWay(namespace: cloud, isService: true, isSent: false, isPartial: false) == .withoutCopy && tghubKeepingWay(namespace: local, isService: false, isSent: false, isPartial: false) == .withoutCopy)
+        self.check("what stays", tghubKeepingWay(namespace: Namespaces.Message.ScheduledCloud, isService: false, isSent: false, isPartial: false) == .stays && tghubKeepingWay(namespace: cloud, isService: false, isSent: false, isPartial: true) == .stays)
         self.check("a file was copied whole", tghubIsWholeCopy(5, of: 5) && !tghubIsWholeCopy(3, of: 5) && !tghubIsWholeCopy(nil, of: 5) && !tghubIsWholeCopy(nil, of: nil))
         let placeholder = TelegramMediaExpiredContent(data: .file)
         self.check("a copy lacks the file", tghubLacksFile([placeholder], of: []) && !tghubLacksFile([placeholder], of: [placeholder]) && !tghubLacksFile([], of: [placeholder]))

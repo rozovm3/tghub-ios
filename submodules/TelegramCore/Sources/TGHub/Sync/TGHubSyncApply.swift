@@ -785,7 +785,7 @@ struct TGHubSyncApplier {
         var media: [Media] = []
         let resourceIds = self.history.rewriteVersions(peerId: id.peerId, transaction: self.transaction, { versionId, version in
             if versionId == id && matches(version) {
-                media.append(contentsOf: version.media)
+                media.append(contentsOf: version.files)
                 return nil
             }
             return version
@@ -1158,7 +1158,7 @@ struct TGHubSyncApplier {
         }
         let stash = TGHubSyncRow.key(TGHubSyncRow.stash, key)
         if let data = self.rows.get(stash) {
-            self.deleteFiles(tghubSyncUnstash(data, copyId: tghubCopyId(messageId)).media)
+            self.deleteFiles(tghubSyncUnstash(data, copyId: tghubCopyId(messageId)).tghubFiles)
             self.rows.remove(stash)
         }
         for version in self.versions(messageId) {
@@ -1168,7 +1168,7 @@ struct TGHubSyncApplier {
         }
         self.forgetTarget(.copy(key))
         if let message = self.transaction.getMessage(tghubCopyId(messageId)), message.timestamp == tghubSyncLocalTimestamp(id.date) {
-            self.deleteFiles(message.media)
+            self.deleteFiles(message.tghubFiles)
             self.transaction.deleteMessages([message.id], forEachMedia: nil)
             tghubForgetUnseenCopies(transaction: self.transaction, ids: [message.id])
         }
@@ -1363,7 +1363,7 @@ struct TGHubSyncApplier {
         let facts = message.attributes.compactMap { $0 as? TGHubDeletedMessageAttribute }.first
         if let facts, self.isHiddenHere(.copy(key), captured: tghubSyncTimestamp(facts.deletedAt)) {
             // The user has cleared the chat on this device meanwhile.
-            self.deleteFiles(message.media)
+            self.deleteFiles(message.tghubFiles)
             return
         }
         self.insert(message, peerId: id.peerId)
@@ -1739,12 +1739,12 @@ struct TGHubSyncApplier {
                 switch item.target {
                 case let .copy(key):
                     if let data = self.rows.get(TGHubSyncRow.key(TGHubSyncRow.stash, key)) {
-                        text = tghubSyncUnstash(data, copyId: tghubCopyId(id)).text
+                        text = tghubSyncUnstash(data, copyId: tghubCopyId(id)).tghubWords
                     } else {
-                        text = self.transaction.getMessage(tghubCopyId(id))?.text
+                        text = self.transaction.getMessage(tghubCopyId(id))?.tghubWords
                     }
                 case let .version(key):
-                    text = self.versions(id).first(where: { self.key(of: $0, id: id) == key })?.text
+                    text = self.versions(id).first(where: { self.key(of: $0, id: id) == key })?.words
                 }
             }
             result.append(TGHubSyncHiddenItem(
@@ -1775,7 +1775,7 @@ struct TGHubSyncApplier {
             case let .copy(key):
                 let stash = TGHubSyncRow.key(TGHubSyncRow.stash, key)
                 if let data = self.rows.get(stash), let id = tghubSyncMessageId(key, accountPeerId: self.accountPeerId) {
-                    self.deleteFiles(tghubSyncUnstash(data, copyId: tghubCopyId(id)).media)
+                    self.deleteFiles(tghubSyncUnstash(data, copyId: tghubCopyId(id)).tghubFiles)
                     self.rows.remove(stash)
                     self.history.pruneKeptPeers([id.peerId], transaction: self.transaction)
                 }
@@ -2231,7 +2231,9 @@ struct TGHubSyncApplier {
         case .versions:
             for number in item.ids {
                 let id = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: number)
-                for version in self.versions(id) where !version.isForeign {
+                // A record of a version has no place for the words of a rich message: its name is made of the text, which
+                // has to be the same on all devices.
+                for version in self.versions(id) where !version.isForeign && version.richText == nil {
                     guard let key = self.key(of: version, id: id) else {
                         continue
                     }
@@ -2465,7 +2467,7 @@ struct TGHubSyncApplier {
     private func deleteErased() {
         for item in self.erasedCopies() {
             let id = MessageId(peerId: self.accountPeerId, namespace: Namespaces.Message.TGHubDeleted, id: 1)
-            self.deleteFiles(tghubSyncUnstash(item.row.value, copyId: id).media)
+            self.deleteFiles(tghubSyncUnstash(item.row.value, copyId: id).tghubFiles)
             self.rows.remove(item.row.key)
         }
         for item in self.erasedMedia() {

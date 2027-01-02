@@ -88,7 +88,7 @@ func tghubExpiredPlaceholder(_ media: Media) -> Media {
     return TelegramMediaExpiredContent(data: .image)
 }
 
-func tghubStoreMessage(_ message: Message, media: [Media], attributes: [MessageAttribute]? = nil) -> StoreMessage {
+func tghubStoreMessage(_ message: Message, text: String? = nil, media: [Media], attributes: [MessageAttribute]? = nil) -> StoreMessage {
     return StoreMessage(
         id: message.id,
         customStableId: nil,
@@ -102,7 +102,7 @@ func tghubStoreMessage(_ message: Message, media: [Media], attributes: [MessageA
         localTags: message.localTags,
         forwardInfo: message.forwardInfo.flatMap { StoreMessageForwardInfo($0) },
         authorId: message.author?.id,
-        text: message.text,
+        text: text ?? message.text,
         attributes: attributes ?? message.attributes,
         media: media
     )
@@ -168,7 +168,7 @@ extension TGHubMessageHistoryContext {
         }
         var resourceIds: [MediaResourceId] = []
         for message in messages {
-            for media in message.media {
+            for media in message.tghubFiles {
                 resourceIds.append(contentsOf: tghubLocalResources(media).map(\.id))
             }
         }
@@ -203,7 +203,7 @@ extension TGHubMessageHistoryContext {
 
     /// The files copied for copies that were not stored.
     func removeFiles(of copies: [StoreMessage]) {
-        self.removeResources(copies.flatMap(\.media).flatMap { tghubLocalResources($0).map(\.id) })
+        self.removeResources(copies.flatMap(\.tghubFiles).flatMap { tghubLocalResources($0).map(\.id) })
     }
 
     func removeResources(_ resourceIds: [MediaResourceId]) {
@@ -337,12 +337,12 @@ extension TGHubMessageHistoryContext {
             var kept = Set<MediaResourceId>()
             var before = Set<MediaResourceId>()
             for version in versions {
-                for media in version.media {
+                for media in version.files {
                     before.formUnion(tghubLocalResources(media).map(\.id))
                 }
                 if let version = f(id, version) {
                     updated.append(version)
-                    for media in version.media {
+                    for media in version.files {
                         kept.formUnion(tghubLocalResources(media).map(\.id))
                     }
                 }
@@ -463,10 +463,10 @@ extension TGHubMessageHistoryContext {
                 // Previous versions of edited messages count with the kept copies: their text as text, their media by kind.
                 var items: [(text: String, media: [Media])] = []
                 for copy in copies {
-                    items.append((copy.text, copy.media))
+                    items.append((copy.tghubWords, copy.tghubFiles))
                 }
                 for version in versions {
-                    items.append((version.text, version.media))
+                    items.append((version.words, version.files))
                 }
                 for message in items {
                     bytes[.text, default: 0] += Int64(message.text.utf8.count)
@@ -536,10 +536,11 @@ extension TGHubMessageHistoryContext {
                         }
                         return item
                     }
-                    if !changed {
-                        return version
+                    let cleared = changed ? version.with(media: media, mediaInfo: nil) : version
+                    if let richText = version.richText?.tghubRemoving(kinds) {
+                        return cleared.with(richText: richText.attribute)
                     }
-                    return version.with(media: media, mediaInfo: nil)
+                    return cleared
                 }))
                 for message in self.keptCopies(peerId: peerId, transaction: transaction) {
                     if kinds.contains(.text) {
@@ -557,9 +558,15 @@ extension TGHubMessageHistoryContext {
                             media.append(item)
                         }
                     }
+                    var attributes = message.attributes
+                    if let richText = message.richText?.tghubRemoving(kinds) {
+                        resourceIds.append(contentsOf: richText.removed.flatMap(tghubLocalResources).map(\.id))
+                        attributes = attributes.filter { !($0 is RichTextMessageAttribute) } + [richText.attribute]
+                        changed = true
+                    }
                     if changed {
                         transaction.updateMessage(message.id, update: { current in
-                            return .update(tghubStoreMessage(current, media: media))
+                            return .update(tghubStoreMessage(current, media: media, attributes: attributes))
                         })
                     }
                 }

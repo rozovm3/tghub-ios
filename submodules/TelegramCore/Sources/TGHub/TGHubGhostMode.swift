@@ -471,6 +471,7 @@ public struct TGHubStrings {
             return self.pick("📎 медиа нет в сохранённом", "📎 media is not in saved data")
         }
     }
+    public var partialPage: String { return self.pick("✂️ сохранено только начало сообщения", "✂️ only the beginning of the message is saved") }
     public var burntMark: String { return self.pick("сгорело", "burnt") }
     public var keptPhotoTooltip: String { return self.pick("Это фото можно смотреть сколько угодно.", "This photo can be viewed as many times as you like.") }
     public var keptVideoTooltip: String { return self.pick("Это видео можно смотреть сколько угодно.", "This video can be viewed as many times as you like.") }

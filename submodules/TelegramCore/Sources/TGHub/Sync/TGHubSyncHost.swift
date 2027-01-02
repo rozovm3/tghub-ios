@@ -1745,7 +1745,7 @@ final class TGHubSyncHost {
             }
             let history = self.history
             self.tasks[id] = (self.postbox.transaction { transaction -> String? in
-                return history.syncApplier(transaction: transaction)?.uploadSource(upload)?.path
+                return history.syncApplier(transaction: transaction)?.uploadSource(upload)
             }
             |> deliverOn(Queue.concurrentDefaultQueue())
             |> map { path -> Data? in

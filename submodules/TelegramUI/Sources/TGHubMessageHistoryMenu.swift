@@ -23,11 +23,12 @@ func tghubDeletedCopyContextMenuItems(chatPresentationInterfaceState: ChatPresen
     let message = message.tghubStoredCopy
     var actions: [ContextMenuItem] = []
 
-    if !message.text.isEmpty && !chatPresentationInterfaceState.copyProtectionEnabled && message.tghubAllowsCopyingText {
+    let text = message.tghubWords
+    if !text.isEmpty && !chatPresentationInterfaceState.copyProtectionEnabled && message.tghubAllowsCopyingText {
         actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
         }, action: { _, f in
-            storeMessageTextInPasteboard(message.text, entities: message.textEntitiesAttribute?.entities)
+            storeMessageTextInPasteboard(text, entities: message.textEntitiesAttribute?.entities)
             Queue.mainQueue().after(0.2, {
                 controllerInteraction.displayUndo(.copy(text: chatPresentationInterfaceState.strings.Conversation_MessageCopied))
             })

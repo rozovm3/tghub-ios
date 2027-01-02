@@ -14,9 +14,15 @@ import AppBundle
 // TGHub: a chat's kept copies of deleted messages, with search and "Clear deleted" (TGHubMessageHistoryStorage.swift).
 // Opened from the chat profile's "More" menu, TGHub submenu, the iPhone counterpart of AyuGram's per-chat menu.
 
-private func tghubMessagePreview(_ message: EngineMessage, strings: TGHubStrings) -> String {
+private func tghubMessagePreview(_ message: EngineMessage, strings: TGHubStrings, presentationStrings: PresentationStrings) -> String {
     if !message.text.isEmpty {
         return message.text
+    }
+    if let richText = message.richText {
+        let text = richText.instantPage.previewText(strings: presentationStrings)
+        if !text.isEmpty {
+            return text
+        }
     }
     for media in message.media {
         if media is TelegramMediaImage {
@@ -188,7 +194,7 @@ public func tghubDeletedMessagesController(context: AccountContext, peerId: Engi
             let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             var index = 0
             for message in messages {
-                let preview = tghubMessagePreview(message, strings: strings)
+                let preview = tghubMessagePreview(message, strings: strings, presentationStrings: presentationData.strings)
                 let author = message.author?.compactDisplayTitle ?? ""
                 if !needle.isEmpty && !preview.lowercased().contains(needle) && !author.lowercased().contains(needle) {
                     continue

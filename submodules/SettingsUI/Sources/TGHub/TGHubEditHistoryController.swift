@@ -68,12 +68,12 @@ private enum TGHubEditHistoryEntry: ItemListNodeEntry {
             }
             return false
         case let .bubble(index, message, presentationData):
-            if case let .bubble(rhsIndex, rhsMessage, rhsPresentationData) = rhs, index == rhsIndex, message.stableId == rhsMessage.stableId, message.text == rhsMessage.text, message.timestamp == rhsMessage.timestamp, presentationData.theme === rhsPresentationData.theme, presentationData.chatWallpaper == rhsPresentationData.chatWallpaper, presentationData.chatFontSize == rhsPresentationData.chatFontSize {
+            if case let .bubble(rhsIndex, rhsMessage, rhsPresentationData) = rhs, index == rhsIndex, message.stableId == rhsMessage.stableId, message.stableVersion == rhsMessage.stableVersion, message.text == rhsMessage.text, message.timestamp == rhsMessage.timestamp, presentationData.theme === rhsPresentationData.theme, presentationData.chatWallpaper == rhsPresentationData.chatWallpaper, presentationData.chatFontSize == rhsPresentationData.chatFontSize {
                 return true
             }
             return false
         case let .copy(index, text, message):
-            if case let .copy(rhsIndex, rhsText, rhsMessage) = rhs, index == rhsIndex, text == rhsText, message.stableId == rhsMessage.stableId, message.text == rhsMessage.text {
+            if case let .copy(rhsIndex, rhsText, rhsMessage) = rhs, index == rhsIndex, text == rhsText, message.stableId == rhsMessage.stableId, message.stableVersion == rhsMessage.stableVersion, message.text == rhsMessage.text {
                 return true
             }
             return false
@@ -117,10 +117,11 @@ private enum TGHubEditHistoryEntry: ItemListNodeEntry {
 }
 
 /// A version whose photo or video is not here: a line about it and its text, as a kept copy has in the chat.
-private func tghubShownVersion(_ version: EngineMessage, strings: TGHubStrings) -> EngineMessage {
+private func tghubShownVersion(_ version: EngineMessage, languageCode: String) -> EngineMessage {
     guard version.media.contains(where: { $0 is TelegramMediaExpiredContent }) else {
-        return version
+        return EngineMessage(version._asMessage().tghubShownRich(languageCode: languageCode))
     }
+    let strings = TGHubStrings(languageCode: languageCode)
     return EngineMessage(version._asMessage().tghubShown(note: strings.absentMedia(.notHere)))
 }
 
@@ -129,7 +130,7 @@ public func tghubEditHistoryController(context: AccountContext, message: EngineM
     let refresh = ValuePromise<Int>(0, ignoreRepeated: false)
     var refreshCount = 0
     let arguments = TGHubEditHistoryArguments(context: context, copy: { version in
-        UIPasteboard.general.string = version.text
+        UIPasteboard.general.string = version._asMessage().tghubWords
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         presentImpl?(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_MessageCopied), elevatedLayout: false, action: { _ in return false }))
     }, delete: { index in
@@ -161,9 +162,9 @@ public func tghubEditHistoryController(context: AccountContext, message: EngineM
             for version in versions {
                 let date = stringForMediumDate(timestamp: version.timestamp, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
                 entries.append(.header(index, strings.versionHeader(date)))
-                entries.append(.bubble(index, tghubShownVersion(version, strings: strings), presentationData))
+                entries.append(.bubble(index, tghubShownVersion(version, languageCode: presentationData.strings.baseLanguageCode), presentationData))
                 // Of a protected copy that came with TGHub Sync too, as in its menu in the chat.
-                if !version.text.isEmpty && message._asMessage().tghubAllowsCopyingText {
+                if !version._asMessage().tghubWords.isEmpty && message._asMessage().tghubAllowsCopyingText {
                     entries.append(.copy(index, strings.copyVersion, version))
                 }
                 entries.append(.delete(index, strings.deleteVersion))

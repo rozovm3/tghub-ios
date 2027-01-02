@@ -53,16 +53,30 @@ public extension Message {
         }
         var attributes = self.attributes.filter { !($0 is TextEntitiesMessageAttribute) }
         attributes.append(TextEntitiesMessageAttribute(entities: entities))
-        attributes.append(TGHubShownCopyMessageAttribute(stored: self))
+        return self.tghubShown(text: text, attributes: attributes)
+    }
+
+    private func tghubShown(text: String, attributes: [MessageAttribute]) -> Message {
+        let attributes = attributes + [TGHubShownCopyMessageAttribute(stored: self)]
         return Message(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: nil, groupInfo: nil, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, author: self.author, text: text, attributes: attributes, media: self.media.filter { !($0 is TelegramMediaExpiredContent) }, peers: self.peers, associatedMessages: self.associatedMessages, associatedMessageIds: self.associatedMessageIds, associatedMedia: self.associatedMedia, associatedThreadInfo: self.associatedThreadInfo, associatedStories: self.associatedStories)
     }
 
     /// A kept copy as the chat shows it; any other message is returned as it is.
     func tghubShownCopy(languageCode: String) -> Message {
         guard let absent = self.tghubAbsentMedia else {
-            return self
+            return self.id.namespace == Namespaces.Message.TGHubDeleted ? self.tghubShownRich(languageCode: languageCode) : self
         }
         return self.tghubShown(note: TGHubStrings(languageCode: languageCode).absentMedia(absent))
+    }
+
+    /// A kept copy or version of a rich message, which says what is missing of it; any other is returned as it is.
+    func tghubShownRich(languageCode: String) -> Message {
+        guard let richText = self.richText, let shown = tghubShownPage(richText, languageCode: languageCode) else {
+            return self
+        }
+        return self.tghubShown(text: self.text, attributes: self.attributes.map { attribute -> MessageAttribute in
+            return attribute is RichTextMessageAttribute ? shown : attribute
+        })
     }
 
     /// The message as it is stored, if this one was made for showing (`tghubShownCopy`).

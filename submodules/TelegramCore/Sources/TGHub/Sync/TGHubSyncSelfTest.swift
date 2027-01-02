@@ -1107,6 +1107,7 @@ private final class TGHubSyncSelfTest {
         self.check("a copy is complete enough", tghubIsCompleteEnough([], withoutMedia: false) && tghubIsCompleteEnough([.copied], withoutMedia: false) && !tghubIsCompleteEnough([.copied, .notHere], withoutMedia: false) && !tghubIsCompleteEnough([.copied, .failed], withoutMedia: false))
         let edit: (Int32) -> [MessageAttribute] = { [EditedMessageAttribute(date: $0, isHidden: false)] }
         self.check("the rest of a page is of this edit", tghubHasSameEditDate([], []) && tghubHasSameEditDate(edit(5), edit(5)) && !tghubHasSameEditDate([], edit(5)) && !tghubHasSameEditDate(edit(4), edit(5)))
+        self.check("an answer from before the edit", tghubIsEarlierEdit([], than: edit(5)) && tghubIsEarlierEdit(edit(4), than: edit(5)) && !tghubIsEarlierEdit(edit(5), than: edit(5)) && !tghubIsEarlierEdit(edit(6), than: edit(5)) && !tghubIsEarlierEdit([], than: []))
         self.check("the user does without the media", tghubIsCompleteEnough([.copied, .notHere, .failed], withoutMedia: true))
         let link: (String) -> [MessageAttribute] = { url in
             return [TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: 0 ..< 2, type: .Bold), MessageTextEntity(range: 0 ..< 2, type: .TextUrl(url: url))])]

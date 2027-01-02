@@ -198,10 +198,14 @@ public extension TelegramEngine.Messages {
                 return .ended(tghubHasRoomForKeeping(freeSpace: history.freeSpaceForKeeping) ? .unavailable : .noRoom)
             }
         }
-        // Of a long rich message Telegram sends the beginning. The rest is asked for as "Show more" does.
+        // Of a long rich message Telegram sends the beginning. The rest is asked for as "Show more" does, also when it is here
+        // and a file of it is not: what was loaded before has old references to its files.
         let pages = account.postbox.transaction { transaction -> [MessageId] in
             return tghubLiveMessageIds(messageIds).filter { id in
-                return transaction.getMessage(id)?.richText.map { !$0.tghubPage.isComplete } ?? false
+                guard let message = transaction.getMessage(id), let richText = message.richText else {
+                    return false
+                }
+                return !richText.tghubPage.isComplete || (!richText.instantPage.isComplete && !history.filesToKeep([id], transaction: transaction).isEmpty)
             }
         }
         |> mapToSignal { ids -> Signal<Bool, NoError> in

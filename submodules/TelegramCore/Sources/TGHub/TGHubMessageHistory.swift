@@ -478,12 +478,18 @@ func tghubMayBeEdit(previous: () -> [MessageAttribute], attributes: [MessageAttr
     return attribute.date > (edited(previous())?.date ?? 0)
 }
 
+private func tghubEditDate(_ attributes: [MessageAttribute]) -> Int32? {
+    return (attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute)?.date
+}
+
 /// Whether the server dates the last edit the same in both.
 func tghubHasSameEditDate(_ lhs: [MessageAttribute], _ rhs: [MessageAttribute]) -> Bool {
-    func date(_ attributes: [MessageAttribute]) -> Int32? {
-        return (attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute)?.date
-    }
-    return date(lhs) == date(rhs)
+    return tghubEditDate(lhs) == tghubEditDate(rhs)
+}
+
+/// Whether an answer of the server shows the message before its last edit known here.
+func tghubIsEarlierEdit(_ answer: [MessageAttribute], than current: [MessageAttribute]) -> Bool {
+    return (tghubEditDate(answer) ?? 0) < (tghubEditDate(current) ?? 0)
 }
 
 /// Whether an overwrite of a message of mine whose text, formatting or media differ is an edit: the server says so by the

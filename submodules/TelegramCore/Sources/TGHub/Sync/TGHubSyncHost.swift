@@ -1161,6 +1161,8 @@ final class TGHubSyncHost {
                 meta.isConnected = true
                 // A new space gets it with all settings below, and one that was there before has its own.
                 meta.toldSkippedMedia = true
+                // `enqueueAll`.
+                meta.passedLargeFiles = true
                 applied.hasConnected = true
                 rows.set(TGHubSyncRow.active, TGHubSyncRow.key(Data([0]), number: accountPeerId.toInt64()))
                 if isFirst {
@@ -1202,6 +1204,11 @@ final class TGHubSyncHost {
                 meta.toldSkippedMedia = true
                 let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
                 tghubSyncEnqueue(tghubSyncSkippedMediaItems(settings), transaction: transaction)
+            }
+            if meta.isConnected && meta.passedLargeFiles == nil && isSynced {
+                // Only now it is known what the server has.
+                meta.passedLargeFiles = true
+                applier.passLargeFiles()
             }
             meta.write(rows)
             applied.meta = meta
@@ -1962,7 +1969,7 @@ final class TGHubSyncHost {
     private struct Waiting {
         var commands: [Data] = []
         var keys: [Data] = []
-        var upload: (key: Data, target: TGHubSyncTarget, path: String, limit: Int64, again: Bool)?
+        var upload: (key: Data, target: TGHubSyncTarget, path: String, again: Bool)?
     }
 
     private func readOutbox() {
@@ -1985,8 +1992,8 @@ final class TGHubSyncHost {
                         if !result.keys.isEmpty {
                             break
                         }
-                        if let data = item.data, let target = try? TGHubSyncTarget.tghubSyncDecoded(data), let source = applier.uploadSource(target) {
-                            result.upload = (key: row.key, target: target, path: source.path, limit: source.limit, again: item.again)
+                        if let data = item.data, let target = try? TGHubSyncTarget.tghubSyncDecoded(data), let path = applier.uploadSource(target) {
+                            result.upload = (key: row.key, target: target, path: path, again: item.again)
                             break
                         }
                     }
@@ -2011,7 +2018,7 @@ final class TGHubSyncHost {
             }
             if let upload = waiting.upload {
                 self.outboxIsEmpty = false
-                self.prepareUpload(key: upload.key, target: upload.target, path: upload.path, limit: upload.limit, again: upload.again)
+                self.prepareUpload(key: upload.key, target: upload.target, path: upload.path, again: upload.again)
                 return
             }
             self.isReadingOutbox = false
@@ -2034,12 +2041,12 @@ final class TGHubSyncHost {
     /// Uploads the engine was told of since the start and has not ended, and whether they take the place of another file.
     private var uploads: [TGHubSyncTarget: (content: Data, again: Bool)] = [:]
 
-    private func prepareUpload(key: Data, target: TGHubSyncTarget, path: String, limit: Int64, again: Bool) {
+    private func prepareUpload(key: Data, target: TGHubSyncTarget, path: String, again: Bool) {
         let generation = self.generation
         let history = self.history
         let postbox = self.postbox
         let _ = (Signal<(size: UInt64, content: Data)?, NoError> { subscriber in
-            subscriber.putNext(TGHubSyncFiles.hash(path: path, limit: limit))
+            subscriber.putNext(TGHubSyncFiles.hash(path: path))
             subscriber.putCompletion()
             return EmptyDisposable
         }

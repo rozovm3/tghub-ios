@@ -61,9 +61,9 @@ enum TGHubSyncFiles {
         let _ = try? FileManager.default.removeItem(atPath: directory)
     }
 
-    /// The size and the SHA-256 of a file of the MediaBox; nil if it cannot be read or is larger than `limit`.
-    static func hash(path: String, limit: Int64) -> (size: UInt64, content: Data)? {
-        guard let size = MediaBoxContent.contentSize(path: path), size > 0, size <= limit else {
+    /// The size and the SHA-256 of a file of the MediaBox; nil if it cannot be read.
+    static func hash(path: String) -> (size: UInt64, content: Data)? {
+        guard let size = MediaBoxContent.contentSize(path: path), size > 0 else {
             return nil
         }
         let step: Int64 = 1024 * 1024
@@ -80,14 +80,20 @@ enum TGHubSyncFiles {
         return (UInt64(size), Data(hash.finalize()))
     }
 
-    static func uploadLimit(_ kind: TGHubSyncMediaKind) -> Int64 {
+    /// Stickers are in sets every device can load from Telegram. Of all others any size is passed on.
+    static func isPassedOn(_ kind: TGHubSyncMediaKind) -> Bool {
+        return kind != .sticker
+    }
+
+    /// Whether earlier versions did not pass a file on for its size.
+    static func wasTooLarge(_ kind: TGHubSyncMediaKind, size: Int64) -> Bool {
         switch kind {
         case .video, .file:
-            return 1024 * 1024 * 1024
+            return size > 1024 * 1024 * 1024
         case .photo, .round, .voice, .music, .gif:
-            return 100 * 1024 * 1024
+            return size > 100 * 1024 * 1024
         case .sticker:
-            return 0
+            return false
         }
     }
 }

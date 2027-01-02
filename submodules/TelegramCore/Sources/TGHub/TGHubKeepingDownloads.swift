@@ -16,8 +16,8 @@ public enum TGHubUnsavedReason {
 }
 
 public enum TGHubKeepingDownload {
-    /// In bytes. `isOverSyncLimit`: TGHub Sync will not pass on one of the files, it is too large.
-    case progress(received: Int64, total: Int64, isOverSyncLimit: Bool)
+    /// In bytes.
+    case progress(received: Int64, total: Int64)
     /// nil: everything there was to download is here.
     case ended(TGHubUnsavedReason?)
 }
@@ -30,8 +30,6 @@ public struct TGHubKeepingResult {
     public internal(set) var leftCount: Int = 0
     /// For want of space.
     public internal(set) var lacksRoom: Bool = false
-    /// A kept file is too large for TGHub Sync and stays on this device.
-    public internal(set) var isOverSyncLimit: Bool = false
 }
 
 /// A file that is not here.
@@ -65,15 +63,6 @@ func tghubFittingDownloads(_ sizes: [Int64], freeSpace: Int64?) -> [Bool] {
         total += size
         return true
     }
-}
-
-/// Whether this medium's file is too large for TGHub Sync.
-func tghubIsOverSyncLimit(_ media: Media, size: Int64) -> Bool {
-    guard let kind = tghubSyncMedia([media], spoiler: false)?.kind else {
-        return false
-    }
-    let limit = TGHubSyncFiles.uploadLimit(kind)
-    return limit > 0 && size > limit
 }
 
 extension TGHubMessageHistoryContext {
@@ -181,12 +170,12 @@ public extension TelegramEngine.Messages {
             |> map { _ -> Void in }
         }
         let files = pages
-        |> mapToSignal { _ -> Signal<(files: [TGHubFileToKeep], isSyncOn: Bool), NoError> in
-            return account.postbox.transaction { transaction -> (files: [TGHubFileToKeep], isSyncOn: Bool) in
-                return (history.filesToKeep(messageIds, transaction: transaction), history.syncApplier(transaction: transaction) != nil)
+        |> mapToSignal { _ -> Signal<[TGHubFileToKeep], NoError> in
+            return account.postbox.transaction { transaction -> [TGHubFileToKeep] in
+                return history.filesToKeep(messageIds, transaction: transaction)
             }
         }
-        |> mapToSignal { wanted, isSyncOn -> Signal<TGHubKeepingDownload, NoError> in
+        |> mapToSignal { wanted -> Signal<TGHubKeepingDownload, NoError> in
             let fits = tghubFittingDownloads(wanted.map(\.size), freeSpace: history.freeSpaceForKeeping)
             let files = zip(wanted, fits).filter { $0.1 }.map { $0.0 }
             let lacksRoom = files.count < wanted.count
@@ -194,11 +183,10 @@ public extension TelegramEngine.Messages {
                 return .single(.ended(lacksRoom ? .noRoom : nil))
             }
             let total = files.reduce(Int64(0), { $0 + $1.size })
-            let isOverSyncLimit = isSyncOn && files.contains(where: { tghubIsOverSyncLimit($0.media, size: $0.size) })
             return combineLatest(files.map { tghubDownload($0, mediaBox: account.postbox.mediaBox) })
             |> map { states -> TGHubKeepingDownload in
                 if states.contains(where: { $0.isHere == nil }) {
-                    return .progress(received: states.reduce(Int64(0), { $0 + $1.received }), total: total, isOverSyncLimit: isOverSyncLimit)
+                    return .progress(received: states.reduce(Int64(0), { $0 + $1.received }), total: total)
                 }
                 if lacksRoom {
                     return .ended(.noRoom)

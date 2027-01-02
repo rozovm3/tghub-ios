@@ -1113,7 +1113,8 @@ private final class TGHubSyncSelfTest {
         let megabyte: Int64 = 1 << 20
         self.check("room for the downloads", tghubFittingDownloads([30 * megabyte, 50 * megabyte, 10 * megabyte], freeSpace: 65 * megabyte) == [true, false, true] && tghubFittingDownloads([5], freeSpace: nil) == [true] && tghubFittingDownloads([0], freeSpace: megabyte) == [false])
         let large = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 7), partialReference: nil, resource: LocalFileMediaResource(fileId: 7), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/zip", size: nil, attributes: [], alternativeRepresentations: [])
-        self.check("over the limit of Sync", tghubIsOverSyncLimit(large, size: 2048 * megabyte) && !tghubIsOverSyncLimit(large, size: megabyte) && !tghubIsOverSyncLimit(placeholder, size: 2048 * megabyte))
+        self.check("files earlier versions did not pass on", TGHubSyncFiles.wasTooLarge(.video, size: 1025 * megabyte) && !TGHubSyncFiles.wasTooLarge(.file, size: 1024 * megabyte) && TGHubSyncFiles.wasTooLarge(.photo, size: 101 * megabyte) && !TGHubSyncFiles.wasTooLarge(.voice, size: megabyte) && !TGHubSyncFiles.wasTooLarge(.sticker, size: 2048 * megabyte))
+        self.check("all but stickers are passed on", TGHubSyncMediaKind.allCases.allSatisfy { TGHubSyncFiles.isPassedOn($0) == ($0 != .sticker) })
         let paid = TelegramMediaPaidContent(amount: 1, extendedMedia: [.full(media: large), .preview(dimensions: nil, immediateThumbnailData: nil, videoDuration: nil)])
         self.check("the files of paid media", tghubPaidMedia(paid).count == 1 && tghubLocalResources(paid).count == 1 && tghubPaidMedia(large).isEmpty)
 

@@ -27,9 +27,6 @@ private func tghubDeleteSaved(context: AccountContext, messageIds: [EngineMessag
         if result.leftCount > 0 {
             notes.append(strings.notKept(result.leftCount, lacksRoom: result.lacksRoom))
         }
-        if result.isOverSyncLimit {
-            notes.append(strings.overSyncLimit)
-        }
         if result.unsavedMedia.isEmpty {
             if !notes.isEmpty {
                 tghubShowKeepingNotice(context: context, text: notes.joined(separator: "\n"))
@@ -85,8 +82,8 @@ private final class TGHubKeepingDownloadWindow {
                 return
             }
             switch download {
-            case let .progress(received, total, isOverSyncLimit):
-                self.update(received: received, total: total, isOverSyncLimit: isOverSyncLimit)
+            case let .progress(received, total):
+                self.update(received: received, total: total)
             case let .ended(reason):
                 self.close()
                 self.ended(reason)
@@ -112,7 +109,7 @@ private final class TGHubKeepingDownloadWindow {
         self.screen = nil
     }
 
-    private func update(received: Int64, total: Int64, isOverSyncLimit: Bool) {
+    private func update(received: Int64, total: Int64) {
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         let strings = TGHubStrings(languageCode: presentationData.strings.baseLanguageCode)
         let formatting = DataSizeStringFormatting(presentationData: presentationData)
@@ -121,9 +118,6 @@ private final class TGHubKeepingDownloadWindow {
             lines.append(strings.keepingProgress(received: dataSizeString(received, formatting: formatting), total: dataSizeString(total, formatting: formatting)))
         }
         lines.append(strings.keepingDownloadInfo)
-        if isOverSyncLimit {
-            lines.append(strings.overSyncLimit)
-        }
         self.text.set(lines.joined(separator: "\n\n"))
         if self.isShowing {
             return

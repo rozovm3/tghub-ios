@@ -434,7 +434,6 @@ public struct TGHubStrings {
     public var keepingDownload: String { return self.pick("Загрузка медиа", "Downloading Media") }
     public func keepingProgress(received: String, total: String) -> String { return self.pick("\(received) из \(total)", "\(received) of \(total)") }
     public var keepingDownloadInfo: String { return self.pick("Сообщения удалятся у всех, когда их медиа сохранится на этом устройстве.", "The messages will be deleted for everyone once their media is saved on this device.") }
-    public var overSyncLimit: String { return self.pick("Файл больше предела Sync останется только на этом устройстве.", "A file over the Sync limit stays on this device only.") }
     public var keepingInterrupted: String { return self.pick("Загрузка прервана. У всех ничего не удалено.", "The download was interrupted. Nothing was deleted for everyone.") }
     public var mediaNotSaved: String { return self.pick("Не удалось сохранить медиа", "Media Could Not Be Saved") }
     public func mediaNotSavedInfo(_ count: Int, reason: TGHubUnsavedReason) -> String {

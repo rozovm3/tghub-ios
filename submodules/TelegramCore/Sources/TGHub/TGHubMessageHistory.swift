@@ -1269,8 +1269,6 @@ public final class TGHubMessageHistoryContext {
         var copyIds: [MessageId: MessageId] = [:]
         var made: [MessageId: StoreMessage] = [:]
         var unsavedMedia = Set<MessageId>()
-        var largeFiles = Set<MessageId>()
-        let isSyncOn = self.syncApplier(transaction: transaction) != nil
         for id in tghubLiveMessageIds(ids) {
             guard let stored = transaction.getMessage(id) else {
                 // Deleted in the meantime, it may have been kept then.
@@ -1319,9 +1317,6 @@ public final class TGHubMessageHistoryContext {
                 self.removeFiles(of: [copy])
                 continue
             }
-            if isSyncOn && copy.media.contains(where: { media in self.keptFileSize(media).map { tghubIsOverSyncLimit(media, size: $0) } ?? false }) {
-                largeFiles.insert(id)
-            }
             copyIds[id] = tghubCopyId(cloudId)
             copies.append(copy)
             made[id] = copy
@@ -1340,7 +1335,6 @@ public final class TGHubMessageHistoryContext {
         })
         result.unsavedMedia = deletion.left.filter { unsavedMedia.contains($0) }
         result.leftCount = deletion.left.count - result.unsavedMedia.count
-        result.isOverSyncLimit = deletion.deleted.contains(where: { largeFiles.contains($0) })
         return deletion.deleted
     }
 

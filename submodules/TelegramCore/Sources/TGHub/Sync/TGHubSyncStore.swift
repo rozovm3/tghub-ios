@@ -322,6 +322,9 @@ struct TGHubSyncMeta: Codable, Equatable {
     /// Which kinds of media are not saved has been told, or need not be: nil after an update from a version that could
     /// not tell it.
     var toldSkippedMedia: Bool?
+    /// The files earlier versions did not pass on for their size have been, or there are none: nil after an update from
+    /// such a version.
+    var passedLargeFiles: Bool?
     /// When this device was connected: what others had saved before is not unread here. For one that was connected with a
     /// version that did not know it, when the first one that does was started.
     var since: Int32?

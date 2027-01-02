@@ -2250,7 +2250,7 @@ struct TGHubSyncApplier {
     }
 
     private func upload(_ target: TGHubSyncTarget, media: [Media]) -> [TGHubSyncOutboxItem] {
-        guard let info = tghubSyncMedia(media, spoiler: false), TGHubSyncFiles.uploadLimit(info.kind) > 0, let resource = tghubSyncOwnResource(media), let path = self.history.postbox.mediaBox.completedResourceStoragePath(id: resource.id) else {
+        guard let info = tghubSyncMedia(media, spoiler: false), TGHubSyncFiles.isPassedOn(info.kind), let resource = tghubSyncOwnResource(media), let path = self.history.postbox.mediaBox.completedResourceStoragePath(id: resource.id) else {
             return []
         }
         if let server = self.file(target) {
@@ -2262,13 +2262,41 @@ struct TGHubSyncApplier {
         return [.upload(target, again: false)]
     }
 
-    /// What to upload for a target: where its file lies and how large it may be.
-    func uploadSource(_ target: TGHubSyncTarget) -> (path: String, limit: Int64)? {
-        let media = self.media(target)
-        guard let info = tghubSyncMedia(media, spoiler: false), let resource = self.localResource(target), let path = self.history.postbox.mediaBox.completedResourceStoragePath(id: resource.id) else {
+    /// Where the file to upload for a target lies.
+    func uploadSource(_ target: TGHubSyncTarget) -> String? {
+        guard let info = tghubSyncMedia(self.media(target), spoiler: false), TGHubSyncFiles.isPassedOn(info.kind), let resource = self.localResource(target) else {
             return nil
         }
-        return (path, TGHubSyncFiles.uploadLimit(info.kind))
+        return self.history.postbox.mediaBox.completedResourceStoragePath(id: resource.id)
+    }
+
+    /// The files earlier versions did not pass on for their size. Not those the server has; what was taken off it is known to
+    /// the engine, which does not upload it again.
+    func passLargeFiles() {
+        var items: [TGHubSyncOutboxItem] = []
+        let add: (TGHubSyncTarget, [Media]) -> Void = { target, media in
+            guard self.file(target) == nil, let info = tghubSyncMedia(media, spoiler: false), let resource = tghubSyncOwnResource(media) else {
+                return
+            }
+            if let path = self.history.postbox.mediaBox.completedResourceStoragePath(id: resource.id), let size = MediaBoxContent.contentSize(path: path), TGHubSyncFiles.wasTooLarge(info.kind, size: size) {
+                items.append(.upload(target, again: false))
+            }
+        }
+        for peerId in self.history.keptPeerIds(self.transaction) where tghubSyncShares(peerId, accountPeerId: self.accountPeerId) {
+            for copy in self.history.keptCopies(peerId: peerId, transaction: self.transaction) {
+                if let key = tghubSyncMessageKey(id: copy.tghubOriginalId, timestamp: copy.timestamp, accountPeerId: self.accountPeerId) {
+                    add(.copy(key), copy.media)
+                }
+            }
+            for (id, versions) in self.history.keptVersions(peerId: peerId, transaction: self.transaction) where id.namespace == Namespaces.Message.Cloud {
+                for version in versions where version.hiding == 0 && version.richText == nil {
+                    if let key = self.key(of: version, id: id) {
+                        add(.version(key), version.media)
+                    }
+                }
+            }
+        }
+        tghubSyncEnqueue(items, transaction: self.transaction)
     }
 
     /// Photos and voice messages on the server that are not here yet, those of the latest messages first.

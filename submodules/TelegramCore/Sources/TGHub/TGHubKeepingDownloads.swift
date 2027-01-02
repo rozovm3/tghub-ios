@@ -24,8 +24,11 @@ public enum TGHubKeepingDownload {
 
 /// What became of the messages to be deleted for everyone and kept here. Those not named here are deleted.
 public struct TGHubKeepingResult {
-    /// Not deleted: their media, or the rest of a long rich message, could not be saved.
+    /// Not deleted: their media, or the rest of a long rich message, could not be saved. Without a connection also those that
+    /// could go: nothing is deleted before the user has answered.
     public internal(set) var unsavedMedia: [EngineMessage.Id] = []
+    /// Why, if it is known here.
+    public internal(set) var unsavedReason: TGHubUnsavedReason?
     /// The user may have some of them deleted without their media. Never one whose text is not whole.
     public internal(set) var canGoWithoutMedia: Bool = false
     /// Not deleted: no copy could be made.
@@ -282,8 +285,19 @@ public extension TelegramEngine.Messages {
     /// user has chosen to delete those whose media is not here as well.
     func tghubDeleteMessagesKeepingCopies(messageIds: [EngineMessage.Id], withoutMedia: Bool) -> Signal<TGHubKeepingResult, NoError> {
         let account = self.account
-        return account.postbox.transaction { transaction -> TGHubKeepingResult in
-            return account.tghubMessageHistory.deleteKeepingCopies(of: messageIds, withoutMedia: withoutMedia, stateManager: account.stateManager, transaction: transaction)
+        return account.networkState
+        |> take(1)
+        |> mapToSignal { state -> Signal<TGHubKeepingResult, NoError> in
+            let isConnected: Bool
+            switch state {
+            case .waitingForNetwork, .connecting:
+                isConnected = false
+            case .updating, .online:
+                isConnected = true
+            }
+            return account.postbox.transaction { transaction -> TGHubKeepingResult in
+                return account.tghubMessageHistory.deleteKeepingCopies(of: messageIds, withoutMedia: withoutMedia, isConnected: isConnected, stateManager: account.stateManager, transaction: transaction)
+            }
         }
     }
 }

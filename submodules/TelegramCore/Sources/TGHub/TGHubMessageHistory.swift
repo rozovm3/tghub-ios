@@ -663,6 +663,13 @@ func tghubKeepingDeletion(_ ids: [MessageId], needsNoCopy: (MessageId) -> Bool, 
     return (deleted, left)
 }
 
+/// Whether the user is asked before anything is deleted: without a connection, when some of the messages cannot be saved
+/// (`left`) and others could go (`ready`). They would go as soon as the network is back, whatever the answer is.
+/// `withoutMedia`: the user has answered.
+func tghubAsksBeforeDeleting(isConnected: Bool, withoutMedia: Bool, ready: Int, left: Int) -> Bool {
+    return !isConnected && !withoutMedia && ready > 0 && left > 0
+}
+
 /// What became of the file of a message's medium in its copy.
 enum TGHubCopiedFile {
     /// Copied, or there is none to copy.
@@ -1347,7 +1354,7 @@ public final class TGHubMessageHistoryContext {
     /// "Delete for everyone, keep for me": copies of these messages, made before they are deleted, whoever wrote them;
     /// downloaded files are copied whatever the media settings say. Returns what may now be deleted for everyone
     /// (`tghubKeepingDeletion`); what has to stay, and why, is in `result`.
-    private func keepCopies(of ids: [MessageId], withoutMedia: Bool, result: inout TGHubKeepingResult, transaction: Transaction) -> [MessageId] {
+    private func keepCopies(of ids: [MessageId], withoutMedia: Bool, isConnected: Bool, result: inout TGHubKeepingResult, transaction: Transaction) -> [MessageId] {
         let settings = transaction.getPreferencesEntry(key: TGHubMessageHistoryKeys.account)?.get(TGHubMessageHistorySettings.self) ?? .default
         let now = self.serverTime
         let opened = self.openedSelfDestructingMedia(transaction: transaction)
@@ -1426,6 +1433,14 @@ public final class TGHubMessageHistoryContext {
             made[id] = copy
             peerIds.insert(id.peerId)
             let _ = self.completeLater(message, keptMedia: keptMedia, target: .copy(tghubCopyId(message.id)))
+        }
+        let ready = tghubKeepingDeletion(ids, needsNoCopy: { withoutCopy.contains($0) }, isSaved: { copyIds[$0] != nil })
+        if tghubAsksBeforeDeleting(isConnected: isConnected, withoutMedia: withoutMedia, ready: ready.deleted.count, left: ready.left.count) {
+            self.removeFiles(of: copies)
+            result.unsavedMedia = tghubLiveMessageIds(ids)
+            result.unsavedReason = result.lacksRoom ? .noRoom : nil
+            result.canGoWithoutMedia = true
+            return []
         }
         if let lastPath {
             // The disk writes out all it was given before, not only this file.
@@ -1531,9 +1546,10 @@ public final class TGHubMessageHistoryContext {
     /// Keeps copies of these messages and deletes them for everyone, in one transaction: if the app is closed meanwhile,
     /// the database has both or neither, and no copy stands beside its message, here or, by Sync, on another device. Telegram
     /// sends the deletion from its own queue, also after a restart.
-    func deleteKeepingCopies(of ids: [MessageId], withoutMedia: Bool, stateManager: AccountStateManager, transaction: Transaction) -> TGHubKeepingResult {
+    /// Without a connection (`isConnected`) nothing is deleted while the user has to be asked about some of them.
+    func deleteKeepingCopies(of ids: [MessageId], withoutMedia: Bool, isConnected: Bool, stateManager: AccountStateManager, transaction: Transaction) -> TGHubKeepingResult {
         var result = TGHubKeepingResult()
-        let deleted = self.keepCopies(of: ids, withoutMedia: withoutMedia, result: &result, transaction: transaction)
+        let deleted = self.keepCopies(of: ids, withoutMedia: withoutMedia, isConnected: isConnected, result: &result, transaction: transaction)
         if !deleted.isEmpty {
             deleteMessagesInteractively(transaction: transaction, stateManager: stateManager, postbox: self.postbox, messageIds: deleted, type: .forEveryone, removeIfPossiblyDelivered: true)
         }

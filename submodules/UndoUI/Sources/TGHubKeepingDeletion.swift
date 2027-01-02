@@ -38,7 +38,7 @@ private func tghubDeleteSaved(context: AccountContext, messageIds: [EngineMessag
             }
             return
         }
-        tghubAskAboutUnsaved(context: context, messageIds: result.unsavedMedia, reason: reason ?? .unavailable, notes: notes, canGoWithoutMedia: result.canGoWithoutMedia)
+        tghubAskAboutUnsaved(context: context, messageIds: result.unsavedMedia, reason: result.unsavedReason ?? reason ?? .unavailable, notes: notes, canGoWithoutMedia: result.canGoWithoutMedia)
     })
 }
 

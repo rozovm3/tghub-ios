@@ -1095,6 +1095,8 @@ private final class TGHubSyncSelfTest {
         self.check("only what is saved goes for everyone", kept.deleted == [sent, service, secret] && kept.left == [unknown])
         let lost = tghubKeepingDeletion([sent, secret], needsNoCopy: { _ in false }, isSaved: { _ in false })
         self.check("nothing goes without a copy", lost.deleted.isEmpty && lost.left == [sent, secret])
+        self.check("without a connection the question comes first", tghubAsksBeforeDeleting(isConnected: false, withoutMedia: false, ready: 1, left: 1) && !tghubAsksBeforeDeleting(isConnected: true, withoutMedia: false, ready: 1, left: 1) && !tghubAsksBeforeDeleting(isConnected: false, withoutMedia: true, ready: 1, left: 1))
+        self.check("no question without need", !tghubAsksBeforeDeleting(isConnected: false, withoutMedia: false, ready: 2, left: 0) && !tghubAsksBeforeDeleting(isConnected: false, withoutMedia: false, ready: 0, left: 1))
         let cloud = Namespaces.Message.Cloud
         let local = Namespaces.Message.Local
         self.check("what is kept", tghubKeepingWay(namespace: cloud, isService: false, isSent: false) == .copy && tghubKeepingWay(namespace: local, isService: false, isSent: true) == .copy)
